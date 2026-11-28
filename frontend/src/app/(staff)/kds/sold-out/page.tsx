@@ -169,10 +169,12 @@ export default function SoldOutPage() {
                 <span className="text-ops-muted">Món</span>
                 <b className="text-ops-ink font-bold">{selectedDish.dishName}</b>
               </div>
-              <div className="flex justify-between py-2 border-b border-dashed border-ops-border text-sm">
-                <span className="text-ops-muted">Còn lại</span>
-                <b className="text-ops-ink font-mono font-bold">{selectedDish.remainingPortions} phần</b>
-              </div>
+              {!isLiveMode && (
+                <div className="flex justify-between py-2 border-b border-dashed border-ops-border text-sm">
+                  <span className="text-ops-muted">Còn lại</span>
+                  <b className="text-ops-ink font-mono font-bold">{selectedDish.remainingPortions} phần</b>
+                </div>
+              )}
               <div className="flex justify-between py-2 border-b border-dashed border-ops-border text-sm">
                 <span className="text-ops-muted">Bàn đang chờ món này</span>
                 <b className="text-ops-ink font-bold">
