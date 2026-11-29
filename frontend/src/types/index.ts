@@ -551,6 +551,27 @@ export interface RecordStockCountResult {
   items: StockCountSnapshot[];
 }
 
+export interface StockCountItemInput {
+  itemId: string;
+  actualPortions: number;
+  reason?: string;
+}
+
+export interface StockCountSessionItem {
+  itemId: string;
+  theoreticalPortions: number;
+  actualPortions: number;
+  variance: number;
+  reason?: string | null;
+}
+
+export interface StockCountSession {
+  id: string;
+  countedAt: string;
+  countedBy: string;
+  items: StockCountSessionItem[];
+}
+
 export interface WasteLogEntry {
   id: string;
   dishId: string;

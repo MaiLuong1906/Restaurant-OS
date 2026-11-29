@@ -4,20 +4,29 @@ import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { stockService } from '../../../../../lib/stockService';
-import { StockItemWithStatus, RecordStockCountResult } from '../../../../../types';
+import { useAuthStore } from '../../../../../stores/useAuthStore';
+import {
+  StockCountSession,
+  StockItemWithStatus,
+  RecordStockCountResult,
+} from '../../../../../types';
 import {
   computeCountDiff,
   getCountDiffBadge,
   isValidCountedInput,
   hasMissingCountReasons,
+  hasInvalidCountReasonLength,
+  validateCountReason,
   summarizeStockCount,
   CountRow,
 } from '../stock-helpers';
 
 export default function StockCountPage() {
   const router = useRouter();
+  const staffUser = useAuthStore((s) => s.staffUser);
 
   const [items, setItems] = useState<StockItemWithStatus[]>([]);
+  const [countSessions, setCountSessions] = useState<StockCountSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,11 +39,14 @@ export default function StockCountPage() {
 
   useEffect(() => {
     let active = true;
-    stockService
-      .getStockItems()
-      .then((data: StockItemWithStatus[]) => {
+    Promise.all([
+      stockService.getStockItems(),
+      stockService.getStockCounts().catch(() => [] as StockCountSession[]),
+    ])
+      .then(([data, sessions]) => {
         if (!active) return;
         setItems(data);
+        setCountSessions(sessions);
 
         // Điền sẵn số phần hệ thống vào countedMap
         const initialCounted: Record<string, number> = {};
@@ -87,12 +99,20 @@ export default function StockCountPage() {
     return hasMissingCountReasons(countRows);
   }, [countRows]);
 
+  const hasInvalidReasonLength = useMemo(() => {
+    return hasInvalidCountReasonLength(countRows);
+  }, [countRows]);
+
   const summary = useMemo(() => {
     return summarizeStockCount(countRows);
   }, [countRows]);
 
   const isSubmitDisabled =
-    submitting || items.length === 0 || hasInvalidInput || hasMissingReason;
+    submitting ||
+    items.length === 0 ||
+    hasInvalidInput ||
+    hasMissingReason ||
+    hasInvalidReasonLength;
 
   const handleCountChange = (dishId: string, val: string) => {
     setCountedMap((prev) => ({
@@ -110,6 +130,10 @@ export default function StockCountPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (hasMissingReason || hasInvalidReasonLength) {
+      setError('Lý do chênh lệch là bắt buộc và phải từ 5 đến 200 ký tự.');
+      return;
+    }
     if (isSubmitDisabled) return;
 
     setSubmitting(true);
@@ -126,8 +150,13 @@ export default function StockCountPage() {
     }
 
     try {
-      const res = await stockService.recordStockCount(counts, reasons);
+      const countedBy = staffUser?.fullName || 'Bếp chính';
+      const res = await stockService.recordStockCount(counts, reasons, countedBy);
       setSubmitResult(res);
+      stockService
+        .getStockCounts()
+        .then(setCountSessions)
+        .catch(() => {});
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Lỗi khi ghi nhận kiểm đếm';
       setError(msg);
@@ -301,15 +330,21 @@ export default function StockCountPage() {
                   {hasDiff && (
                     <div className="pt-3 border-t border-[#E9E4DC]">
                       <label className="block text-xs font-semibold text-[#D14B3A] mb-1.5">
-                        * Bắt buộc nhập lý do chênh lệch:
+                        * Bắt buộc nhập lý do chênh lệch (5–200 ký tự):
                       </label>
                       <input
                         type="text"
+                        maxLength={200}
                         placeholder="Ví dụ: Rơi đổ lúc phục vụ, cháy hỏng, hao hụt sơ chế..."
                         value={reasonsMap[row.dishId] || ''}
                         onChange={(e) => handleReasonChange(row.dishId, e.target.value)}
                         className="w-full min-h-[48px] bg-[#F6F4F0] border border-[#E9E4DC] focus:border-[#8C1D2C] rounded-[8px] px-3.5 text-sm text-[#141210] placeholder-[#7A6A58]/60 focus:outline-none"
                       />
+                      {validateCountReason(row.reason) && (
+                        <p className="text-xs text-[#D14B3A] font-medium mt-1">
+                          {validateCountReason(row.reason)}
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -317,11 +352,11 @@ export default function StockCountPage() {
             })}
           </div>
 
-          {/* Cảnh báo khi còn thiếu lý do */}
-          {hasMissingReason && (
+          {/* Cảnh báo khi còn thiếu lý do hoặc sai độ dài */}
+          {(hasMissingReason || hasInvalidReasonLength) && (
             <div className="p-3.5 rounded-[8px] bg-[#D14B3A]/10 border border-[#D14B3A]/30 text-[#D14B3A] text-xs md:text-sm font-medium">
-              ⚠️ Vui lòng nhập lý do chênh lệch cho tất cả các món phát sinh thừa hoặc thiếu trước khi
-              xác nhận.
+              ⚠️ Vui lòng nhập lý do chênh lệch (5–200 ký tự) cho tất cả các món phát sinh thừa
+              hoặc thiếu trước khi xác nhận.
             </div>
           )}
 
@@ -333,6 +368,47 @@ export default function StockCountPage() {
           >
             {submitting ? 'Đang ghi nhận kiểm đếm...' : 'Xác nhận kiểm đếm'}
           </button>
+
+          {/* Lịch sử phiên kiểm đếm trong ca */}
+          {countSessions.length > 0 && (
+            <div className="bg-[#FFFFFF] border border-[#E9E4DC] rounded-[8px] p-4 md:p-5 shadow-[0_1px_3px_rgba(0,0,0,0.08)]">
+              <h2 className="text-base font-bold text-[#141210] mb-3">
+                Lịch sử kiểm đếm trong ca ({countSessions.length})
+              </h2>
+              <div className="divide-y divide-[#E9E4DC]">
+                {countSessions.map((session) => {
+                  const discrepantCount = session.items.filter((i) => i.variance !== 0).length;
+                  return (
+                    <div
+                      key={session.id}
+                      className="py-2.5 flex items-center justify-between gap-3 text-sm"
+                    >
+                      <div>
+                        <p className="font-semibold text-[#141210]">
+                          {session.countedBy || 'Bếp chính'} · {session.items.length} món
+                        </p>
+                        <p className="text-xs text-[#7A6A58]">
+                          {new Date(session.countedAt).toLocaleTimeString('vi-VN', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </p>
+                      </div>
+                      <span
+                        className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                          discrepantCount > 0
+                            ? 'bg-[#D9A441]/15 text-[#D9A441]'
+                            : 'bg-[#5F7F5E]/15 text-[#5F7F5E]'
+                        }`}
+                      >
+                        {discrepantCount > 0 ? `${discrepantCount} món lệch` : 'Khớp 100%'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </form>
       )}
     </div>

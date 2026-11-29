@@ -1,6 +1,8 @@
 import {
   DishBom,
   PrepBatch,
+  StockCountItemInput,
+  StockCountSession,
   StockItem,
   StockItemStatus,
   StockItemWithStatus,
@@ -373,8 +375,63 @@ export class StockService {
    */
   async recordStockCount(
     counts: Record<string, number>,
-    reasons: Record<string, string>
+    reasons: Record<string, string>,
+    countedBy?: string
   ): Promise<RecordStockCountResult> {
+    if (this.isLiveMode()) {
+      const payloadItems: StockCountItemInput[] = [];
+
+      for (const [itemId, actualPortions] of Object.entries(counts)) {
+        if (!Number.isInteger(actualPortions) || actualPortions < 0) {
+          throw createValidationError('Số lượng đếm thực tế phải là số nguyên không âm');
+        }
+
+        const rawReason = reasons[itemId];
+        const trimmedReason = rawReason !== undefined ? rawReason.trim() : '';
+        if (rawReason !== undefined && trimmedReason.length > 0) {
+          if (trimmedReason.length < 5 || trimmedReason.length > 200) {
+            throw createValidationError('Lý do chênh lệch phải từ 5 đến 200 ký tự');
+          }
+        } else if (rawReason !== undefined && rawReason !== '') {
+          throw createValidationError('Lý do chênh lệch phải từ 5 đến 200 ký tự');
+        }
+
+        payloadItems.push({
+          itemId,
+          actualPortions,
+          ...(trimmedReason ? { reason: trimmedReason } : {}),
+        });
+      }
+
+      if (payloadItems.length === 0) {
+        throw createValidationError('Danh sách kiểm kho không được để trống');
+      }
+
+      const session = await fetchApi<StockCountSession>('/kds/stock-counts', {
+        method: 'POST',
+        body: JSON.stringify({
+          items: payloadItems,
+          countedBy: countedBy?.trim() || 'KDS Staff',
+        }),
+      });
+
+      const sessionItems = session.items || [];
+      return {
+        countedAt: session.countedAt,
+        totalDishes: sessionItems.length,
+        discrepanciesCount: sessionItems.filter((i) => i.variance !== 0).length,
+        items: sessionItems.map((i) => ({
+          dishId: String(i.itemId),
+          dishName: String(i.itemId),
+          systemPortions: i.theoreticalPortions,
+          countedPortions: i.actualPortions,
+          difference: i.variance,
+          reason: i.reason || undefined,
+          countedAt: session.countedAt,
+        })),
+      };
+    }
+
     const snapshots: {
       dishId: string;
       dishName: string;
@@ -385,6 +442,7 @@ export class StockService {
     }[] = [];
 
     const unexplainedDishes: string[] = [];
+    const invalidLengthDishes: string[] = [];
 
     for (const [dishId, countVal] of Object.entries(counts)) {
       const item = this.items.find((i) => i.id === dishId);
@@ -400,8 +458,12 @@ export class StockService {
       const diff = countVal - item.portions;
       const reason = reasons[dishId]?.trim();
 
-      if (diff !== 0 && !reason) {
-        unexplainedDishes.push(item.name);
+      if (diff !== 0) {
+        if (!reason) {
+          unexplainedDishes.push(item.name);
+        } else if (reason.length < 5 || reason.length > 200) {
+          invalidLengthDishes.push(item.name);
+        }
       }
 
       snapshots.push({
@@ -417,6 +479,12 @@ export class StockService {
     if (unexplainedDishes.length > 0) {
       throw createValidationError(
         `Chưa ghi lý do chênh lệch cho các món: ${unexplainedDishes.join(', ')}. Bắt buộc phải có lý do khi phát sinh thừa/thiếu.`
+      );
+    }
+
+    if (invalidLengthDishes.length > 0) {
+      throw createValidationError(
+        `Lý do chênh lệch phải từ 5 đến 200 ký tự cho các món: ${invalidLengthDishes.join(', ')}.`
       );
     }
 
@@ -439,6 +507,29 @@ export class StockService {
 
     this.countHistory.push(deepClone(result));
     return deepClone(result);
+  }
+
+  /**
+   * Lịch sử phiên kiểm kho trong ca
+   */
+  async getStockCounts(): Promise<StockCountSession[]> {
+    if (this.isLiveMode()) {
+      const data = await fetchApi<StockCountSession[]>('/kds/stock-counts');
+      return data || [];
+    }
+
+    return this.countHistory.map((entry, idx) => ({
+      id: `mock-count-${idx + 1}`,
+      countedAt: entry.countedAt,
+      countedBy: 'KDS Staff',
+      items: entry.items.map((item) => ({
+        itemId: item.dishId,
+        theoreticalPortions: item.systemPortions,
+        actualPortions: item.countedPortions,
+        variance: item.difference,
+        reason: item.reason ?? null,
+      })),
+    }));
   }
 
   getCountHistory(): RecordStockCountResult[] {

@@ -195,9 +195,29 @@ export function isValidCountedInput(raw: unknown): boolean {
   return Number.isInteger(num) && num >= 0;
 }
 
+export const COUNT_REASON_MIN_LENGTH = 5;
+export const COUNT_REASON_MAX_LENGTH = 200;
+
+export function validateCountReason(reason: string): string | null {
+  const trimmed = (reason || '').trim();
+  if (trimmed.length < COUNT_REASON_MIN_LENGTH || trimmed.length > COUNT_REASON_MAX_LENGTH) {
+    return `Lý do chênh lệch phải từ ${COUNT_REASON_MIN_LENGTH} đến ${COUNT_REASON_MAX_LENGTH} ký tự`;
+  }
+  return null;
+}
+
 export function hasMissingCountReasons(rows: readonly CountRow[]): boolean {
   for (const row of rows) {
     if (row.diff !== 0 && (!row.reason || row.reason.trim() === '')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function hasInvalidCountReasonLength(rows: readonly CountRow[]): boolean {
+  for (const row of rows) {
+    if (row.diff !== 0 && validateCountReason(row.reason) !== null) {
       return true;
     }
   }
