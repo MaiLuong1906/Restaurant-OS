@@ -490,7 +490,7 @@ export default function KitchenDisplayScreen() {
 
           {/* Đường vào K1 Kho bếp */}
           <Link
-            href="/kds/stock"
+            href="/kds/stock?from=/kds"
             className="min-h-[48px] h-12 px-3.5 rounded-lg border border-ops-border bg-white hover:bg-neutral-100 text-[#2B2118] flex items-center gap-1.5 text-xs font-bold transition-colors"
           >
             <span>Kho</span>

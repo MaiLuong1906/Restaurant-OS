@@ -135,26 +135,56 @@ export function getPortionDisplay(portions: number): PortionDisplay {
   return { filled, overflow };
 }
 
-export interface StockBackActionInput {
-  historyLength: number;
-  referrer: string;
-  currentOrigin: string;
+export type AllowedStockBackOrigin = '/kds' | '/chef';
+
+export function normalizeStockFromParam(
+  from: string | null | undefined
+): AllowedStockBackOrigin | null {
+  if (from === '/kds' || from === '/chef') {
+    return from;
+  }
+  return null;
 }
 
-export function resolveStockBackAction(input: StockBackActionInput): 'back' | 'fallback' {
-  if (input.historyLength <= 1) return 'fallback';
-  if (!input.referrer || !input.referrer.trim()) return 'fallback';
-  if (!input.currentOrigin) return 'fallback';
-
-  try {
-    const referrerUrl = new URL(input.referrer);
-    if (referrerUrl.origin === input.currentOrigin) {
-      return 'back';
+export function buildStockHref(
+  basePath: '/kds/stock' | '/kds/stock/prep' | '/kds/stock/count',
+  from: string | null | undefined,
+  extraParams?: Record<string, string | undefined>
+): string {
+  const params = new URLSearchParams();
+  if (extraParams) {
+    for (const [key, value] of Object.entries(extraParams)) {
+      if (value) {
+        params.set(key, value);
+      }
     }
-    return 'fallback';
-  } catch {
-    return 'fallback';
   }
+  const normalizedFrom = normalizeStockFromParam(from);
+  if (normalizedFrom) {
+    params.set('from', normalizedFrom);
+  }
+  const qs = params.toString();
+  return qs ? `${basePath}?${qs}` : basePath;
+}
+
+export interface StockBackTargetInput {
+  from?: string | null;
+  historyLength: number;
+}
+
+export type StockBackTarget =
+  | { type: 'push'; href: AllowedStockBackOrigin }
+  | { type: 'back' };
+
+export function resolveStockBackTarget(input: StockBackTargetInput): StockBackTarget {
+  const normalizedFrom = normalizeStockFromParam(input.from);
+  if (normalizedFrom) {
+    return { type: 'push', href: normalizedFrom };
+  }
+  if (input.historyLength > 1) {
+    return { type: 'back' };
+  }
+  return { type: 'push', href: '/chef' };
 }
 
 // ==========================================

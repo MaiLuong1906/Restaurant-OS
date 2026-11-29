@@ -5,12 +5,19 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { stockService, calculateYieldAndMax } from '../../../../../lib/stockService';
 import { PrepBatch, StockItemWithStatus } from '../../../../../types';
-import { validatePrepQuantity, getPortionDisplay, stockStatusLabel } from '../stock-helpers';
+import {
+  validatePrepQuantity,
+  getPortionDisplay,
+  stockStatusLabel,
+  buildStockHref,
+} from '../stock-helpers';
 
 function StockPrepContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialDishId = searchParams.get('dishId');
+  const fromParam = searchParams.get('from');
+  const stockBackHref = buildStockHref('/kds/stock', fromParam);
 
   const [items, setItems] = useState<StockItemWithStatus[]>([]);
   const [prepBatches, setPrepBatches] = useState<PrepBatch[]>([]);
@@ -119,7 +126,7 @@ function StockPrepContent() {
 
       setSuccessMsg(`Đã nhập thêm ${addQuantity} phần cho món "${selectedDish.name}" thành công!`);
       setTimeout(() => {
-        router.push('/kds/stock');
+        router.push(stockBackHref);
       }, 1000);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Lỗi khi nhập thêm phần';
@@ -139,7 +146,7 @@ function StockPrepContent() {
       {/* Header */}
       <div className="flex items-center gap-3 pb-4 mb-6 border-b border-[#E9E4DC]">
         <Link
-          href="/kds/stock"
+          href={stockBackHref}
           className="min-h-[48px] min-w-[48px] px-3.5 py-2 rounded-[8px] bg-[#FFFFFF] hover:bg-[#F6F4F0] active:scale-95 text-[#2B2118] transition-colors border border-[#E9E4DC] flex items-center justify-center font-bold text-sm shadow-[0_1px_3px_rgba(0,0,0,0.08)]"
           aria-label="Quay lại Tồn kho"
         >

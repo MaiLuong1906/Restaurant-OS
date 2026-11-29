@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { stockService } from '../../../../../lib/stockService';
 import { useAuthStore } from '../../../../../stores/useAuthStore';
 import {
@@ -18,11 +18,15 @@ import {
   hasInvalidCountReasonLength,
   validateCountReason,
   summarizeStockCount,
+  buildStockHref,
   CountRow,
 } from '../stock-helpers';
 
-export default function StockCountPage() {
+function StockCountContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const fromParam = searchParams.get('from');
+  const stockBackHref = buildStockHref('/kds/stock', fromParam);
   const staffUser = useAuthStore((s) => s.staffUser);
 
   const [items, setItems] = useState<StockItemWithStatus[]>([]);
@@ -170,7 +174,7 @@ export default function StockCountPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-6 border-b border-[#E9E4DC]">
         <div className="flex items-center gap-3">
           <Link
-            href="/kds/stock"
+            href={stockBackHref}
             className="min-h-[48px] min-w-[48px] px-3.5 py-2 rounded-[8px] bg-[#FFFFFF] hover:bg-[#F6F4F0] active:scale-95 text-[#2B2118] transition-colors border border-[#E9E4DC] flex items-center justify-center font-bold text-sm shadow-[0_1px_3px_rgba(0,0,0,0.08)]"
             aria-label="Quay lại Tồn kho"
           >
@@ -241,7 +245,7 @@ export default function StockCountPage() {
 
           <button
             type="button"
-            onClick={() => router.push('/kds/stock')}
+            onClick={() => router.push(stockBackHref)}
             className="w-full min-h-[48px] px-6 py-3.5 rounded-[8px] bg-[#8C1D2C] hover:bg-[#6F1623] active:scale-95 text-[#FFFFFF] font-bold text-base transition-all shadow-sm"
           >
             Quay về Tồn kho
@@ -412,5 +416,19 @@ export default function StockCountPage() {
         </form>
       )}
     </div>
+  );
+}
+
+export default function StockCountPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#F6F4F0] text-[#7A6A58] p-6 flex items-center justify-center text-sm">
+          Đang tải dữ liệu kiểm đếm...
+        </div>
+      }
+    >
+      <StockCountContent />
+    </Suspense>
   );
 }
