@@ -42,7 +42,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 @Service
@@ -67,7 +66,6 @@ public class KdsStockService {
             "Lý do khác"
     );
 
-    private final Map<String, PrepBatchDto> prepBatchIdempotencyCache = new ConcurrentHashMap<>();
 
     /**
      * Case 6: Liệt kê tồn kho suất ăn KDS từ dishes + dish_portions (portion mặc định).
@@ -145,9 +143,16 @@ public class KdsStockService {
     @Transactional
     public PrepBatchDto createPrepBatch(CreatePrepBatchRequest req, String idempotencyKey) {
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            PrepBatchDto cached = prepBatchIdempotencyCache.get(idempotencyKey);
-            if (cached != null) {
-                return cached;
+            Optional<PrepBatchEntity> existing = prepBatchRepository.findByIdempotencyKey(idempotencyKey);
+            if (existing.isPresent()) {
+                PrepBatchEntity b = existing.get();
+                return PrepBatchDto.builder()
+                        .id(b.getId())
+                        .dishId(req.getDishId())
+                        .dishName(b.getBatchCode())
+                        .portions(req.getPortions())
+                        .createdAt(b.getPreppedAt())
+                        .build();
             }
         }
 
@@ -166,6 +171,7 @@ public class KdsStockService {
         List<InventoryItemEntity> itemsToSave = new ArrayList<>();
         InventoryItemEntity primaryItem = null;
         BigDecimal primaryRequired = BigDecimal.ZERO;
+        BigDecimal maxQtyRequired = BigDecimal.valueOf(-1);
 
         for (DishRecipeEntity recipe : recipes) {
             InventoryItemEntity inv = inventoryItemRepository.findById(recipe.getInventoryItemId())
@@ -177,7 +183,8 @@ public class KdsStockService {
             }
             inv.setCurrentStock(inv.getCurrentStock().subtract(required));
             itemsToSave.add(inv);
-            if (primaryItem == null) {
+            if (recipe.getQuantityRequired().compareTo(maxQtyRequired) > 0) {
+                maxQtyRequired = recipe.getQuantityRequired();
                 primaryItem = inv;
                 primaryRequired = required;
             }
@@ -193,32 +200,31 @@ public class KdsStockService {
         Instant endOfDay = LocalDate.now(ZoneId.systemDefault()).atTime(LocalTime.MAX).atZone(ZoneId.systemDefault()).toInstant();
         UUID batchId = UUID.randomUUID();
 
+        BigDecimal rawWeight = req.getRawKg() != null ? req.getRawKg() : primaryRequired;
+        BigDecimal usableWeight = req.getPreppedKg() != null ? req.getPreppedKg() : primaryRequired;
+
         PrepBatchEntity batchEntity = PrepBatchEntity.builder()
                 .id(batchId)
                 .batchCode("PREP-" + batchId.toString().substring(0, 8).toUpperCase())
                 .rawItemId(primaryItem.getId())
                 .preppedItemId(primaryItem.getId())
-                .rawWeight(primaryRequired)
-                .usableWeight(primaryRequired)
+                .rawWeight(rawWeight)
+                .usableWeight(usableWeight)
                 .preppedBy(getCurrentUserId())
                 .preppedAt(now)
                 .expiresAt(endOfDay)
                 .isDepleted(false)
+                .idempotencyKey(idempotencyKey != null && !idempotencyKey.isBlank() ? idempotencyKey : null)
                 .build();
         prepBatchRepository.save(batchEntity);
 
-        PrepBatchDto dto = PrepBatchDto.builder()
+        return PrepBatchDto.builder()
                 .id(batchId)
                 .dishId(dish.getId())
                 .dishName(dish.getName())
                 .portions(req.getPortions())
                 .createdAt(now)
                 .build();
-
-        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            prepBatchIdempotencyCache.put(idempotencyKey, dto);
-        }
-        return dto;
     }
 
     /**
@@ -420,6 +426,8 @@ public class KdsStockService {
         return WasteLogDto.TodayWastageSummary.builder()
                 .items(items)
                 .totalQuantity(totalQty)
+                .logCount(items.size())
+                .portionCount(totalQty)
                 .build();
     }
 
@@ -427,10 +435,18 @@ public class KdsStockService {
      * Case 9: Danh sách món ăn để chọn khi ghi hao hụt.
      */
     public List<WasteLogDto.DishOptionDto> listWastageDishOptions() {
+        Map<UUID, Integer> portionsByDish = dishPortionRepository.findAll().stream()
+                .filter(p -> Boolean.TRUE.equals(p.getIsDefault()))
+                .collect(Collectors.toMap(
+                        DishPortionEntity::getDishId,
+                        p -> p.getAvailablePortions() != null ? p.getAvailablePortions() : 0,
+                        (a, b) -> a
+                ));
         return dishRepository.findAll().stream()
                 .map(d -> WasteLogDto.DishOptionDto.builder()
                         .dishId(d.getId())
                         .dishName(d.getName())
+                        .stockQuantity(portionsByDish.getOrDefault(d.getId(), 0))
                         .build())
                 .collect(Collectors.toList());
     }
@@ -442,6 +458,8 @@ public class KdsStockService {
                 .dishName(dishName)
                 .quantity(e.getQuantity().intValue())
                 .reason(e.getReasonType())
+                .note(e.getNote())
+                .idempotencyKey(e.getIdempotencyKey())
                 .recordedBy("CHEF")
                 .recordedAt(e.getApprovedAt())
                 .build();

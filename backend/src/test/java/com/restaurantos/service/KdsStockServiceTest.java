@@ -12,6 +12,7 @@ import com.restaurantos.entity.DishPortionEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
 import com.restaurantos.entity.KitchenWastageEntity;
+import com.restaurantos.entity.PrepBatchEntity;
 import com.restaurantos.entity.UserEntity;
 import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRecipeRepository;
@@ -146,7 +147,11 @@ class KdsStockServiceTest {
         when(inventoryItemRepository.findById(invId)).thenReturn(Optional.of(inv));
 
         CreatePrepBatchRequest req = new CreatePrepBatchRequest(dishId, 10);
+        when(prepBatchRepository.findByIdempotencyKey("idem-prep-1")).thenReturn(Optional.empty());
         PrepBatchDto res1 = kdsStockService.createPrepBatch(req, "idem-prep-1");
+        when(prepBatchRepository.findByIdempotencyKey("idem-prep-1")).thenReturn(Optional.of(
+                PrepBatchEntity.builder().id(res1.getId()).batchCode("PREP-1").preppedAt(res1.getCreatedAt()).build()
+        ));
         PrepBatchDto res2 = kdsStockService.createPrepBatch(req, "idem-prep-1");
 
         assertThat(res1.getDishName()).isEqualTo("Phở Bò");

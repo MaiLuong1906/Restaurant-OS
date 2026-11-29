@@ -6,3 +6,6 @@ ALTER TABLE kitchen_wastages
     ADD COLUMN IF NOT EXISTS dish_id UUID REFERENCES dishes(id),
     ADD COLUMN IF NOT EXISTS note TEXT,
     ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(100) UNIQUE;
+
+ALTER TABLE prep_batches
+    ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(100) UNIQUE;

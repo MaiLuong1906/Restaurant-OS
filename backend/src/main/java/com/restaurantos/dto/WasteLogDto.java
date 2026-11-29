@@ -19,6 +19,8 @@ public class WasteLogDto {
     private String dishName;
     private Integer quantity;
     private String reason;
+    private String note;
+    private String idempotencyKey;
     private String recordedBy;
     private Instant recordedAt;
 
@@ -29,6 +31,8 @@ public class WasteLogDto {
     public static class TodayWastageSummary {
         private List<WasteLogDto> items;
         private Integer totalQuantity;
+        private Integer logCount;
+        private Integer portionCount;
     }
 
     @Data
@@ -38,5 +42,6 @@ public class WasteLogDto {
     public static class DishOptionDto {
         private UUID dishId;
         private String dishName;
+        private Integer stockQuantity;
     }
 }

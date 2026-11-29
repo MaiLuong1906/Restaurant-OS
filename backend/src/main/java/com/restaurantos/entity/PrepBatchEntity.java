@@ -47,4 +47,7 @@ public class PrepBatchEntity {
 
     @Column(name = "is_depleted", nullable = false)
     private Boolean isDepleted;
+
+    @Column(name = "idempotency_key", length = 100, unique = true)
+    private String idempotencyKey;
 }

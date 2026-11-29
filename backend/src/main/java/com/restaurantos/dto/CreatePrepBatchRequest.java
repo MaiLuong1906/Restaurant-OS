@@ -6,6 +6,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
 import java.util.UUID;
 
 @Data
@@ -19,4 +20,12 @@ public class CreatePrepBatchRequest {
     @NotNull(message = "Số phần chế biến không được để trống")
     @Min(value = 1, message = "Số phần chế biến phải >= 1")
     private Integer portions;
+
+    private BigDecimal rawKg;
+    private BigDecimal preppedKg;
+
+    public CreatePrepBatchRequest(UUID dishId, Integer portions) {
+        this.dishId = dishId;
+        this.portions = portions;
+    }
 }
