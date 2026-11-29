@@ -60,10 +60,10 @@ public class KdsStockService {
     private final KitchenWastageRepository kitchenWastageRepository;
 
     private static final java.util.Set<String> VALID_WASTE_REASONS = java.util.Set.of(
-            "Cháy / hỏng khi nấu",
-            "Rơi / đổ",
-            "Hết hạn / ôi thiu",
-            "Sơ chế lỗi",
+            "Nấu hỏng",
+            "Nguyên liệu hết hạn",
+            "Rơi vỡ",
+            "Khách trả lại",
             "Lý do khác"
     );
 

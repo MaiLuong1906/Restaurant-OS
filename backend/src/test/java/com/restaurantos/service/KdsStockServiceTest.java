@@ -232,12 +232,12 @@ class KdsStockServiceTest {
         when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of());
         when(kitchenWastageRepository.findByIdempotencyKey("idem-w-1")).thenReturn(Optional.empty());
 
-        CreateWastageRequest req = new CreateWastageRequest(dishId, 2, "Cháy / hỏng khi nấu", null);
+        CreateWastageRequest req = new CreateWastageRequest(dishId, 2, "Nấu hỏng", null);
         WasteLogDto res = kdsStockService.createWastage(req, "idem-w-1");
 
         assertThat(res.getDishName()).isEqualTo("Phở Bò");
         assertThat(res.getQuantity()).isEqualTo(2);
-        assertThat(res.getReason()).isEqualTo("Cháy / hỏng khi nấu");
+        assertThat(res.getReason()).isEqualTo("Nấu hỏng");
         verify(kitchenWastageRepository, times(1)).save(any(KitchenWastageEntity.class));
     }
 
@@ -261,7 +261,7 @@ class KdsStockServiceTest {
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
         when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of());
 
-        CreateWastageRequest req = new CreateWastageRequest(dishId, 1, "Cháy / hỏng khi nấu", null);
+        CreateWastageRequest req = new CreateWastageRequest(dishId, 1, "Nấu hỏng", null);
         assertThatThrownBy(() -> kdsStockService.createWastage(req, null))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("401");
