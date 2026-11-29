@@ -4,7 +4,7 @@ import React, { useEffect, useState, useMemo, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { stockService, calculateYieldAndMax } from '../../../../../lib/stockService';
-import { StockItemWithStatus } from '../../../../../types';
+import { PrepBatch, StockItemWithStatus } from '../../../../../types';
 import { validatePrepQuantity, getPortionDisplay, stockStatusLabel } from '../stock-helpers';
 
 function StockPrepContent() {
@@ -13,6 +13,7 @@ function StockPrepContent() {
   const initialDishId = searchParams.get('dishId');
 
   const [items, setItems] = useState<StockItemWithStatus[]>([]);
+  const [prepBatches, setPrepBatches] = useState<PrepBatch[]>([]);
   const [selectedId, setSelectedId] = useState<string>('');
   const [loading, setLoading] = useState(true);
 
@@ -27,11 +28,14 @@ function StockPrepContent() {
 
   useEffect(() => {
     let active = true;
-    stockService
-      .getStockItems()
-      .then((data: StockItemWithStatus[]) => {
+    Promise.all([
+      stockService.getStockItems(),
+      stockService.getPrepBatches().catch(() => [] as PrepBatch[]),
+    ])
+      .then(([data, batches]) => {
         if (!active) return;
         setItems(data);
+        setPrepBatches(batches);
         if (data.length > 0) {
           const match = initialDishId && data.find((d: StockItemWithStatus) => d.id === initialDishId);
           const defaultItem = match || data[0];
@@ -456,6 +460,33 @@ function StockPrepContent() {
                 {submitting ? 'Đang lưu vào kho...' : 'Xác nhận nhập phần'}
               </button>
             </form>
+          )}
+
+          {/* Danh sách mẻ sơ chế trong ca */}
+          {prepBatches.length > 0 && (
+            <div className="bg-[#FFFFFF] border border-[#E9E4DC] rounded-[8px] p-4 md:p-5 shadow-[0_1px_3px_rgba(0,0,0,0.08)]">
+              <h2 className="text-base font-bold text-[#141210] mb-3">
+                Mẻ sơ chế trong ca ({prepBatches.length})
+              </h2>
+              <div className="divide-y divide-[#E9E4DC]">
+                {prepBatches.map((batch) => (
+                  <div key={batch.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
+                    <div>
+                      <p className="font-semibold text-[#141210]">{batch.dishName}</p>
+                      <p className="text-xs text-[#7A6A58]">
+                        {new Date(batch.createdAt).toLocaleTimeString('vi-VN', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </p>
+                    </div>
+                    <span className="font-extrabold text-[#5F7F5E] tabular-nums">
+                      +{batch.portions} phần
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       )}

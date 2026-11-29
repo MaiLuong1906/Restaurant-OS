@@ -526,6 +526,14 @@ export interface YieldAndMax {
   maxPortions: number;
 }
 
+export interface PrepBatch {
+  id: string;
+  dishId: string;
+  dishName: string;
+  portions: number;
+  createdAt: string;
+}
+
 export interface StockCountSnapshot {
   dishId: string;
   dishName: string;

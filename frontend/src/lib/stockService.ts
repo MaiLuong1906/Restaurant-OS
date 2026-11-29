@@ -1,5 +1,6 @@
 import {
   DishBom,
+  PrepBatch,
   StockItem,
   StockItemStatus,
   StockItemWithStatus,
@@ -14,6 +15,7 @@ import {
   createValidationError,
 } from '../services/mock';
 import { fetchApi } from './api-client';
+import { generateIdempotencyKey } from './utils';
 
 interface ApiStockItemDto {
   id: string;
@@ -116,6 +118,7 @@ export interface StockServiceOptions {
 
 export class StockService {
   private items: StockItem[];
+  private prepBatches: PrepBatch[] = [];
   private countHistory: RecordStockCountResult[] = [];
   private readonly liveOverride?: boolean;
 
@@ -133,6 +136,7 @@ export class StockService {
    */
   reset(): void {
     this.items = deepClone(MOCK_STOCK_ITEMS as StockItem[]);
+    this.prepBatches = [];
     this.countHistory = [];
   }
 
@@ -170,16 +174,59 @@ export class StockService {
   }
 
   /**
+   * Danh sách mẻ sơ chế trong ca hiện tại
+   */
+  async getPrepBatches(): Promise<PrepBatch[]> {
+    if (this.isLiveMode()) {
+      const data = await fetchApi<PrepBatch[]>('/kds/prep-batches');
+      return data || [];
+    }
+
+    return deepClone(this.prepBatches);
+  }
+
+  /**
    * Nhập thêm số phần sau sơ chế (đầu ca hoặc giữa ca)
    */
   async addPortions(
     dishId: string,
     quantity: number,
     preppedKg?: number,
-    rawKg?: number
+    rawKg?: number,
+    idempotencyKey?: string
   ): Promise<StockItemWithStatus> {
     if (!Number.isInteger(quantity) || quantity <= 0) {
       throw createValidationError('Số phần nhập thêm phải là số nguyên dương lớn hơn 0');
+    }
+
+    if (this.isLiveMode()) {
+      const batch = await fetchApi<PrepBatch>('/kds/prep-batches', {
+        method: 'POST',
+        headers: {
+          'X-Idempotency-Key': idempotencyKey || generateIdempotencyKey(),
+        },
+        body: JSON.stringify({
+          dishId,
+          portions: quantity,
+        }),
+      });
+
+      try {
+        return await this.getStockItemById(dishId);
+      } catch {
+        const fallbackItem: StockItem = {
+          id: batch.dishId || dishId,
+          name: batch.dishName || '',
+          portions: batch.portions,
+          manualOut: false,
+          autoOut: false,
+          bom: null,
+        };
+        return {
+          ...fallbackItem,
+          status: deriveStockStatus(fallbackItem),
+        };
+      }
     }
 
     const item = this.items.find((i) => i.id === dishId);
@@ -212,6 +259,14 @@ export class StockService {
     }
 
     item.portions += quantity;
+
+    this.prepBatches.unshift({
+      id: `prep-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      dishId: item.id,
+      dishName: item.name,
+      portions: quantity,
+      createdAt: new Date().toISOString(),
+    });
 
     // Tự động gỡ cờ hết món nếu có
     const wasOut = item.manualOut || item.autoOut;
