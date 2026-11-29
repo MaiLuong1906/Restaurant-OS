@@ -474,13 +474,33 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
 
     const spy = vi.spyOn(apiClient, 'fetchApi').mockRejectedValue(new Error('403 Forbidden'));
 
+    // 1. lockTableForSettlement thất bại -> revert về OCCUPIED
     usePosStore.getState().lockTableForSettlement(table2Uuid);
-    // Đợi promise catch xử lý revert
-    await new Promise((r) => setTimeout(r, 10));
-
-    const revertedTable = usePosStore.getState().tables.find((t) => t.id === table2Uuid)!;
-    expect(revertedTable.status).toBe('OCCUPIED');
+    await new Promise((r) => setTimeout(r, 15));
+    expect(usePosStore.getState().tables.find((t) => t.id === table2Uuid)?.status).toBe('OCCUPIED');
     expect(usePosStore.getState().lastActionToast).toContain('Không thể khóa trạng thái');
+
+    // 2. unlockTableState thất bại -> revert về LOCKED
+    usePosStore.setState({
+      tables: usePosStore.getState().tables.map((t) =>
+        t.id === table2Uuid ? { ...t, status: 'LOCKED', lockedBy: 'Thu ngân Minh Anh' } : t
+      ),
+    });
+    usePosStore.getState().unlockTableState(table2Uuid);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(usePosStore.getState().tables.find((t) => t.id === table2Uuid)?.status).toBe('LOCKED');
+    expect(usePosStore.getState().lastActionToast).toContain('Không thể mở khóa');
+
+    // 3. markTableCleanDone thất bại -> revert về CLEANING
+    usePosStore.setState({
+      tables: usePosStore.getState().tables.map((t) =>
+        t.id === table2Uuid ? { ...t, status: 'CLEANING', lockedBy: undefined } : t
+      ),
+    });
+    usePosStore.getState().markTableCleanDone(table2Uuid);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(usePosStore.getState().tables.find((t) => t.id === table2Uuid)?.status).toBe('CLEANING');
+    expect(usePosStore.getState().lastActionToast).toContain('Không thể xác nhận dọn bàn');
 
     spy.mockRestore();
   });

@@ -943,7 +943,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         ? resolveReservationTargetDate(input.reservedTime, now).reservedDate
         : input.reservedDate;
 
-    const tempId = generateIdempotencyKey();
+    const tempId = isUuidTable ? generateIdempotencyKey() : `res_local_${Date.now()}`;
     const newReservation: TableReservation = {
       id: tempId,
       customerName: input.customerName.trim(),
@@ -960,8 +960,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
       status: 'CONFIRMED',
     };
 
-    const prevReservations = [...reservations];
-    const prevTables = tables.map((t) => ({ ...t }));
+    const prevTableSnapshot = targetTable ? { ...targetTable } : null;
     const prevShift: ShiftSettlementRecord = {
       ...shift,
       drawerOpenLogs: [...shift.drawerOpenLogs],
@@ -1045,12 +1044,14 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         })
         .catch((err) => {
           const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi tạo đặt bàn';
-          set({
-            reservations: prevReservations,
-            tables: prevTables,
+          set((state) => ({
+            reservations: state.reservations.filter((r) => r.id !== tempId),
+            tables: prevTableSnapshot
+              ? state.tables.map((t) => (t.id === input.tableId ? prevTableSnapshot : t))
+              : state.tables,
             shift: prevShift,
             lastActionToast: `Không thể tạo đặt bàn ${newReservation.tableLabel}: ${reason} (Đã hoàn tác tiền cọc & trạng thái bàn).`,
-          });
+          }));
         });
     }
 
@@ -1064,9 +1065,10 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
     const res = reservations.find((r) => r.id === reservationId);
     if (!res) return;
 
-    const prevReservations = [...reservations];
-    const prevTables = tables.map((t) => ({ ...t }));
-    const isUuidReservation = UUID_V4_REGEX.test(reservationId);
+    const prevReservation = { ...res };
+    const prevTable = tables.find((t) => t.id === res.tableId);
+    const prevTableSnapshot = prevTable ? { ...prevTable } : null;
+    const isUuidReservation = UUID_V4_REGEX.test(reservationId) && UUID_V4_REGEX.test(res.tableId);
 
     set({
       reservations: reservations.map((r) =>
@@ -1104,11 +1106,15 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         })
         .catch((err) => {
           const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi Check-in';
-          set({
-            reservations: prevReservations,
-            tables: prevTables,
+          set((state) => ({
+            reservations: state.reservations.map((r) =>
+              r.id === reservationId ? prevReservation : r
+            ),
+            tables: prevTableSnapshot
+              ? state.tables.map((t) => (t.id === res.tableId ? prevTableSnapshot : t))
+              : state.tables,
             lastActionToast: `Không thể Check-in ${res.tableLabel}: ${reason} (Đã hoàn tác trạng thái bàn).`,
-          });
+          }));
         });
     }
   },
@@ -1119,9 +1125,10 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
     const res = reservations.find((r) => r.id === reservationId);
     if (!res) return;
 
-    const prevReservations = [...reservations];
-    const prevTables = tables.map((t) => ({ ...t }));
-    const isUuidReservation = UUID_V4_REGEX.test(reservationId);
+    const prevReservation = { ...res };
+    const prevTable = tables.find((t) => t.id === res.tableId);
+    const prevTableSnapshot = prevTable ? { ...prevTable } : null;
+    const isUuidReservation = UUID_V4_REGEX.test(reservationId) && UUID_V4_REGEX.test(res.tableId);
 
     set({
       reservations: reservations.map((r) =>
@@ -1158,11 +1165,15 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         })
         .catch((err) => {
           const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi hủy đặt bàn';
-          set({
-            reservations: prevReservations,
-            tables: prevTables,
+          set((state) => ({
+            reservations: state.reservations.map((r) =>
+              r.id === reservationId ? prevReservation : r
+            ),
+            tables: prevTableSnapshot
+              ? state.tables.map((t) => (t.id === res.tableId ? prevTableSnapshot : t))
+              : state.tables,
             lastActionToast: `Không thể hủy đặt bàn ${res.tableLabel}: ${reason} (Đã khôi phục trạng thái đặt bàn).`,
-          });
+          }));
         });
     }
   },
@@ -1403,7 +1414,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
     const target = tables.find((t) => t.id === tableId);
     if (!target || target.status === 'IDLE' || target.status === 'CLEANING') return;
 
-    const prevTables = tables.map((t) => ({ ...t }));
+    const prevTableSnapshot = { ...target };
     const isUuidTable = UUID_V4_REGEX.test(tableId);
 
     set({
@@ -1434,10 +1445,10 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         })
         .catch((err) => {
           const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi khóa bàn';
-          set({
-            tables: prevTables,
+          set((state) => ({
+            tables: state.tables.map((t) => (t.id === tableId ? prevTableSnapshot : t)),
             lastActionToast: `Không thể khóa trạng thái ${target.label}: ${reason}. Vui lòng thử lại.`,
-          });
+          }));
         });
     }
   },
@@ -1448,7 +1459,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
     const target = tables.find((t) => t.id === tableId);
     if (!target || target.status !== 'LOCKED') return;
 
-    const prevTables = tables.map((t) => ({ ...t }));
+    const prevTableSnapshot = { ...target };
     const isUuidTable = UUID_V4_REGEX.test(tableId);
 
     set({
@@ -1479,10 +1490,10 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         })
         .catch((err) => {
           const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi mở khóa bàn';
-          set({
-            tables: prevTables,
+          set((state) => ({
+            tables: state.tables.map((t) => (t.id === tableId ? prevTableSnapshot : t)),
             lastActionToast: `Không thể mở khóa ${target.label}: ${reason}. Vui lòng thử lại.`,
-          });
+          }));
         });
     }
   },
@@ -1698,7 +1709,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
     const table = tables.find((t) => t.id === tableId);
     if (!table) return;
 
-    const prevTables = tables.map((t) => ({ ...t }));
+    const prevTableSnapshot = { ...table };
     const isUuidTable = UUID_V4_REGEX.test(tableId);
 
     set({
@@ -1725,10 +1736,10 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         })
         .catch((err) => {
           const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi cập nhật dọn bàn';
-          set({
-            tables: prevTables,
+          set((state) => ({
+            tables: state.tables.map((t) => (t.id === tableId ? prevTableSnapshot : t)),
             lastActionToast: `Không thể xác nhận dọn bàn ${table.label}: ${reason}. Vui lòng thử lại.`,
-          });
+          }));
         });
     }
   },
