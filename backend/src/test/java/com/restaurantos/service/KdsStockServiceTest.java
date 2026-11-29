@@ -1,22 +1,36 @@
 package com.restaurantos.service;
 
+import com.restaurantos.dto.CreatePrepBatchRequest;
+import com.restaurantos.dto.PrepBatchDto;
 import com.restaurantos.dto.StockItemWithStatusDto;
 import com.restaurantos.entity.DishEntity;
 import com.restaurantos.entity.DishPortionEntity;
+import com.restaurantos.entity.DishRecipeEntity;
+import com.restaurantos.entity.InventoryItemEntity;
 import com.restaurantos.repository.DishPortionRepository;
+import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
+import com.restaurantos.repository.InventoryItemRepository;
+import com.restaurantos.repository.PrepBatchRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -27,6 +41,15 @@ class KdsStockServiceTest {
 
     @Mock
     private DishPortionRepository dishPortionRepository;
+
+    @Mock
+    private DishRecipeRepository dishRecipeRepository;
+
+    @Mock
+    private InventoryItemRepository inventoryItemRepository;
+
+    @Mock
+    private PrepBatchRepository prepBatchRepository;
 
     @InjectMocks
     private KdsStockService kdsStockService;
@@ -67,5 +90,55 @@ class KdsStockServiceTest {
         Optional<StockItemWithStatusDto> result = kdsStockService.getStockById(missingId);
 
         assertThat(result).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Case 7: createPrepBatch đủ nguyên liệu -> trừ kho, tăng portion, idempotent không trừ 2 lần")
+    void createPrepBatch_sufficientStock_updatesAndIsIdempotent() {
+        UUID dishId = UUID.randomUUID();
+        UUID invId = UUID.randomUUID();
+        DishEntity dish = DishEntity.builder().id(dishId).name("Phở Bò").isAvailable(true).build();
+        DishPortionEntity portion = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(dishId).isDefault(true).availablePortions(5).build();
+        DishRecipeEntity recipe = DishRecipeEntity.builder().id(UUID.randomUUID()).dishId(dishId).inventoryItemId(invId).quantityRequired(new BigDecimal("0.200")).build();
+        InventoryItemEntity inv = InventoryItemEntity.builder().id(invId).name("Thịt bò").unit("kg").currentStock(new BigDecimal("5.000")).build();
+
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+        when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(recipe));
+        when(inventoryItemRepository.findById(invId)).thenReturn(Optional.of(inv));
+
+        CreatePrepBatchRequest req = new CreatePrepBatchRequest(dishId, 10);
+        PrepBatchDto res1 = kdsStockService.createPrepBatch(req, "idem-prep-1");
+        PrepBatchDto res2 = kdsStockService.createPrepBatch(req, "idem-prep-1");
+
+        assertThat(res1.getDishName()).isEqualTo("Phở Bò");
+        assertThat(res1.getPortions()).isEqualTo(10);
+        assertThat(res2.getId()).isEqualTo(res1.getId());
+        assertThat(inv.getCurrentStock()).isEqualByComparingTo("3.000");
+        assertThat(portion.getAvailablePortions()).isEqualTo(15);
+        verify(prepBatchRepository, times(1)).save(any());
+    }
+
+    @Test
+    @DisplayName("Case 7: createPrepBatch thiếu nguyên liệu -> ném 400, không trừ kho")
+    void createPrepBatch_insufficientStock_throws400AndDoesNotDeduct() {
+        UUID dishId = UUID.randomUUID();
+        UUID invId = UUID.randomUUID();
+        DishEntity dish = DishEntity.builder().id(dishId).name("Phở Bò").isAvailable(true).build();
+        DishPortionEntity portion = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(dishId).isDefault(true).availablePortions(5).build();
+        DishRecipeEntity recipe = DishRecipeEntity.builder().id(UUID.randomUUID()).dishId(dishId).inventoryItemId(invId).quantityRequired(new BigDecimal("1.000")).build();
+        InventoryItemEntity inv = InventoryItemEntity.builder().id(invId).name("Thịt bò").unit("kg").currentStock(new BigDecimal("2.000")).build();
+
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+        when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(recipe));
+        when(inventoryItemRepository.findById(invId)).thenReturn(Optional.of(inv));
+
+        CreatePrepBatchRequest req = new CreatePrepBatchRequest(dishId, 5);
+        assertThatThrownBy(() -> kdsStockService.createPrepBatch(req, "idem-prep-fail"))
+                .isInstanceOf(ResponseStatusException.class);
+
+        verify(inventoryItemRepository, never()).saveAll(any());
+        verify(prepBatchRepository, never()).save(any());
     }
 }

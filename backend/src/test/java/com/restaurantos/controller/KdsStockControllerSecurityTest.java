@@ -15,6 +15,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.util.UUID;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(KdsStockController.class)
@@ -34,6 +35,8 @@ class KdsStockControllerSecurityTest {
         mockMvc.perform(get("/api/v1/kds/stock"))
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/v1/kds/stock/" + UUID.randomUUID()))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/kds/prep-batches"))
                 .andExpect(status().isUnauthorized());
     }
 }
