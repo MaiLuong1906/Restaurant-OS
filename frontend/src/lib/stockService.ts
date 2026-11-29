@@ -1,4 +1,5 @@
 import {
+  DishBom,
   StockItem,
   StockItemStatus,
   StockItemWithStatus,
@@ -12,6 +13,65 @@ import {
   createNotFoundError,
   createValidationError,
 } from '../services/mock';
+import { fetchApi } from './api-client';
+
+interface ApiStockItemDto {
+  id: string;
+  name: string;
+  portions?: number | null;
+  manualOut?: boolean | null;
+  autoOut?: boolean | null;
+  bom?: DishBom | number | null;
+  status?: string | null;
+  meta?: StockItem['meta'];
+}
+
+function isDishBom(value: unknown): value is DishBom {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'rawKg' in value &&
+    'preppedKg' in value &&
+    'grams' in value &&
+    typeof (value as DishBom).rawKg === 'number' &&
+    typeof (value as DishBom).preppedKg === 'number' &&
+    typeof (value as DishBom).grams === 'number'
+  );
+}
+
+export function normalizeApiStockStatus(
+  rawStatus: string | null | undefined,
+  item: StockItem
+): StockItemStatus {
+  const normalized = (rawStatus || '').trim().toLowerCase();
+  if (normalized === 'out' || normalized === 'hết') {
+    return 'out';
+  }
+  if (normalized === 'low' || normalized === 'sắp hết') {
+    return 'low';
+  }
+  if (normalized === 'ok' || normalized === 'đủ') {
+    return 'ok';
+  }
+  return deriveStockStatus(item);
+}
+
+export function normalizeApiStockItem(raw: ApiStockItemDto): StockItemWithStatus {
+  const baseItem: StockItem = {
+    id: String(raw.id),
+    name: raw.name,
+    portions: typeof raw.portions === 'number' ? raw.portions : 0,
+    manualOut: Boolean(raw.manualOut),
+    autoOut: Boolean(raw.autoOut),
+    bom: isDishBom(raw.bom) ? raw.bom : null,
+    ...(raw.meta ? { meta: raw.meta } : {}),
+  };
+
+  return {
+    ...baseItem,
+    status: normalizeApiStockStatus(raw.status, baseItem),
+  };
+}
 
 export function calculateYieldAndMax(
   rawKg: number,
@@ -50,12 +110,22 @@ export function deriveStockStatus(item: StockItem): StockItemStatus {
   return 'ok';
 }
 
+export interface StockServiceOptions {
+  live?: boolean;
+}
+
 export class StockService {
   private items: StockItem[];
   private countHistory: RecordStockCountResult[] = [];
+  private readonly liveOverride?: boolean;
 
-  constructor() {
+  constructor(options?: StockServiceOptions) {
     this.items = deepClone(MOCK_STOCK_ITEMS as StockItem[]);
+    this.liveOverride = options?.live;
+  }
+
+  private isLiveMode(): boolean {
+    return this.liveOverride ?? process.env.NEXT_PUBLIC_KDS_MODE === 'live';
   }
 
   /**
@@ -70,6 +140,11 @@ export class StockService {
    * Danh sách tồn kho theo món kèm trạng thái phái sinh
    */
   async getStockItems(): Promise<StockItemWithStatus[]> {
+    if (this.isLiveMode()) {
+      const data = await fetchApi<ApiStockItemDto[]>('/kds/stock');
+      return (data || []).map(normalizeApiStockItem);
+    }
+
     return this.items.map((item) => ({
       ...deepClone(item),
       status: deriveStockStatus(item),
@@ -77,6 +152,13 @@ export class StockService {
   }
 
   async getStockItemById(dishId: string): Promise<StockItemWithStatus> {
+    if (this.isLiveMode()) {
+      const data = await fetchApi<ApiStockItemDto>(
+        `/kds/stock/${encodeURIComponent(dishId)}`
+      );
+      return normalizeApiStockItem(data);
+    }
+
     const item = this.items.find((i) => i.id === dishId);
     if (!item) {
       throw createNotFoundError('StockItem', dishId);
