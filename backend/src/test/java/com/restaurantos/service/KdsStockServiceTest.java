@@ -1,7 +1,9 @@
 package com.restaurantos.service;
 
 import com.restaurantos.dto.CreatePrepBatchRequest;
+import com.restaurantos.dto.CreateStockCountRequest;
 import com.restaurantos.dto.PrepBatchDto;
+import com.restaurantos.dto.StockCountSessionDto;
 import com.restaurantos.dto.StockItemWithStatusDto;
 import com.restaurantos.entity.DishEntity;
 import com.restaurantos.entity.DishPortionEntity;
@@ -12,6 +14,8 @@ import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
 import com.restaurantos.repository.InventoryItemRepository;
 import com.restaurantos.repository.PrepBatchRepository;
+import com.restaurantos.repository.StockAuditItemRepository;
+import com.restaurantos.repository.StockAuditSessionRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -50,6 +54,12 @@ class KdsStockServiceTest {
 
     @Mock
     private PrepBatchRepository prepBatchRepository;
+
+    @Mock
+    private StockAuditSessionRepository stockAuditSessionRepository;
+
+    @Mock
+    private StockAuditItemRepository stockAuditItemRepository;
 
     @InjectMocks
     private KdsStockService kdsStockService;
@@ -140,5 +150,48 @@ class KdsStockServiceTest {
 
         verify(inventoryItemRepository, never()).saveAll(any());
         verify(prepBatchRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Case 8: createStockCount khớp sổ -> chốt được; lệch có lý do -> chốt được & xem lại được")
+    void createStockCount_validMatchedAndVarianceWithReason_succeeds() {
+        UUID d1 = UUID.randomUUID();
+        DishPortionEntity p1 = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(d1).isDefault(true).availablePortions(10).build();
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(d1)).thenReturn(Optional.of(p1));
+
+        // Khớp sổ
+        CreateStockCountRequest matchedReq = new CreateStockCountRequest(
+                List.of(new CreateStockCountRequest.StockCountItemInput(d1, 10, null)),
+                "CHEF"
+        );
+        StockCountSessionDto matchedSession = kdsStockService.createStockCount(matchedReq);
+        assertThat(matchedSession.getItems()).hasSize(1);
+        assertThat(matchedSession.getItems().get(0).getVariance()).isEqualTo(0);
+
+        // Lệch có lý do hợp lệ
+        CreateStockCountRequest varianceReq = new CreateStockCountRequest(
+                List.of(new CreateStockCountRequest.StockCountItemInput(d1, 8, "Khách làm rơi 2 phần")),
+                "CHEF"
+        );
+        StockCountSessionDto varianceSession = kdsStockService.createStockCount(varianceReq);
+        assertThat(varianceSession.getItems().get(0).getVariance()).isEqualTo(-2);
+        assertThat(varianceSession.getItems().get(0).getReason()).isEqualTo("Khách làm rơi 2 phần");
+        assertThat(kdsStockService.listStockCounts()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("Case 8: createStockCount lệch không lý do hoặc lý do < 5 ký tự -> ném 400")
+    void createStockCount_varianceWithoutReason_throws400() {
+        UUID d1 = UUID.randomUUID();
+        DishPortionEntity p1 = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(d1).isDefault(true).availablePortions(10).build();
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(d1)).thenReturn(Optional.of(p1));
+
+        CreateStockCountRequest badReq = new CreateStockCountRequest(
+                List.of(new CreateStockCountRequest.StockCountItemInput(d1, 7, "Hư")),
+                "CHEF"
+        );
+        assertThatThrownBy(() -> kdsStockService.createStockCount(badReq))
+                .isInstanceOf(ResponseStatusException.class);
+        verify(stockAuditSessionRepository, never()).save(any());
     }
 }

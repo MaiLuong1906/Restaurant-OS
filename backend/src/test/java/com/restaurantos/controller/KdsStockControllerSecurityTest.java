@@ -38,5 +38,7 @@ class KdsStockControllerSecurityTest {
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(post("/api/v1/kds/prep-batches"))
                 .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/kds/stock-counts"))
+                .andExpect(status().isUnauthorized());
     }
 }

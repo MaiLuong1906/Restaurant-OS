@@ -2,7 +2,9 @@ package com.restaurantos.controller;
 
 import com.restaurantos.common.dto.ApiResponse;
 import com.restaurantos.dto.CreatePrepBatchRequest;
+import com.restaurantos.dto.CreateStockCountRequest;
 import com.restaurantos.dto.PrepBatchDto;
+import com.restaurantos.dto.StockCountSessionDto;
 import com.restaurantos.dto.StockItemWithStatusDto;
 import com.restaurantos.service.KdsStockService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -58,5 +60,19 @@ public class KdsStockController {
     @Operation(summary = "Case 7: Lấy danh sách mẻ chế biến trong ca")
     public ResponseEntity<ApiResponse<List<PrepBatchDto>>> listPrepBatches() {
         return ResponseEntity.ok(ApiResponse.success(kdsStockService.listPrepBatches(), "Lấy danh sách mẻ chế biến thành công"));
+    }
+
+    @PostMapping("/stock-counts")
+    @Operation(summary = "Case 8: Chốt phiên kiểm kho cuối ca (bắt buộc lý do 5-200 ký tự nếu lệch)")
+    public ResponseEntity<ApiResponse<StockCountSessionDto>> createStockCount(
+            @Valid @RequestBody CreateStockCountRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(kdsStockService.createStockCount(request), "Chốt kiểm kho cuối ca thành công"));
+    }
+
+    @GetMapping("/stock-counts")
+    @Operation(summary = "Case 8: Lấy danh sách phiên kiểm kho đã chốt trong ca")
+    public ResponseEntity<ApiResponse<List<StockCountSessionDto>>> listStockCounts() {
+        return ResponseEntity.ok(ApiResponse.success(kdsStockService.listStockCounts(), "Lấy danh sách phiên kiểm kho thành công"));
     }
 }
