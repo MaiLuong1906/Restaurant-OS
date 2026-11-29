@@ -126,6 +126,35 @@ describe('customerMenuService & Mapper Test Suite', () => {
       expect(result.description).toContain('2x Nem Rán Phố Cổ, 4x Bún Chả Than Hoa');
       expect(result.subCategory).toBe('MAIN');
     });
+
+    it('maps dish with optionGroups from backend correctly', () => {
+      const sampleOptionGroups = [
+        {
+          id: 'grp-ice',
+          name: 'Lượng Đá',
+          isRequired: true,
+          items: [
+            { id: 'opt-ice-100', name: '100% Đá', extraPrice: 0, isDefault: true },
+            { id: 'opt-ice-50', name: '50% Đá', extraPrice: 0 },
+          ],
+        },
+      ];
+
+      const dto: CustomerDishDto = {
+        id: 'dish-tea',
+        name: 'Trà Sen Vàng Phố Cổ',
+        price: 45000,
+        category: 'DRINK',
+        isAvailable: true,
+        optionGroups: sampleOptionGroups,
+      };
+
+      const result = mapDtoToCustomerDish(dto);
+      expect(result.optionGroups).toBeDefined();
+      expect(result.optionGroups).toHaveLength(1);
+      expect(result.optionGroups?.[0].name).toBe('Lượng Đá');
+      expect(result.optionGroups?.[0].items).toHaveLength(2);
+    });
   });
 
   describe('getTableInfo', () => {

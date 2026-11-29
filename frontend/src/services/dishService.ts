@@ -2,43 +2,12 @@ import { fetchApi } from '../lib/api-client';
 import {
   ComboItemRequest,
   CreateDishRequest,
-  DishOptionGroup,
   DishPageParams,
   DishResponseDto,
   UpdateDishAvailabilityRequest,
   UpdateDishRequest,
 } from '../types/dish';
 import { PageResponse } from '../types/user';
-
-const LOCAL_STORAGE_KEY = 'restaurant_os_dish_options_cache';
-
-function getStoredOptionGroups(dishId: string, _category?: string): DishOptionGroup[] | undefined {
-  if (typeof window === 'undefined') return undefined;
-  try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (raw) {
-      const cache = JSON.parse(raw);
-      if (cache[dishId] !== undefined) return cache[dishId];
-    }
-  } catch {
-    // Fallback im lặng
-  }
-  return undefined;
-}
-
-function saveStoredOptionGroups(dishId: string, groups?: DishOptionGroup[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-    const cache = raw ? JSON.parse(raw) : {};
-    if (groups !== undefined) {
-      cache[dishId] = groups;
-    }
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(cache));
-  } catch {
-    // Fallback im lặng
-  }
-}
 
 export const dishService = {
   /**
@@ -68,11 +37,10 @@ export const dishService = {
     const raw = await fetchApi<PageResponse<DishResponseDto> | DishResponseDto[]>(endpoint);
 
     // Chuẩn hóa: hỗ trợ cả PageResponse từ Backend và Array fallback
-    let response: PageResponse<DishResponseDto>;
     if (Array.isArray(raw)) {
       const page = params?.page ?? 0;
       const size = params?.size ?? 10;
-      response = {
+      return {
         items: raw,
         page,
         size,
@@ -83,22 +51,9 @@ export const dishService = {
         hasNext: false,
         hasPrevious: false,
       };
-    } else {
-      response = raw;
     }
 
-    // Gắn optionGroups từ cache nếu backend chưa trả về field này
-    response.items = response.items.map((dish) => {
-      if (dish.optionGroups === undefined) {
-        return {
-          ...dish,
-          optionGroups: getStoredOptionGroups(dish.id, dish.category) ?? [],
-        };
-      }
-      return dish;
-    });
-
-    return response;
+    return raw;
   },
 
   /**
@@ -115,11 +70,7 @@ export const dishService = {
    * Endpoint: GET /api/v1/admin/dishes/{id}
    */
   async getDishById(id: string): Promise<DishResponseDto> {
-    const res = await fetchApi<DishResponseDto>(`/admin/dishes/${id}`);
-    if (res.optionGroups === undefined) {
-      res.optionGroups = getStoredOptionGroups(res.id, res.category) ?? [];
-    }
-    return res;
+    return fetchApi<DishResponseDto>(`/admin/dishes/${id}`);
   },
 
   /**
@@ -127,24 +78,10 @@ export const dishService = {
    * Endpoint: POST /api/v1/admin/dishes
    */
   async createDish(request: CreateDishRequest): Promise<DishResponseDto> {
-    const groups = request.options ?? request.optionGroups;
-    const payload =
-      groups !== undefined
-        ? {
-            ...request,
-            options: groups,
-            optionGroups: groups,
-          }
-        : request;
-    const res = await fetchApi<DishResponseDto>('/admin/dishes', {
+    return fetchApi<DishResponseDto>('/admin/dishes', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify(request),
     });
-    if (groups !== undefined) {
-      saveStoredOptionGroups(res.id, groups);
-      res.optionGroups = groups;
-    }
-    return res;
   },
 
   /**
@@ -152,26 +89,10 @@ export const dishService = {
    * Endpoint: PUT /api/v1/admin/dishes/{id}
    */
   async updateDish(id: string, request: UpdateDishRequest): Promise<DishResponseDto> {
-    const groups = request.options ?? request.optionGroups;
-    const payload =
-      groups !== undefined
-        ? {
-            ...request,
-            options: groups,
-            optionGroups: groups,
-          }
-        : request;
-    const res = await fetchApi<DishResponseDto>(`/admin/dishes/${id}`, {
+    return fetchApi<DishResponseDto>(`/admin/dishes/${id}`, {
       method: 'PUT',
-      body: JSON.stringify(payload),
+      body: JSON.stringify(request),
     });
-    if (groups !== undefined) {
-      saveStoredOptionGroups(id, groups);
-      res.optionGroups = groups;
-    } else if (res.optionGroups === undefined) {
-      res.optionGroups = getStoredOptionGroups(id, res.category) ?? [];
-    }
-    return res;
   },
 
   /**

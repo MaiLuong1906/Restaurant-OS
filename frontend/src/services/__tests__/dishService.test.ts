@@ -260,35 +260,100 @@ describe('dishService', () => {
   });
 
   describe('optionGroups & customizations', () => {
-    it('hỗ trợ đính kèm optionGroups khi tạo món mới', async () => {
-      const optionGroups = [
-        {
-          id: 'grp-1',
-          name: 'Kích Cỡ',
-          isRequired: true,
-          items: [
-            { id: 'opt-1', name: 'Size Nhỏ', extraPrice: 0, isDefault: true },
-            { id: 'opt-2', name: 'Size Lớn', extraPrice: 20000 },
-          ],
-        },
-      ];
+    const sampleOptions = [
+      {
+        id: 'grp-1',
+        name: 'Kích Cỡ',
+        isRequired: true,
+        items: [
+          { id: 'opt-1', name: 'Size Nhỏ', extraPrice: 0, isDefault: true },
+          { id: 'opt-2', name: 'Size Lớn', extraPrice: 20000 },
+        ],
+      },
+    ];
 
+    it('createDish gửi đúng options trong body và nhận optionGroups từ server', async () => {
       const payload = {
         name: 'Trà Sữa Oolong',
         price: 45000,
         category: 'DRINK',
-        optionGroups,
+        options: sampleOptions,
       };
 
       mockFetchApi.mockResolvedValueOnce(
-        makeDish({ id: 'dish-tea', name: payload.name, price: payload.price, category: payload.category })
+        makeDish({
+          id: 'dish-tea',
+          name: payload.name,
+          price: payload.price,
+          category: payload.category,
+          optionGroups: sampleOptions,
+        })
       );
 
       const res = await dishService.createDish(payload);
+      expect(mockFetchApi).toHaveBeenCalledWith('/admin/dishes', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
       expect(res.name).toBe('Trà Sữa Oolong');
-      expect(res.optionGroups).toBeDefined();
       expect(res.optionGroups).toHaveLength(1);
       expect(res.optionGroups?.[0].name).toBe('Kích Cỡ');
+    });
+
+    it('updateDish gửi options mới trong body và trả về optionGroups', async () => {
+      const payload = {
+        name: 'Trà Sữa Oolong Đậm Vị',
+        options: sampleOptions,
+      };
+
+      mockFetchApi.mockResolvedValueOnce(
+        makeDish({
+          id: 'dish-tea',
+          name: payload.name,
+          optionGroups: sampleOptions,
+        })
+      );
+
+      const res = await dishService.updateDish('dish-tea', payload);
+      expect(mockFetchApi).toHaveBeenCalledWith('/admin/dishes/dish-tea', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      expect(res.optionGroups).toHaveLength(1);
+    });
+
+    it('updateDish gửi options: [] để xóa toàn bộ tùy chọn', async () => {
+      const payload = {
+        options: [],
+      };
+
+      mockFetchApi.mockResolvedValueOnce(
+        makeDish({
+          id: 'dish-tea',
+          optionGroups: [],
+        })
+      );
+
+      const res = await dishService.updateDish('dish-tea', payload);
+      expect(mockFetchApi).toHaveBeenCalledWith('/admin/dishes/dish-tea', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      expect(res.optionGroups).toEqual([]);
+    });
+
+    it('getDishById trả về optionGroups từ server không qua cache', async () => {
+      mockFetchApi.mockResolvedValueOnce(
+        makeDish({
+          id: 'dish-tea',
+          optionGroups: sampleOptions,
+        })
+      );
+
+      const res = await dishService.getDishById('dish-tea');
+      expect(mockFetchApi).toHaveBeenCalledWith('/admin/dishes/dish-tea');
+      expect(res.optionGroups).toHaveLength(1);
+      expect(res.optionGroups?.[0].items).toHaveLength(2);
     });
   });
 });

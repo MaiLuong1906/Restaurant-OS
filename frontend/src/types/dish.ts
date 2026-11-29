@@ -92,7 +92,6 @@ export interface CreateDishRequest {
   isAvailable?: boolean;
   isCombo?: boolean;
   comboItems?: ComboItemRequest[];
-  optionGroups?: DishOptionGroup[];
   options?: DishOptionGroup[];
 }
 
@@ -105,7 +104,6 @@ export interface UpdateDishRequest {
   isAvailable?: boolean;
   isCombo?: boolean;
   comboItems?: ComboItemRequest[];
-  optionGroups?: DishOptionGroup[];
   options?: DishOptionGroup[];
 }
 

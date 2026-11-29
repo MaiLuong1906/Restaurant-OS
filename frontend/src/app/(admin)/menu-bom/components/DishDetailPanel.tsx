@@ -156,21 +156,21 @@ export function DishDetailPanel({ dish, onEdit, onDelete, canEdit = true }: Dish
             {dish.optionGroups.map((group, gIdx) => (
               <div
                 key={group.id || gIdx}
-                className="p-3 bg-stone-50/80 rounded-xl border border-stone-200 space-y-2 text-xs"
+                className="p-3 bg-ops-bg rounded-xl border border-ops-border space-y-2 text-xs"
               >
-                <div className="flex items-center justify-between pb-1 border-b border-stone-200/60">
-                  <span className="font-bold text-stone-900">{group.name}</span>
+                <div className="flex items-center justify-between pb-1 border-b border-ops-border">
+                  <span className="font-bold text-ops-ink">{group.name}</span>
                   <div className="flex items-center gap-1.5">
                     <span
-                      className={`text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded ${
+                      className={`text-xs font-mono font-bold uppercase px-2 py-0.5 rounded ${
                         group.isRequired
                           ? 'bg-amber-100 text-amber-800'
-                          : 'bg-stone-200 text-stone-700'
+                          : 'bg-stone-200 text-ops-ink'
                       }`}
                     >
                       {group.isRequired ? 'Bắt buộc chọn' : 'Tùy chọn'}
                     </span>
-                    <span className="text-[10px] font-mono text-stone-500 bg-white border border-stone-200 px-1.5 py-0.5 rounded">
+                    <span className="text-xs font-mono text-ops-muted bg-white border border-ops-border px-1.5 py-0.5 rounded">
                       {(group.maxSelections ?? 1) === 1
                         ? 'Chọn 1'
                         : `Tối đa ${group.maxSelections || 'nhiều'}`}
@@ -182,16 +182,16 @@ export function DishDetailPanel({ dish, onEdit, onDelete, canEdit = true }: Dish
                   {group.items.map((item, iIdx) => (
                     <div
                       key={item.id || iIdx}
-                      className="flex items-center justify-between p-2 bg-white rounded-lg border border-stone-200"
+                      className="flex items-center justify-between p-2 bg-white rounded-lg border border-ops-border"
                     >
-                      <span className="text-stone-800 font-medium flex items-center gap-1">
+                      <span className="text-ops-ink font-medium flex items-center gap-1">
                         {item.name}
                         {item.isDefault && (
-                          <span className="text-[10px] text-ops-brand font-bold">(Mặc định)</span>
+                          <span className="text-xs text-ops-brand font-bold">(Mặc định)</span>
                         )}
                       </span>
                       <span className="font-mono font-bold text-ops-brand">
-                        {item.extraPrice > 0 ? `+${formatVND(item.extraPrice)}` : '+0 đ'}
+                        +{formatVND(item.extraPrice)}
                       </span>
                     </div>
                   ))}

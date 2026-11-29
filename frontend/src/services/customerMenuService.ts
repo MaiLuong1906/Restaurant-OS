@@ -3,6 +3,7 @@ import {
   CustomerDish,
   FALLBACK_DISH_IMAGE,
 } from '../lib/customer-menu-data';
+import type { DishOptionGroup } from '../types/dish';
 
 export interface ComboItemDto {
   id: string;
@@ -28,6 +29,7 @@ export interface CustomerDishDto {
   createdAt?: string;
   updatedAt?: string;
   comboItems?: ComboItemDto[];
+  optionGroups?: DishOptionGroup[];
 }
 
 export interface TableInfoDto {
@@ -114,6 +116,7 @@ export function mapDtoToCustomerDish(dto: CustomerDishDto): CustomerDish {
     isAvailable: dto.isAvailable !== false,
     badge,
     badgeVariant,
+    optionGroups: dto.optionGroups ?? [],
   };
 }
 
