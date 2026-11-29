@@ -10,10 +10,12 @@ import {
   ComboItemRequest,
   CreateDishRequest,
   UpdateDishRequest,
+  DishOptionGroup,
 } from '@/types/dish';
 import { AdminModal } from '@/components/admin/AdminModal';
 import { dishService } from '@/services/dishService';
 import { storageService, UploadResult } from '@/services/storageService';
+import { DishOptionsEditor } from './DishOptionsEditor';
 
 // Danh sách category cố định theo enum backend
 const ALL_CATEGORIES: DishCategory[] = [
@@ -43,6 +45,7 @@ interface FormState {
   isAvailable: boolean;
   isCombo: boolean;
   comboItems: ComboItemRequest[];
+  optionGroups: DishOptionGroup[];
 }
 
 function getInitialState(dish?: DishResponseDto): FormState {
@@ -56,6 +59,7 @@ function getInitialState(dish?: DishResponseDto): FormState {
       isAvailable: true,
       isCombo: false,
       comboItems: [],
+      optionGroups: [],
     };
   }
   return {
@@ -67,6 +71,7 @@ function getInitialState(dish?: DishResponseDto): FormState {
     isAvailable: dish.isAvailable,
     isCombo: dish.isCombo,
     comboItems: dish.comboItems.map((ci) => ({ dishId: ci.dishId, quantity: ci.quantity })),
+    optionGroups: dish.optionGroups ? JSON.parse(JSON.stringify(dish.optionGroups)) : [],
   };
 }
 
@@ -83,7 +88,7 @@ export function DishFormModal({
   onClose,
 }: DishFormModalProps) {
   const [form, setForm] = React.useState<FormState>(() => getInitialState(dish));
-  const [errors, setErrors] = React.useState<Partial<Record<keyof FormState | 'combo' | 'image', string>>>({});
+  const [errors, setErrors] = React.useState<Partial<Record<keyof FormState | 'combo' | 'image' | 'options', string>>>({});
   const [isDragging, setIsDragging] = React.useState(false);
   const [isUploadingImage, setIsUploadingImage] = React.useState(false);
   const [storageType, setStorageType] = React.useState<'supabase' | 'base64' | null>(() => {
@@ -197,6 +202,33 @@ export function DishFormModal({
         if (!validation.valid) newErrors.combo = validation.error;
       }
     }
+
+    // Validate Option Groups
+    for (let i = 0; i < form.optionGroups.length; i++) {
+      const g = form.optionGroups[i];
+      const groupName = g.name.trim();
+      const validItems = g.items.filter((it) => it.name.trim().length > 0);
+
+      if (groupName.length > 0 && validItems.length === 0) {
+        newErrors.options = `Nhóm tùy chọn #${i + 1} ("${groupName}") cần ít nhất 1 lựa chọn con có tên`;
+        break;
+      }
+      if (groupName.length === 0 && validItems.length > 0) {
+        newErrors.options = `Nhóm tùy chọn #${i + 1} chưa điền tên nhóm`;
+        break;
+      }
+      const minSel = g.minSelections ?? (g.isRequired ? 1 : 0);
+      const maxSel = g.maxSelections ?? 1;
+      if (minSel > maxSel) {
+        newErrors.options = `Nhóm #${i + 1} ("${groupName || 'Chưa đặt tên'}") có số lượng chọn tối thiểu lớn hơn tối đa (${minSel} > ${maxSel})`;
+        break;
+      }
+      if (minSel > validItems.length && validItems.length > 0) {
+        newErrors.options = `Nhóm #${i + 1} ("${groupName}") yêu cầu chọn tối thiểu ${minSel} nhưng chỉ có ${validItems.length} lựa chọn`;
+        break;
+      }
+    }
+
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -206,6 +238,21 @@ export function DishFormModal({
     if (!validate()) return;
 
     const price = Number(form.price);
+    const cleanOptionGroups = form.optionGroups
+      .filter((g) => g.name.trim().length > 0)
+      .map((g) => ({
+        ...g,
+        name: g.name.trim(),
+        items: g.items
+          .filter((it) => it.name.trim().length > 0)
+          .map((it) => ({
+            ...it,
+            name: it.name.trim(),
+            extraPrice: Math.max(0, it.extraPrice || 0),
+          })),
+      }))
+      .filter((g) => g.items.length > 0);
+
     const payload: CreateDishRequest = {
       name: form.name.trim(),
       description: form.description.trim() || undefined,
@@ -215,6 +262,7 @@ export function DishFormModal({
       isAvailable: form.isAvailable,
       isCombo: form.isCombo,
       comboItems: form.isCombo ? form.comboItems : undefined,
+      options: cleanOptionGroups,
     };
 
     await onSubmit(payload);
@@ -233,7 +281,7 @@ export function DishFormModal({
           ? 'Điền đầy đủ thông tin để thêm vào thực đơn'
           : 'Cập nhật thông tin món ăn'
       }
-      maxWidth="lg"
+      maxWidth="xl"
       ariaLabel={title}
       footer={
         <div className="flex justify-end gap-2.5">
@@ -596,6 +644,17 @@ export function DishFormModal({
             )}
           </div>
         )}
+
+        {/* Nhóm Tùy Chọn & Topping Món Ăn */}
+        <div className="pt-2 border-t border-stone-200">
+          {errors.options && (
+            <p className="text-rose-500 text-xs font-semibold mb-2">{errors.options}</p>
+          )}
+          <DishOptionsEditor
+            optionGroups={form.optionGroups}
+            onChange={(groups) => setForm((p) => ({ ...p, optionGroups: groups }))}
+          />
+        </div>
       </form>
     </AdminModal>
   );

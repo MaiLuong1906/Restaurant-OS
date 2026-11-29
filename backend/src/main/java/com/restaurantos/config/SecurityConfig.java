@@ -100,6 +100,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/kds/**").hasAuthority("KDS:QUEUE:VIEW")
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/kds/**").hasAuthority("KDS:COOKING_STATUS:UPDATE")
                         .requestMatchers(HttpMethod.POST, "/api/v1/kds/batches/complete").hasAuthority("KDS:COOKING_STATUS:UPDATE")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/kds/order-changes/**").hasAuthority("KDS:COOKING_STATUS:UPDATE")
                         .requestMatchers(HttpMethod.POST, "/api/v1/kds/prep-batches").hasAuthority("KDS:COOKING_STATUS:UPDATE")
                         .requestMatchers(HttpMethod.POST, "/api/v1/kds/stock-counts").hasAuthority("KDS:COOKING_STATUS:UPDATE")
                         .requestMatchers(HttpMethod.POST, "/api/v1/kds/wastages").hasAuthority("KDS:WASTAGE:CREATE")

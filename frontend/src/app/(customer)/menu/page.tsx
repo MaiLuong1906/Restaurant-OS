@@ -63,33 +63,33 @@ const MENU_SECTIONS: {
   subtitle: string;
   badgeText?: string;
 }[] = [
-  {
-    subCategory: 'APPETIZER',
-    title: 'Khai Vị',
-    subtitle: 'Thanh đạm, kích thích vị giác',
-  },
-  {
-    subCategory: 'MAIN',
-    title: 'Món Chính & Đặc Sản',
-    subtitle: 'Đậm đà hương vị truyền thống ngàn năm',
-    badgeText: 'Đặc sản bếp đỏ',
-  },
-  {
-    subCategory: 'SOUP',
-    title: 'Món Nước & Lẩu',
-    subtitle: 'Nước dùng ninh xương ngọt thanh, nóng hổi',
-  },
-  {
-    subCategory: 'DESSERT',
-    title: 'Tráng Miệng',
-    subtitle: 'Ngọt dịu thanh tao hương vị Hà Thành',
-  },
-  {
-    subCategory: 'DRINK',
-    title: 'Thức Uống',
-    subtitle: 'Trà sen, thức uống giải nhiệt ủ lạnh',
-  },
-];
+    {
+      subCategory: 'APPETIZER',
+      title: 'Khai Vị',
+      subtitle: 'Thanh đạm, kích thích vị giác',
+    },
+    {
+      subCategory: 'MAIN',
+      title: 'Món Chính & Đặc Sản',
+      subtitle: 'Đậm đà hương vị truyền thống ngàn năm',
+      badgeText: 'Đặc sản bếp đỏ',
+    },
+    {
+      subCategory: 'SOUP',
+      title: 'Món Nước & Lẩu',
+      subtitle: 'Nước dùng ninh xương ngọt thanh, nóng hổi',
+    },
+    {
+      subCategory: 'DESSERT',
+      title: 'Tráng Miệng',
+      subtitle: 'Ngọt dịu thanh tao hương vị Hà Thành',
+    },
+    {
+      subCategory: 'DRINK',
+      title: 'Thức Uống',
+      subtitle: 'Trà sen, thức uống giải nhiệt ủ lạnh',
+    },
+  ];
 
 function MenuCustomerContent() {
   const router = useRouter();
@@ -215,6 +215,11 @@ function MenuCustomerContent() {
   const handleQuickAdd = (dish: CustomerDish, e: React.MouseEvent) => {
     e.stopPropagation();
     triggerHaptic(15);
+    // Nếu món có nhóm tùy chọn bắt buộc chọn -> mở modal chi tiết để khách chọn
+    if (dish.optionGroups && dish.optionGroups.some((g) => g.isRequired && g.items.length > 0)) {
+      setSelectedDishForDetail(dish);
+      return;
+    }
     addItem(dish);
   };
 
@@ -236,13 +241,12 @@ function MenuCustomerContent() {
       <article
         key={dish.id}
         onClick={() => setSelectedDishForDetail(dish)}
-        className={`gpu-accelerated cursor-pointer rounded-2xl p-3 transition-all flex gap-3 items-center border ${
-          !isAvailable
-            ? 'bg-stone-50/80 border-stone-200 opacity-65'
-            : qtyInCart > 0
-              ? 'bg-white border-[#9a401c]/50 ring-1 ring-[#9a401c]/20 shadow-[0_2px_8px_-2px_rgba(41,37,36,0.06)]'
-              : 'bg-white border-[#dcc1b8]/40 hover:border-[#9a401c]/30 shadow-[0_2px_8px_-2px_rgba(41,37,36,0.06)]'
-        }`}
+        className={`gpu-accelerated cursor-pointer rounded-2xl p-3 transition-all flex gap-3 items-center border ${!isAvailable
+          ? 'bg-stone-50/80 border-stone-200 opacity-65'
+          : qtyInCart > 0
+            ? 'bg-white border-[#9a401c]/50 ring-1 ring-[#9a401c]/20 shadow-[0_2px_8px_-2px_rgba(41,37,36,0.06)]'
+            : 'bg-white border-[#dcc1b8]/40 hover:border-[#9a401c]/30 shadow-[0_2px_8px_-2px_rgba(41,37,36,0.06)]'
+          }`}
       >
         <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-[#f5ecea]">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -262,15 +266,14 @@ function MenuCustomerContent() {
             </span>
           ) : dish.badge ? (
             <span
-              className={`absolute top-1.5 left-1.5 flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-bold tracking-tight uppercase shadow-xs whitespace-nowrap z-10 ${
-                dish.badgeVariant === 'recommend'
-                  ? 'bg-[#00873a] text-white'
-                  : dish.badgeVariant === 'bestseller'
-                    ? 'bg-[#ba5831] text-white'
-                    : dish.badgeVariant === 'special'
-                      ? 'bg-[#9a401c] text-white'
-                      : 'bg-[#e9e1df] text-[#1e1b1a]'
-              }`}
+              className={`absolute top-1.5 left-1.5 flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-bold tracking-tight uppercase shadow-xs whitespace-nowrap z-10 ${dish.badgeVariant === 'recommend'
+                ? 'bg-[#00873a] text-white'
+                : dish.badgeVariant === 'bestseller'
+                  ? 'bg-[#ba5831] text-white'
+                  : dish.badgeVariant === 'special'
+                    ? 'bg-[#9a401c] text-white'
+                    : 'bg-[#e9e1df] text-[#1e1b1a]'
+                }`}
             >
               {dish.badgeVariant === 'bestseller' && (
                 <Flame className="h-2.5 w-2.5" />
@@ -459,21 +462,19 @@ function MenuCustomerContent() {
                         triggerHaptic(10);
                         setActiveCategory(cat.id as CategoryFilter);
                       }}
-                      className={`shrink-0 flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition-all ${
-                        isActive
-                          ? 'bg-[#9a401c] text-white shadow-xs'
-                          : 'bg-white text-[#1e1b1a] border border-[#dcc1b8]/50 hover:bg-[#f5ecea]'
-                      }`}
+                      className={`shrink-0 flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition-all ${isActive
+                        ? 'bg-[#9a401c] text-white shadow-xs'
+                        : 'bg-white text-[#1e1b1a] border border-[#dcc1b8]/50 hover:bg-[#f5ecea]'
+                        }`}
                     >
                       <Icon className="h-3.5 w-3.5" />
                       <span>{cat.label}</span>
                       {cat.count ? (
                         <span
-                          className={`rounded-full px-1.5 py-0.2 text-xs font-bold ${
-                            isActive
-                              ? 'bg-[#ba5831] text-white'
-                              : 'bg-[#efe6e4] text-[#56423c]'
-                          }`}
+                          className={`rounded-full px-1.5 py-0.2 text-xs font-bold ${isActive
+                            ? 'bg-[#ba5831] text-white'
+                            : 'bg-[#efe6e4] text-[#56423c]'
+                            }`}
                         >
                           {cat.count}
                         </span>
@@ -654,11 +655,10 @@ function MenuCustomerContent() {
                       key={mood.id}
                       type="button"
                       onClick={() => setActiveMood(mood.id as MoodFilter)}
-                      className={`shrink-0 flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-all ${
-                        isSelected
-                          ? 'bg-[#9a401c] text-white shadow-xs'
-                          : 'bg-[#f5ecea] text-[#56423c] hover:text-[#1e1b1a]'
-                      }`}
+                      className={`shrink-0 flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-all ${isSelected
+                        ? 'bg-[#9a401c] text-white shadow-xs'
+                        : 'bg-[#f5ecea] text-[#56423c] hover:text-[#1e1b1a]'
+                        }`}
                     >
                       <Icon className="h-3.5 w-3.5" />
                       <span>{mood.label}</span>

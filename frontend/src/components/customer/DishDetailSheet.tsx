@@ -33,8 +33,13 @@ export function DishDetailSheet({
   onClose,
   onAddToCart,
 }: DishDetailSheetProps) {
+  // State cho tuỳ chọn động (Dynamic Option Groups từ Backend)
+  const [selectedOptions, setSelectedOptions] = useState<Record<string, string[]>>({});
+
+  // State cho dữ liệu tĩnh cũ (Legacy portionSizes & addons fallback)
   const [selectedPortionId, setSelectedPortionId] = useState<string>('');
   const [selectedAddonIds, setSelectedAddonIds] = useState<string[]>([]);
+
   const [chefNote, setChefNote] = useState('');
   const [quantity, setQuantity] = useState(1);
   const [addedSuccess, setAddedSuccess] = useState(false);
@@ -42,6 +47,33 @@ export function DishDetailSheet({
 
   useEffect(() => {
     if (dish) {
+      // Khởi tạo tùy chọn động nếu món có optionGroups
+      if (dish.optionGroups && dish.optionGroups.length > 0) {
+        const initialSelected: Record<string, string[]> = {};
+        dish.optionGroups.forEach((group) => {
+          const isSingle = (group.maxSelections ?? 1) === 1;
+          const defaultItems = group.items.filter((it) => it.isDefault && it.isAvailable !== false);
+
+          if (isSingle) {
+            if (defaultItems.length > 0) {
+              initialSelected[group.id] = [defaultItems[0].id];
+            } else if (group.isRequired && group.items.length > 0) {
+              const firstAvail = group.items.find((it) => it.isAvailable !== false) || group.items[0];
+              initialSelected[group.id] = [firstAvail.id];
+            } else {
+              initialSelected[group.id] = [];
+            }
+          } else {
+            const max = group.maxSelections ?? 99;
+            initialSelected[group.id] = defaultItems.slice(0, max).map((it) => it.id);
+          }
+        });
+        setSelectedOptions(initialSelected);
+      } else {
+        setSelectedOptions({});
+      }
+
+      // Khởi tạo legacy portionSizes & addons
       setSelectedPortionId(dish.portionSizes?.[0]?.id || '');
       setSelectedAddonIds([]);
       setChefNote('');
@@ -68,57 +100,124 @@ export function DishDetailSheet({
 
   if (!dish) return null;
 
+  const isAvailable = dish.isAvailable !== false;
+  const hasDynamicOptions = Boolean(dish.optionGroups && dish.optionGroups.length > 0);
+
+  // Tính phụ thu cho dynamic options
+  let dynamicOptionsExtraTotal = 0;
+  if (hasDynamicOptions && dish.optionGroups) {
+    dish.optionGroups.forEach((group) => {
+      const selectedItemIds = selectedOptions[group.id] || [];
+      group.items.forEach((item) => {
+        if (selectedItemIds.includes(item.id)) {
+          dynamicOptionsExtraTotal += item.extraPrice || 0;
+        }
+      });
+    });
+  }
+
+  // Tính phụ thu cho legacy portionSizes & addons
   const portionOptions = dish.portionSizes ?? [];
   const addonOptions = dish.addons ?? [];
-  const isAvailable = dish.isAvailable !== false;
-
   const activePortion =
     portionOptions.find((p) => p.id === selectedPortionId) || portionOptions[0];
   const portionDelta = activePortion ? activePortion.price - dish.price : 0;
-
   const addonsExtraTotal = addonOptions
     .filter((a) => selectedAddonIds.includes(a.id))
     .reduce((sum, a) => sum + a.extraPrice, 0);
 
-  const unitFinalPrice = dish.price + portionDelta + addonsExtraTotal;
+  const unitFinalPrice = hasDynamicOptions
+    ? dish.price + dynamicOptionsExtraTotal
+    : dish.price + portionDelta + addonsExtraTotal;
   const totalAmount = unitFinalPrice * quantity;
 
-  const toggleAddon = (id: string) => {
+  // Handler toggle dynamic options
+  const handleSelectSingleOption = (groupId: string, itemId: string, isRequired: boolean) => {
+    triggerHaptic(10);
+    setSelectedOptions((prev) => {
+      const current = prev[groupId] || [];
+      if (!isRequired && current.includes(itemId)) {
+        return { ...prev, [groupId]: [] };
+      }
+      return { ...prev, [groupId]: [itemId] };
+    });
+  };
+
+  const handleToggleMultiOption = (groupId: string, itemId: string, maxSelections: number) => {
+    triggerHaptic(10);
+    setSelectedOptions((prev) => {
+      const current = prev[groupId] || [];
+      if (current.includes(itemId)) {
+        return { ...prev, [groupId]: current.filter((id) => id !== itemId) };
+      }
+      if (current.length >= maxSelections) {
+        return prev;
+      }
+      return { ...prev, [groupId]: [...current, itemId] };
+    });
+  };
+
+  const toggleLegacyAddon = (id: string) => {
     triggerHaptic(10);
     setSelectedAddonIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
   };
 
+  // Kiểm tra tính hợp lệ của các nhóm bắt buộc chọn
+  const missingRequiredGroups = hasDynamicOptions && dish.optionGroups
+    ? dish.optionGroups.filter((group) => {
+        const minRequired = group.isRequired
+          ? Math.max(1, group.minSelections ?? 1)
+          : (group.minSelections ?? 0);
+        const selectedCount = (selectedOptions[group.id] || []).length;
+        return selectedCount < minRequired;
+      })
+    : [];
+  const isOptionsSelectionValid = missingRequiredGroups.length === 0;
+
   const handleConfirmAdd = () => {
-    if (addedSuccess) return;
+    if (addedSuccess || !isOptionsSelectionValid) return;
     triggerHaptic(20);
-    const modifiers: { name: string; selected: string; extraPrice: number }[] =
-      [];
+    const modifiers: { name: string; selected: string; extraPrice: number }[] = [];
 
-    // Chỉ đẩy modifier Kích thước phần khi khách chọn phần khác mặc định (extraPrice > 0)
-    // để khi chọn phần chuẩn sẽ gộp chung dòng với nút Thêm nhanh trên card
-    if (
-      activePortion &&
-      portionOptions.length > 0 &&
-      (portionDelta !== 0 || activePortion.id !== portionOptions[0].id)
-    ) {
-      modifiers.push({
-        name: 'Kích thước phần',
-        selected: activePortion.label,
-        extraPrice: portionDelta,
+    if (hasDynamicOptions && dish.optionGroups) {
+      dish.optionGroups.forEach((group) => {
+        const selectedItemIds = selectedOptions[group.id] || [];
+        group.items
+          .filter((item) => selectedItemIds.includes(item.id))
+          .forEach((item) => {
+            modifiers.push({
+              name: group.name,
+              selected: item.name,
+              extraPrice: item.extraPrice || 0,
+            });
+          });
       });
-    }
-
-    addonOptions
-      .filter((a) => selectedAddonIds.includes(a.id))
-      .forEach((addon) => {
+    } else {
+      // Legacy fallback
+      if (
+        activePortion &&
+        portionOptions.length > 0 &&
+        (portionDelta !== 0 || activePortion.id !== portionOptions[0].id)
+      ) {
         modifiers.push({
-          name: 'Món kèm',
-          selected: addon.label,
-          extraPrice: addon.extraPrice,
+          name: 'Kích thước phần',
+          selected: activePortion.label,
+          extraPrice: portionDelta,
         });
-      });
+      }
+
+      addonOptions
+        .filter((a) => selectedAddonIds.includes(a.id))
+        .forEach((addon) => {
+          modifiers.push({
+            name: 'Món kèm',
+            selected: addon.label,
+            extraPrice: addon.extraPrice,
+          });
+        });
+    }
 
     onAddToCart(dish, modifiers, chefNote.trim(), quantity);
     setAddedSuccess(true);
@@ -164,7 +263,7 @@ export function DishDetailSheet({
             type="button"
             onClick={onClose}
             aria-label="Đóng chi tiết món"
-            className="absolute top-3 right-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#fff8f6]/90 text-[#1e1b1a] shadow-md active:scale-95 transition-transform"
+            className="absolute top-3 right-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#fff8f6]/90 text-[#1e1b1a] shadow-md active:scale-95 transition-transform cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -172,14 +271,14 @@ export function DishDetailSheet({
           {dish.isVegetarian ? (
             <div className="absolute bottom-3 left-4 flex items-center gap-1.5 rounded-full bg-[#00873a] px-2.5 py-1 text-white shadow-xs">
               <Leaf className="h-3.5 w-3.5" />
-              <span className="text-[10px] font-bold uppercase tracking-wider">
+              <span className="text-xs font-bold uppercase tracking-wider">
                 Món Chay Thanh Đạm
               </span>
             </div>
           ) : (
             <div className="absolute bottom-3 left-4 flex items-center gap-1.5 rounded-full bg-[#9a401c] px-2.5 py-1 text-white shadow-xs">
               <Utensils className="h-3.5 w-3.5" />
-              <span className="text-[10px] font-bold uppercase tracking-wider">
+              <span className="text-xs font-bold uppercase tracking-wider">
                 Chuẩn Vị Truyền Thống
               </span>
             </div>
@@ -207,9 +306,11 @@ export function DishDetailSheet({
                 </span>
               ) : null}
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-[#56423c]">
-              {dish.description}
-            </p>
+            {dish.description && (
+              <p className="mt-2 text-xs leading-relaxed text-[#56423c]">
+                {dish.description}
+              </p>
+            )}
           </div>
 
           {!isAvailable && (
@@ -221,8 +322,116 @@ export function DishDetailSheet({
             </div>
           )}
 
-          {/* Group 1: Portion Size (Radio) - Chỉ hiển thị khi món có dữ liệu portionSizes */}
-          {portionOptions.length > 0 && (
+          {/* DYNAMIC OPTION GROUPS (Từ Backend & Master BOM) */}
+          {hasDynamicOptions && dish.optionGroups && dish.optionGroups.map((group) => {
+            const isSingle = (group.maxSelections ?? 1) === 1;
+            const max = group.maxSelections ?? 1;
+            const selectedItemIds = selectedOptions[group.id] || [];
+            const isMissing = missingRequiredGroups.some((g) => g.id === group.id);
+
+            return (
+              <div key={group.id} className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-display text-sm font-bold text-[#1e1b1a]">
+                      {group.name}
+                    </span>
+                    {group.isRequired && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#9a401c]" />
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {group.isRequired ? (
+                      <span className="rounded-full bg-[#ffdbcf] px-2.5 py-0.5 text-xs font-bold text-[#9a401c]">
+                        Bắt buộc
+                      </span>
+                    ) : (
+                      <span className="text-xs font-medium text-[#615e5b]">
+                        Tùy chọn
+                      </span>
+                    )}
+                    <span className="rounded-md bg-white border border-[#e7e1dd] px-1.5 py-0.5 text-xs font-mono font-medium text-[#56423c]">
+                      {isSingle ? 'Chọn 1' : `Tối đa ${max}`}
+                    </span>
+                  </div>
+                </div>
+
+                <p className={`text-xs ${isMissing ? 'text-rose-600 font-semibold' : 'text-[#615e5b]'}`}>
+                  {isMissing
+                    ? `Vui lòng chọn ít nhất ${group.minSelections ?? 1} lựa chọn`
+                    : isSingle
+                      ? 'Chọn 1 lựa chọn phù hợp khẩu vị'
+                      : `Có thể chọn tối đa ${max} lựa chọn`}
+                </p>
+
+                <div className="space-y-2 pt-1">
+                  {group.items.map((item) => {
+                    const isSelected = selectedItemIds.includes(item.id);
+                    const isItemAvailable = item.isAvailable !== false;
+
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={!isItemAvailable}
+                        onClick={() => {
+                          if (isSingle) {
+                            handleSelectSingleOption(group.id, item.id, Boolean(group.isRequired));
+                          } else {
+                            handleToggleMultiOption(group.id, item.id, max);
+                          }
+                        }}
+                        className={`flex w-full items-center justify-between rounded-xl p-3.5 text-left transition-all cursor-pointer ${
+                          !isItemAvailable
+                            ? 'bg-stone-100 opacity-50 cursor-not-allowed'
+                            : isSelected
+                              ? 'bg-[#f5ecea] ring-1.5 ring-[#9a401c]'
+                              : 'bg-[#fbf2f0] hover:bg-[#f5ecea]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          {isSingle ? (
+                            <div
+                              className={`flex h-5 w-5 items-center justify-center rounded-full shrink-0 ${
+                                isSelected ? 'bg-[#9a401c]' : 'bg-[#e9e1df]'
+                              }`}
+                            >
+                              {isSelected ? (
+                                <div className="h-2 w-2 rounded-full bg-white" />
+                              ) : null}
+                            </div>
+                          ) : (
+                            <div
+                              className={`flex h-5 w-5 items-center justify-center rounded-md shrink-0 ${
+                                isSelected ? 'bg-[#9a401c] text-white' : 'bg-[#e9e1df]'
+                              }`}
+                            >
+                              {isSelected ? <Check className="h-3.5 w-3.5 stroke-[3]" /> : null}
+                            </div>
+                          )}
+                          <div>
+                            <p className="text-xs font-bold text-[#1e1b1a]">
+                              {item.name}
+                            </p>
+                            {!isItemAvailable && (
+                              <p className="text-xs text-rose-500 font-medium">Tạm hết</p>
+                            )}
+                          </div>
+                        </div>
+
+                        <span className="ops-nums text-xs font-bold text-[#9a401c] shrink-0">
+                          {item.extraPrice > 0 ? `+${formatVND(item.extraPrice)}` : '+0 ₫'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+
+          {/* FALLBACK LEGACY Group 1: Portion Size (Chỉ hiển thị khi không có dynamic options và có portionSizes) */}
+          {!hasDynamicOptions && portionOptions.length > 0 && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
@@ -231,7 +440,7 @@ export function DishDetailSheet({
                   </span>
                   <span className="h-1.5 w-1.5 rounded-full bg-[#9a401c]" />
                 </div>
-                <span className="rounded-full bg-[#ffdbcf] px-2.5 py-0.5 text-[11px] font-bold text-[#9a401c]">
+                <span className="rounded-full bg-[#ffdbcf] px-2.5 py-0.5 text-xs font-bold text-[#9a401c]">
                   Bắt buộc
                 </span>
               </div>
@@ -270,7 +479,7 @@ export function DishDetailSheet({
                           <p className="text-xs font-bold text-[#1e1b1a]">
                             {option.label}
                           </p>
-                          <p className="text-[11px] text-[#615e5b]">
+                          <p className="text-xs text-[#615e5b]">
                             {option.subtext}
                           </p>
                         </div>
@@ -285,14 +494,14 @@ export function DishDetailSheet({
             </div>
           )}
 
-          {/* Group 2: Add-ons (Checkbox) - Chỉ hiển thị khi món có dữ liệu addons */}
-          {addonOptions.length > 0 && (
+          {/* FALLBACK LEGACY Group 2: Add-ons (Chỉ hiển thị khi không có dynamic options và có addons) */}
+          {!hasDynamicOptions && addonOptions.length > 0 && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="font-display text-sm font-bold text-[#1e1b1a]">
                   Món ăn kèm thêm
                 </span>
-                <span className="text-[11px] font-medium text-[#615e5b]">
+                <span className="text-xs font-medium text-[#615e5b]">
                   Tùy chọn
                 </span>
               </div>
@@ -307,7 +516,7 @@ export function DishDetailSheet({
                     <button
                       key={addon.id}
                       type="button"
-                      onClick={() => toggleAddon(addon.id)}
+                      onClick={() => toggleLegacyAddon(addon.id)}
                       className={`flex w-full items-center justify-between rounded-xl p-3.5 text-left transition-all ${
                         isChecked
                           ? 'bg-[#f5ecea] ring-1.5 ring-[#9a401c]'
@@ -328,7 +537,7 @@ export function DishDetailSheet({
                           <p className="text-xs font-bold text-[#1e1b1a]">
                             {addon.label}
                           </p>
-                          <p className="text-[11px] text-[#615e5b]">
+                          <p className="text-xs text-[#615e5b]">
                             {addon.subtext}
                           </p>
                         </div>
@@ -349,7 +558,7 @@ export function DishDetailSheet({
               <span className="font-display text-sm font-bold text-[#1e1b1a]">
                 Ghi chú cho đầu bếp
               </span>
-              <span className="text-[11px] text-[#615e5b]">Không bắt buộc</span>
+              <span className="text-xs text-[#615e5b]">Không bắt buộc</span>
             </div>
             <textarea
               rows={3}
@@ -358,7 +567,7 @@ export function DishDetailSheet({
               placeholder="Ví dụ: Ít ớt cay, rán giòn kỹ, để nước chấm riêng không lấy hạt tiêu..."
               className="w-full resize-none rounded-xl bg-[#fbf2f0] p-3.5 text-xs text-[#1e1b1a] placeholder:text-[#89726a] focus:bg-[#efe6e4] focus:outline-none focus:ring-1 focus:ring-[#9a401c]"
             />
-            <div className="flex items-center gap-1.5 px-1 text-[11px] text-[#615e5b]">
+            <div className="flex items-center gap-1.5 px-1 text-xs text-[#615e5b]">
               <Info className="h-3.5 w-3.5 shrink-0" />
               <span>
                 Đầu bếp sẽ chuẩn bị món theo đúng khẩu vị riêng của quý khách.
@@ -378,7 +587,7 @@ export function DishDetailSheet({
                   disabled={quantity <= 1}
                   onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                   aria-label="Giảm số lượng"
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#fff8f6] text-[#1e1b1a] shadow-xs active:scale-90 transition-transform disabled:opacity-40"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#fff8f6] text-[#1e1b1a] shadow-xs active:scale-90 transition-transform disabled:opacity-40 cursor-pointer"
                 >
                   <Minus className="h-4 w-4" />
                 </button>
@@ -389,7 +598,7 @@ export function DishDetailSheet({
                   type="button"
                   onClick={() => setQuantity((q) => q + 1)}
                   aria-label="Tăng số lượng"
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#fff8f6] text-[#1e1b1a] shadow-xs active:scale-90 transition-transform"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#fff8f6] text-[#1e1b1a] shadow-xs active:scale-90 transition-transform cursor-pointer"
                 >
                   <Plus className="h-4 w-4" />
                 </button>
@@ -398,17 +607,24 @@ export function DishDetailSheet({
               {/* Add CTA */}
               <button
                 type="button"
+                disabled={!isOptionsSelectionValid}
                 onClick={handleConfirmAdd}
                 className={`flex min-h-[48px] flex-1 items-center justify-between rounded-full px-4 text-xs font-bold text-white shadow-md transition-all active:scale-[0.98] ${
                   addedSuccess
                     ? 'bg-[#00873a]'
-                    : 'bg-[#9a401c] hover:bg-[#ba5831]'
+                    : !isOptionsSelectionValid
+                      ? 'bg-stone-300 text-stone-500 cursor-not-allowed'
+                      : 'bg-[#9a401c] hover:bg-[#ba5831] cursor-pointer'
                 }`}
               >
                 {addedSuccess ? (
                   <span className="flex w-full items-center justify-center gap-1.5">
                     <Check className="h-4 w-4" />
                     <span>Đã thêm vào giỏ!</span>
+                  </span>
+                ) : !isOptionsSelectionValid ? (
+                  <span className="flex w-full items-center justify-center text-xs">
+                    Vui lòng chọn tùy chọn bắt buộc
                   </span>
                 ) : (
                   <>
