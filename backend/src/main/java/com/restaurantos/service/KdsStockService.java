@@ -15,6 +15,7 @@ import com.restaurantos.entity.KitchenWastageEntity;
 import com.restaurantos.entity.PrepBatchEntity;
 import com.restaurantos.entity.StockAuditItemEntity;
 import com.restaurantos.entity.StockAuditSessionEntity;
+import com.restaurantos.entity.UserEntity;
 import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
@@ -25,6 +26,8 @@ import com.restaurantos.repository.StockAuditItemRepository;
 import com.restaurantos.repository.StockAuditSessionRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -129,6 +132,14 @@ public class KdsStockService {
                 .build();
     }
 
+    private UUID getCurrentUserId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof UserEntity currentUser && currentUser.getId() != null) {
+            return currentUser.getId();
+        }
+        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Không xác định được người dùng hiện tại");
+    }
+
     /**
      * Case 7: Ghi nhận mẻ chế biến mới trong 1 transaction.
      * Tăng available_portions + trừ kho theo dish_recipes + ghi 1 dòng prep_batches cho nguyên liệu chính.
@@ -191,7 +202,7 @@ public class KdsStockService {
                 .preppedItemId(primaryItem.getId())
                 .rawWeight(primaryRequired)
                 .usableWeight(primaryRequired)
-                .preppedBy(UUID.fromString("00000000-0000-0000-0000-000000000001"))
+                .preppedBy(getCurrentUserId())
                 .preppedAt(now)
                 .expiresAt(endOfDay)
                 .isDepleted(false)
@@ -228,7 +239,7 @@ public class KdsStockService {
     public StockCountSessionDto createStockCount(CreateStockCountRequest req) {
         UUID sessionId = UUID.randomUUID();
         Instant now = Instant.now();
-        UUID auditedBy = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID auditedBy = getCurrentUserId();
 
         List<StockAuditItemEntity> auditItems = new ArrayList<>();
         List<StockCountSessionDto.StockCountItemDto> itemDtos = new ArrayList<>();
@@ -347,7 +358,7 @@ public class KdsStockService {
             }
         }
 
-        UUID chefId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID chefId = getCurrentUserId();
         Instant now = Instant.now();
         KitchenWastageEntity entity = KitchenWastageEntity.builder()
                 .id(UUID.randomUUID())

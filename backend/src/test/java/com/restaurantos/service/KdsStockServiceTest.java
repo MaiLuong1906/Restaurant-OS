@@ -12,6 +12,7 @@ import com.restaurantos.entity.DishPortionEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
 import com.restaurantos.entity.KitchenWastageEntity;
+import com.restaurantos.entity.UserEntity;
 import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
@@ -20,12 +21,16 @@ import com.restaurantos.repository.KitchenWastageRepository;
 import com.restaurantos.repository.PrepBatchRepository;
 import com.restaurantos.repository.StockAuditItemRepository;
 import com.restaurantos.repository.StockAuditSessionRepository;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
@@ -70,6 +75,22 @@ class KdsStockServiceTest {
 
     @InjectMocks
     private KdsStockService kdsStockService;
+
+    private UUID currentUserId;
+
+    @BeforeEach
+    void setUpAuth() {
+        currentUserId = UUID.randomUUID();
+        UserEntity chef = UserEntity.builder().id(currentUserId).username("chef1").build();
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(chef, null, List.of())
+        );
+    }
+
+    @AfterEach
+    void clearAuth() {
+        SecurityContextHolder.clearContext();
+    }
 
     @Test
     @DisplayName("Case 6: listStock trả đúng số lượng và trạng thái đủ / sắp hết / hết")
@@ -229,5 +250,20 @@ class KdsStockServiceTest {
         assertThatThrownBy(() -> kdsStockService.createWastage(badReq, null))
                 .isInstanceOf(ResponseStatusException.class);
         verify(kitchenWastageRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Fix 1: Không có user trong SecurityContext -> ném 401 UNAUTHORIZED")
+    void createWastage_withoutAuthUser_throws401() {
+        SecurityContextHolder.clearContext();
+        UUID dishId = UUID.randomUUID();
+        DishEntity dish = DishEntity.builder().id(dishId).name("Phở Bò").isAvailable(true).build();
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of());
+
+        CreateWastageRequest req = new CreateWastageRequest(dishId, 1, "Cháy / hỏng khi nấu", null);
+        assertThatThrownBy(() -> kdsStockService.createWastage(req, null))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("401");
     }
 }
