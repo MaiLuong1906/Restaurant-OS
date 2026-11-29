@@ -2,13 +2,16 @@ package com.restaurantos.service;
 
 import com.restaurantos.dto.CreatePrepBatchRequest;
 import com.restaurantos.dto.CreateStockCountRequest;
+import com.restaurantos.dto.CreateWastageRequest;
 import com.restaurantos.dto.PrepBatchDto;
 import com.restaurantos.dto.StockCountSessionDto;
 import com.restaurantos.dto.StockItemWithStatusDto;
+import com.restaurantos.dto.WasteLogDto;
 import com.restaurantos.entity.DishEntity;
 import com.restaurantos.entity.DishPortionEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
+import com.restaurantos.entity.KitchenWastageEntity;
 import com.restaurantos.entity.PrepBatchEntity;
 import com.restaurantos.entity.StockAuditItemEntity;
 import com.restaurantos.entity.StockAuditSessionEntity;
@@ -16,6 +19,7 @@ import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
 import com.restaurantos.repository.InventoryItemRepository;
+import com.restaurantos.repository.KitchenWastageRepository;
 import com.restaurantos.repository.PrepBatchRepository;
 import com.restaurantos.repository.StockAuditItemRepository;
 import com.restaurantos.repository.StockAuditSessionRepository;
@@ -50,6 +54,15 @@ public class KdsStockService {
     private final PrepBatchRepository prepBatchRepository;
     private final StockAuditSessionRepository stockAuditSessionRepository;
     private final StockAuditItemRepository stockAuditItemRepository;
+    private final KitchenWastageRepository kitchenWastageRepository;
+
+    private static final java.util.Set<String> VALID_WASTE_REASONS = java.util.Set.of(
+            "Cháy / hỏng khi nấu",
+            "Rơi / đổ",
+            "Hết hạn / ôi thiu",
+            "Sơ chế lỗi",
+            "Lý do khác"
+    );
 
     private final Map<String, PrepBatchDto> prepBatchIdempotencyCache = new ConcurrentHashMap<>();
     private final List<PrepBatchDto> shiftPrepBatches = new ArrayList<>();
@@ -291,5 +304,110 @@ public class KdsStockService {
      */
     public List<StockCountSessionDto> listStockCounts() {
         return List.copyOf(shiftStockCounts);
+    }
+
+    /**
+     * Case 9: Ghi nhận hao hụt món ăn tại bếp.
+     */
+    @Transactional
+    public WasteLogDto createWastage(CreateWastageRequest req, String idempotencyKey) {
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            Optional<KitchenWastageEntity> existing = kitchenWastageRepository.findByIdempotencyKey(idempotencyKey);
+            if (existing.isPresent()) {
+                KitchenWastageEntity e = existing.get();
+                String dName = e.getDishId() != null
+                        ? dishRepository.findById(e.getDishId()).map(DishEntity::getName).orElse("Món ăn")
+                        : "Món ăn";
+                return toWasteLogDto(e, dName);
+            }
+        }
+
+        if (!VALID_WASTE_REASONS.contains(req.getReason())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Lý do hao hụt không hợp lệ");
+        }
+        if ("Lý do khác".equals(req.getReason())) {
+            String note = req.getNote() != null ? req.getNote().trim() : "";
+            if (note.length() < 5 || note.length() > 200) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ghi chú cho 'Lý do khác' bắt buộc từ 5 đến 200 ký tự");
+            }
+        }
+
+        DishEntity dish = dishRepository.findById(req.getDishId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy món ăn: " + req.getDishId()));
+
+        long costLoss = 0L;
+        List<DishRecipeEntity> recipes = dishRecipeRepository.findByDishId(req.getDishId());
+        for (DishRecipeEntity r : recipes) {
+            InventoryItemEntity inv = inventoryItemRepository.findById(r.getInventoryItemId()).orElse(null);
+            if (inv != null && inv.getCostPerUnit() != null) {
+                costLoss += r.getQuantityRequired()
+                        .multiply(BigDecimal.valueOf(inv.getCostPerUnit()))
+                        .multiply(BigDecimal.valueOf(req.getQuantity()))
+                        .longValue();
+            }
+        }
+
+        UUID chefId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        Instant now = Instant.now();
+        KitchenWastageEntity entity = KitchenWastageEntity.builder()
+                .id(UUID.randomUUID())
+                .dishId(dish.getId())
+                .quantity(BigDecimal.valueOf(req.getQuantity()))
+                .costLoss(costLoss)
+                .reasonType(req.getReason())
+                .note(req.getNote() != null ? req.getNote().trim() : null)
+                .idempotencyKey(idempotencyKey != null && !idempotencyKey.isBlank() ? idempotencyKey : null)
+                .reportedBy(chefId)
+                .approvedBy(chefId)
+                .approvedAt(now)
+                .build();
+
+        kitchenWastageRepository.save(entity);
+        return toWasteLogDto(entity, dish.getName());
+    }
+
+    /**
+     * Case 9: Thống kê hao hụt trong ngày hôm nay.
+     */
+    public WasteLogDto.TodayWastageSummary getTodayWastages() {
+        ZoneId zone = ZoneId.systemDefault();
+        Instant startOfDay = LocalDate.now(zone).atStartOfDay(zone).toInstant();
+        List<KitchenWastageEntity> entities = kitchenWastageRepository.findByApprovedAtGreaterThanEqualOrderByApprovedAtDesc(startOfDay);
+        Map<UUID, String> dishNames = dishRepository.findAll().stream()
+                .collect(Collectors.toMap(DishEntity::getId, DishEntity::getName, (a, b) -> a));
+
+        List<WasteLogDto> items = entities.stream()
+                .map(e -> toWasteLogDto(e, e.getDishId() != null ? dishNames.getOrDefault(e.getDishId(), "Món ăn") : "Món ăn"))
+                .collect(Collectors.toList());
+        int totalQty = items.stream().mapToInt(WasteLogDto::getQuantity).sum();
+
+        return WasteLogDto.TodayWastageSummary.builder()
+                .items(items)
+                .totalQuantity(totalQty)
+                .build();
+    }
+
+    /**
+     * Case 9: Danh sách món ăn để chọn khi ghi hao hụt.
+     */
+    public List<WasteLogDto.DishOptionDto> listWastageDishOptions() {
+        return dishRepository.findAll().stream()
+                .map(d -> WasteLogDto.DishOptionDto.builder()
+                        .dishId(d.getId())
+                        .dishName(d.getName())
+                        .build())
+                .collect(Collectors.toList());
+    }
+
+    private WasteLogDto toWasteLogDto(KitchenWastageEntity e, String dishName) {
+        return WasteLogDto.builder()
+                .id(e.getId())
+                .dishId(e.getDishId())
+                .dishName(dishName)
+                .quantity(e.getQuantity().intValue())
+                .reason(e.getReasonType())
+                .recordedBy("CHEF")
+                .recordedAt(e.getApprovedAt())
+                .build();
     }
 }

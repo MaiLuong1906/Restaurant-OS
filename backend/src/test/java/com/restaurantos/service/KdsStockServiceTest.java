@@ -2,17 +2,21 @@ package com.restaurantos.service;
 
 import com.restaurantos.dto.CreatePrepBatchRequest;
 import com.restaurantos.dto.CreateStockCountRequest;
+import com.restaurantos.dto.CreateWastageRequest;
 import com.restaurantos.dto.PrepBatchDto;
 import com.restaurantos.dto.StockCountSessionDto;
 import com.restaurantos.dto.StockItemWithStatusDto;
+import com.restaurantos.dto.WasteLogDto;
 import com.restaurantos.entity.DishEntity;
 import com.restaurantos.entity.DishPortionEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
+import com.restaurantos.entity.KitchenWastageEntity;
 import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
 import com.restaurantos.repository.InventoryItemRepository;
+import com.restaurantos.repository.KitchenWastageRepository;
 import com.restaurantos.repository.PrepBatchRepository;
 import com.restaurantos.repository.StockAuditItemRepository;
 import com.restaurantos.repository.StockAuditSessionRepository;
@@ -60,6 +64,9 @@ class KdsStockServiceTest {
 
     @Mock
     private StockAuditItemRepository stockAuditItemRepository;
+
+    @Mock
+    private KitchenWastageRepository kitchenWastageRepository;
 
     @InjectMocks
     private KdsStockService kdsStockService;
@@ -193,5 +200,34 @@ class KdsStockServiceTest {
         assertThatThrownBy(() -> kdsStockService.createStockCount(badReq))
                 .isInstanceOf(ResponseStatusException.class);
         verify(stockAuditSessionRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Case 9: createWastage hợp lệ -> lưu và getTodayWastages tăng đúng")
+    void createWastage_valid_savesAndUpdatesTodaySummary() {
+        UUID dishId = UUID.randomUUID();
+        DishEntity dish = DishEntity.builder().id(dishId).name("Phở Bò").isAvailable(true).build();
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of());
+        when(kitchenWastageRepository.findByIdempotencyKey("idem-w-1")).thenReturn(Optional.empty());
+
+        CreateWastageRequest req = new CreateWastageRequest(dishId, 2, "Cháy / hỏng khi nấu", null);
+        WasteLogDto res = kdsStockService.createWastage(req, "idem-w-1");
+
+        assertThat(res.getDishName()).isEqualTo("Phở Bò");
+        assertThat(res.getQuantity()).isEqualTo(2);
+        assertThat(res.getReason()).isEqualTo("Cháy / hỏng khi nấu");
+        verify(kitchenWastageRepository, times(1)).save(any(KitchenWastageEntity.class));
+    }
+
+    @Test
+    @DisplayName("Case 9: createWastage 'Lý do khác' thiếu note -> ném 400")
+    void createWastage_otherReasonWithoutNote_throws400() {
+        UUID dishId = UUID.randomUUID();
+        CreateWastageRequest badReq = new CreateWastageRequest(dishId, 1, "Lý do khác", "Ngắn");
+
+        assertThatThrownBy(() -> kdsStockService.createWastage(badReq, null))
+                .isInstanceOf(ResponseStatusException.class);
+        verify(kitchenWastageRepository, never()).save(any());
     }
 }

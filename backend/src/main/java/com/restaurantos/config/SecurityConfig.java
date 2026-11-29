@@ -102,6 +102,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/kds/batches/complete").hasAuthority("KDS:COOKING_STATUS:UPDATE")
                         .requestMatchers(HttpMethod.POST, "/api/v1/kds/prep-batches").hasAuthority("KDS:COOKING_STATUS:UPDATE")
                         .requestMatchers(HttpMethod.POST, "/api/v1/kds/stock-counts").hasAuthority("KDS:COOKING_STATUS:UPDATE")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/kds/wastages").hasAuthority("KDS:WASTAGE:CREATE")
 
                         // 7. Quản trị nhân sự & thực đơn (kết hợp @PreAuthorize chi tiết theo từng method)
                         .requestMatchers("/api/v1/admin/users", "/api/v1/admin/users/**").authenticated()

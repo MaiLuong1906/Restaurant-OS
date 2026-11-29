@@ -3,9 +3,11 @@ package com.restaurantos.controller;
 import com.restaurantos.common.dto.ApiResponse;
 import com.restaurantos.dto.CreatePrepBatchRequest;
 import com.restaurantos.dto.CreateStockCountRequest;
+import com.restaurantos.dto.CreateWastageRequest;
 import com.restaurantos.dto.PrepBatchDto;
 import com.restaurantos.dto.StockCountSessionDto;
 import com.restaurantos.dto.StockItemWithStatusDto;
+import com.restaurantos.dto.WasteLogDto;
 import com.restaurantos.service.KdsStockService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -74,5 +76,26 @@ public class KdsStockController {
     @Operation(summary = "Case 8: Lấy danh sách phiên kiểm kho đã chốt trong ca")
     public ResponseEntity<ApiResponse<List<StockCountSessionDto>>> listStockCounts() {
         return ResponseEntity.ok(ApiResponse.success(kdsStockService.listStockCounts(), "Lấy danh sách phiên kiểm kho thành công"));
+    }
+
+    @PostMapping("/wastages")
+    @Operation(summary = "Case 9: Ghi nhận hao hụt món ăn tại bếp (quyền KDS:WASTAGE:CREATE)")
+    public ResponseEntity<ApiResponse<WasteLogDto>> createWastage(
+            @Valid @RequestBody CreateWastageRequest request,
+            @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(kdsStockService.createWastage(request, idempotencyKey), "Ghi nhận hao hụt thành công"));
+    }
+
+    @GetMapping("/wastages/today")
+    @Operation(summary = "Case 9: Thống kê hao hụt trong ngày hôm nay")
+    public ResponseEntity<ApiResponse<WasteLogDto.TodayWastageSummary>> getTodayWastages() {
+        return ResponseEntity.ok(ApiResponse.success(kdsStockService.getTodayWastages(), "Lấy thống kê hao hụt hôm nay thành công"));
+    }
+
+    @GetMapping("/wastages/dish-options")
+    @Operation(summary = "Case 9: Danh sách món ăn để chọn khi ghi hao hụt")
+    public ResponseEntity<ApiResponse<List<WasteLogDto.DishOptionDto>>> listWastageDishOptions() {
+        return ResponseEntity.ok(ApiResponse.success(kdsStockService.listWastageDishOptions(), "Lấy danh sách món hao hụt thành công"));
     }
 }
