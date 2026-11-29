@@ -388,14 +388,12 @@ public class KdsService {
     }
 
     /**
-     * A6: Lấy danh sách cảnh báo hủy/sửa đơn trong ngày hôm nay chờ bếp xác nhận từ bảng order_item_voids.
+     * A6: Lấy danh sách cảnh báo hủy/sửa đơn trong ngày hôm nay (Asia/Ho_Chi_Minh) chờ bếp xác nhận từ bảng order_item_voids.
      */
     public List<OrderChangeAlertDto> getPendingOrderChanges() {
-        ZoneId zone = ZoneId.systemDefault();
-        LocalDate today = LocalDate.now(zone);
-        return orderItemVoidRepository.findAllWithOrderDetailsOrderByApprovedAtDesc().stream()
-                .filter(v -> v.getApprovedAt() != null
-                        && v.getApprovedAt().atZone(zone).toLocalDate().equals(today))
+        ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
+        Instant startOfDay = LocalDate.now(zone).atStartOfDay(zone).toInstant();
+        return orderItemVoidRepository.findTodayAlertsWithOrderDetails(startOfDay).stream()
                 .filter(v -> !acknowledgedAlertIds.contains(v.getId()))
                 .map(v -> toOrderChangeAlertDto(v, false))
                 .collect(Collectors.toList());
@@ -405,7 +403,7 @@ public class KdsService {
      * A6: Bếp xác nhận cảnh báo -> đánh dấu đã xác nhận để không còn trong danh sách chờ.
      */
     public Optional<OrderChangeAlertDto> acknowledgeOrderChange(UUID alertId) {
-        return orderItemVoidRepository.findById(alertId)
+        return orderItemVoidRepository.findByIdWithDetails(alertId)
                 .map(v -> {
                     acknowledgedAlertIds.add(alertId);
                     return toOrderChangeAlertDto(v, true);
@@ -416,7 +414,7 @@ public class KdsService {
      * A6: Bếp hoãn cảnh báo -> giữ nguyên trong danh sách chờ.
      */
     public Optional<OrderChangeAlertDto> deferOrderChange(UUID alertId) {
-        return orderItemVoidRepository.findById(alertId)
+        return orderItemVoidRepository.findByIdWithDetails(alertId)
                 .map(v -> toOrderChangeAlertDto(v, acknowledgedAlertIds.contains(alertId)));
     }
 

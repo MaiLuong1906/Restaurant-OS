@@ -87,7 +87,11 @@ export class ApiKdsService implements KdsService {
     let ticket: Ticket;
     try {
       ticket = await this.getTicketById(alert.ticketId);
-    } catch {
+    } catch (err) {
+      console.warn(
+        `[ApiKdsService] Không thể tải ticket gốc cho alert ${alertId}, sử dụng ticket fallback:`,
+        err
+      );
       ticket = {
         id: alert.ticketId,
         tableNo: alert.tableNo,

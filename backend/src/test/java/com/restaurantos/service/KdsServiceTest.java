@@ -642,7 +642,7 @@ class KdsServiceTest {
                 .isPostCooking(false)
                 .build();
 
-        when(orderItemVoidRepository.findAllWithOrderDetailsOrderByApprovedAtDesc()).thenReturn(List.of(voidEntity));
+        when(orderItemVoidRepository.findTodayAlertsWithOrderDetails(any(Instant.class))).thenReturn(List.of(voidEntity));
 
         List<OrderChangeAlertDto> result = kdsService.getPendingOrderChanges();
 
@@ -673,8 +673,8 @@ class KdsServiceTest {
                 .isPostCooking(false)
                 .build();
 
-        when(orderItemVoidRepository.findById(voidId)).thenReturn(Optional.of(voidEntity));
-        when(orderItemVoidRepository.findAllWithOrderDetailsOrderByApprovedAtDesc()).thenReturn(List.of(voidEntity));
+        when(orderItemVoidRepository.findByIdWithDetails(voidId)).thenReturn(Optional.of(voidEntity));
+        when(orderItemVoidRepository.findTodayAlertsWithOrderDetails(any(Instant.class))).thenReturn(List.of(voidEntity));
 
         Optional<OrderChangeAlertDto> ackResult = kdsService.acknowledgeOrderChange(voidId);
         assertThat(ackResult).isPresent();
@@ -702,8 +702,8 @@ class KdsServiceTest {
                 .isPostCooking(false)
                 .build();
 
-        when(orderItemVoidRepository.findById(voidId)).thenReturn(Optional.of(voidEntity));
-        when(orderItemVoidRepository.findAllWithOrderDetailsOrderByApprovedAtDesc()).thenReturn(List.of(voidEntity));
+        when(orderItemVoidRepository.findByIdWithDetails(voidId)).thenReturn(Optional.of(voidEntity));
+        when(orderItemVoidRepository.findTodayAlertsWithOrderDetails(any(Instant.class))).thenReturn(List.of(voidEntity));
 
         Optional<OrderChangeAlertDto> deferResult = kdsService.deferOrderChange(voidId);
         assertThat(deferResult).isPresent();
@@ -714,24 +714,10 @@ class KdsServiceTest {
     }
 
     @Test
-    @DisplayName("A6: getPendingOrderChanges chỉ trả về void trong ngày hôm nay, bỏ qua void hôm qua")
+    @DisplayName("A6: getPendingOrderChanges query theo startOfDay múi giờ Asia/Ho_Chi_Minh và lọc alert đã acknowledge")
     void getPendingOrderChanges_filtersOutYesterdayVoids() {
-        UUID yesterdayVoidId = UUID.randomUUID();
         UUID todayVoidId = UUID.randomUUID();
         OrderItemEntity item = createItem("WAITING", null, now.plus(Duration.ofMinutes(10)));
-
-        OrderItemVoidEntity yesterdayVoid = OrderItemVoidEntity.builder()
-                .id(yesterdayVoidId)
-                .orderItemId(item.getId())
-                .orderItem(item)
-                .quantityVoided(1)
-                .reason("Hủy hôm qua")
-                .wasted(false)
-                .requestedBy(UUID.randomUUID())
-                .approvedBy(UUID.randomUUID())
-                .approvedAt(Instant.now().minus(Duration.ofDays(1)))
-                .isPostCooking(false)
-                .build();
 
         OrderItemVoidEntity todayVoid = OrderItemVoidEntity.builder()
                 .id(todayVoidId)
@@ -746,9 +732,12 @@ class KdsServiceTest {
                 .isPostCooking(false)
                 .build();
 
-        when(orderItemVoidRepository.findAllWithOrderDetailsOrderByApprovedAtDesc())
-                .thenReturn(List.of(todayVoid, yesterdayVoid));
-        when(orderItemVoidRepository.findById(todayVoidId)).thenReturn(Optional.of(todayVoid));
+        java.time.ZoneId vnZone = java.time.ZoneId.of("Asia/Ho_Chi_Minh");
+        Instant expectedStartOfDay = java.time.LocalDate.now(vnZone).atStartOfDay(vnZone).toInstant();
+
+        when(orderItemVoidRepository.findTodayAlertsWithOrderDetails(eq(expectedStartOfDay)))
+                .thenReturn(List.of(todayVoid));
+        when(orderItemVoidRepository.findByIdWithDetails(todayVoidId)).thenReturn(Optional.of(todayVoid));
 
         List<OrderChangeAlertDto> pending = kdsService.getPendingOrderChanges();
         assertThat(pending).hasSize(1);
