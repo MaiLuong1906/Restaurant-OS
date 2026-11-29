@@ -18,6 +18,7 @@ import { KdsTicketCard } from '@/components/kds/KdsTicketCard';
 import { KdsBatchCard } from '@/components/kds/KdsBatchCard';
 import { TicketDetailDrawer } from '@/components/kds/TicketDetailDrawer';
 import { OrderChangeAlert } from '@/components/kds/OrderChangeAlert';
+import { scheduleTicketCompletion } from './kdsCompleteTicket';
 import { RotateCcw, AlertCircle, RefreshCw, Bell } from 'lucide-react';
 
 const isLiveMode = process.env.NEXT_PUBLIC_KDS_MODE === 'live';
@@ -275,52 +276,28 @@ export default function KitchenDisplayScreen() {
 
   // Hoàn tất 1 ticket kèm Hoàn tác 5s
   const handleCompleteTicket = (ticketId: string) => {
-    const snapshot = structuredClone(tickets);
     const requestId = crypto.randomUUID();
-
-    // Optimistic Update
-    setTickets((prev) =>
-      prev.map((t) =>
-        t.id === ticketId
-          ? {
-              ...t,
-              status: 'READY',
-              items: t.items.map((i) => (i.status === 'WAITING' ? { ...i, status: 'READY' } : i)),
-            }
-          : t
-      )
-    );
-
-    // Nếu trước đó có ticket khác đang chờ 5s thì flush ngay trước khi ghi đè
-    if (undoTimeoutRef.current) {
-      clearTimeout(undoTimeoutRef.current);
-      flushPendingCompleteKeepalive();
-    }
-
-    writePendingComplete({ ticketId, requestId });
-
-    setUndoToast({
-      id: requestId,
-      message: `Đã hoàn tất ticket #${ticketId}`,
-      targetType: 'ticket',
-      targetId: ticketId,
-      snapshot,
-    });
-
-    undoTimeoutRef.current = setTimeout(async () => {
-      const stillPending = readPendingComplete();
-      setUndoToast(null);
-      if (!stillPending || stillPending.requestId !== requestId) return;
-      writePendingComplete(null);
-      try {
-        const updatedTicket = await kdsService.updateTicketStatus(ticketId, 'READY', requestId);
-        setTickets((prev) => prev.map((t) => (t.id === updatedTicket.id ? updatedTicket : t)));
-      } catch (err) {
+    const { timeoutId } = scheduleTicketCompletion({
+      ticketId,
+      requestId,
+      currentTickets: tickets,
+      pendingUndoTimeout: undoTimeoutRef.current,
+      readPending: readPendingComplete,
+      writePending: writePendingComplete,
+      flushPending: flushPendingCompleteKeepalive,
+      setTickets,
+      setUndoToast,
+      updateTicketStatus: (id, status, reqId) => kdsService.updateTicketStatus(id, status, reqId),
+      onSyncSuccess: (completedId) => {
+        setSelectedTicketId((curr) => (curr === completedId ? null : curr));
+      },
+      onSyncError: (err, snapshot) => {
         console.error('Lỗi khi đồng bộ ticket sang READY:', err);
         setTickets(snapshot);
         setError((err as Error).message || 'Không thể hoàn tất ticket');
-      }
-    }, 5000);
+      },
+    });
+    undoTimeoutRef.current = timeoutId;
   };
 
   // Báo sự cố 1 món (K4 REJECTED) kèm lý do bắt buộc 5-200 ký tự
