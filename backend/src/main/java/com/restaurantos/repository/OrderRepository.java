@@ -26,7 +26,7 @@ public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
         WHERE EXISTS (
             SELECT 1 FROM OrderItemEntity oi
             WHERE oi.orderId = o.id
-            AND oi.status IN ('WAITING', 'READY', 'REJECTED')
+            AND oi.status = 'WAITING'
         )
         ORDER BY
             CASE WHEN EXISTS (
