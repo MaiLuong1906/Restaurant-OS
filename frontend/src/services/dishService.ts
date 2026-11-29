@@ -52,6 +52,7 @@ export const dishService = {
         hasPrevious: false,
       };
     }
+
     return raw;
   },
 

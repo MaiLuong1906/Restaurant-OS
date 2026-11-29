@@ -1,4 +1,5 @@
 import type { Dish, OrderItemStatus } from '../types';
+import type { DishOptionGroup } from '../types/dish';
 
 export const FALLBACK_DISH_IMAGE =
   "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200' viewBox='0 0 200 200'><rect width='200' height='200' fill='%23f5ecea'/><circle cx='100' cy='92' r='34' fill='%23ffdbcf'/><path d='M84 92h32M100 76v32' stroke='%239a401c' stroke-width='4' stroke-linecap='round'/><text x='100' y='152' text-anchor='middle' font-family='sans-serif' font-size='12' font-weight='bold' fill='%239a401c'>Phố Cổ Dine</text></svg>";
@@ -11,6 +12,7 @@ export interface CustomerDish extends Dish {
   isSpicy?: boolean;
   isHotSoup?: boolean;
   isRefreshing?: boolean;
+  optionGroups?: DishOptionGroup[];
   portionSizes?: {
     id: string;
     label: string;
