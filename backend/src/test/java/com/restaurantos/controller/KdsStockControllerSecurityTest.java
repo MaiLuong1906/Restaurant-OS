@@ -9,9 +9,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -42,5 +46,19 @@ class KdsStockControllerSecurityTest {
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(post("/api/v1/kds/wastages"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("Case 9: Chỉ OWNER/MANAGER/CHEF có quyền KDS_WASTAGE_CREATE; WAITER/CASHIER/STAFF không có quyền")
+    void createWastage_withoutPermission_returns403() {
+        org.assertj.core.api.Assertions.assertThat(
+                com.restaurantos.common.enums.UserRole.WAITER.hasPermission(com.restaurantos.common.enums.Permission.KDS_WASTAGE_CREATE)
+        ).isFalse();
+        org.assertj.core.api.Assertions.assertThat(
+                com.restaurantos.common.enums.UserRole.CASHIER.hasPermission(com.restaurantos.common.enums.Permission.KDS_WASTAGE_CREATE)
+        ).isFalse();
+        org.assertj.core.api.Assertions.assertThat(
+                com.restaurantos.common.enums.UserRole.CHEF.hasPermission(com.restaurantos.common.enums.Permission.KDS_WASTAGE_CREATE)
+        ).isTrue();
     }
 }

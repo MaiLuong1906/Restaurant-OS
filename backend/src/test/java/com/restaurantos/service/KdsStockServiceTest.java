@@ -227,6 +227,28 @@ class KdsStockServiceTest {
         assertThat(varianceSession.getItems().get(0).getVariance()).isEqualTo(-2);
         assertThat(varianceSession.getItems().get(0).getReason()).isEqualTo("Khách làm rơi 2 phần");
         verify(stockAuditSessionRepository, times(2)).save(any());
+
+        when(dishPortionRepository.findAll()).thenReturn(List.of(p1));
+        when(stockAuditSessionRepository.findBySessionDateOrderByCreatedAtDesc(any())).thenReturn(List.of(
+                com.restaurantos.entity.StockAuditSessionEntity.builder()
+                        .id(varianceSession.getId())
+                        .auditedBy(currentUserId)
+                        .createdAt(varianceSession.getCountedAt())
+                        .build()
+        ));
+        when(stockAuditItemRepository.findBySessionId(varianceSession.getId())).thenReturn(List.of(
+                com.restaurantos.entity.StockAuditItemEntity.builder()
+                        .id(UUID.randomUUID())
+                        .sessionId(varianceSession.getId())
+                        .portionId(p1.getId())
+                        .theoreticalPortions(10)
+                        .actualPortions(8)
+                        .reason("Khách làm rơi 2 phần")
+                        .build()
+        ));
+        List<StockCountSessionDto> listed = kdsStockService.listStockCounts();
+        assertThat(listed).hasSize(1);
+        assertThat(listed.get(0).getItems().get(0).getItemId()).isEqualTo(d1);
     }
 
     @Test

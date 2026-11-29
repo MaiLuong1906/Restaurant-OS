@@ -342,12 +342,14 @@ public class KdsStockService {
      */
     public List<StockCountSessionDto> listStockCounts() {
         LocalDate today = LocalDate.now(ZoneId.systemDefault());
+        Map<UUID, UUID> dishIdByPortionId = dishPortionRepository.findAll().stream()
+                .collect(Collectors.toMap(DishPortionEntity::getId, DishPortionEntity::getDishId, (a, b) -> a));
         return stockAuditSessionRepository.findBySessionDateOrderByCreatedAtDesc(today).stream()
                 .map(s -> {
                     List<StockCountSessionDto.StockCountItemDto> items = stockAuditItemRepository
                             .findBySessionId(s.getId()).stream()
                             .map(i -> StockCountSessionDto.StockCountItemDto.builder()
-                                    .itemId(i.getPortionId())
+                                    .itemId(dishIdByPortionId.getOrDefault(i.getPortionId(), i.getPortionId()))
                                     .theoreticalPortions(i.getTheoreticalPortions())
                                     .actualPortions(i.getActualPortions())
                                     .variance(i.getActualPortions() - i.getTheoreticalPortions())
