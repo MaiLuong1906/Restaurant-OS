@@ -104,15 +104,85 @@ export class ApiKdsService implements KdsService {
   }
 
   async getWasteDishOptions(): Promise<WasteDishOption[]> {
-    return [];
+    const data = await fetchApi<
+      Array<{ dishId: string; dishName: string; stockQuantity?: number | null }>
+    >('/kds/wastages/dish-options');
+
+    return (data || []).map((d) => ({
+      dishId: String(d.dishId),
+      dishName: d.dishName,
+      stockQuantity: typeof d.stockQuantity === 'number' ? d.stockQuantity : 99,
+    }));
   }
 
   async getWasteTodayStats(): Promise<WasteTodayStats> {
-    return { logCount: 0, portionCount: 0 };
+    const res = await fetchApi<{
+      items?: unknown[];
+      totalQuantity?: number;
+      logCount?: number;
+      portionCount?: number;
+    }>('/kds/wastages/today');
+
+    return {
+      logCount: typeof res?.logCount === 'number' ? res.logCount : (res?.items?.length ?? 0),
+      portionCount:
+        typeof res?.portionCount === 'number' ? res.portionCount : (res?.totalQuantity ?? 0),
+    };
   }
 
-  async createWasteLog(_req: CreateWasteLogRequest): Promise<WasteLogEntry> {
-    throw new Error('createWasteLog chưa được hỗ trợ ở live mode');
+  async createWasteLog(req: CreateWasteLogRequest): Promise<WasteLogEntry> {
+    if (!Number.isInteger(req.quantity) || req.quantity < 1) {
+      throw new Error('Số lượng hao hụt phải là số nguyên lớn hơn hoặc bằng 1');
+    }
+
+    const trimmedReason = (req.reason || '').trim();
+    if (trimmedReason.length < 5 || trimmedReason.length > 200) {
+      throw new Error('Lý do hao hụt là bắt buộc và phải từ 5 đến 200 ký tự');
+    }
+
+    const trimmedNote = req.note?.trim();
+    if (trimmedReason === 'Lý do khác') {
+      if (!trimmedNote || trimmedNote.length < 5 || trimmedNote.length > 200) {
+        throw new Error('Ghi chú cho "Lý do khác" là bắt buộc và phải từ 5 đến 200 ký tự');
+      }
+    } else if (trimmedNote && trimmedNote.length > 200) {
+      throw new Error('Ghi chú không được vượt quá 200 ký tự');
+    }
+
+    const res = await fetchApi<{
+      id: string;
+      dishId: string;
+      dishName?: string;
+      quantity: number;
+      reason: string;
+      note?: string | null;
+      idempotencyKey?: string;
+      recordedBy?: string;
+      recordedAt?: string;
+    }>('/kds/wastages', {
+      method: 'POST',
+      headers: req.idempotencyKey ? { 'X-Idempotency-Key': req.idempotencyKey } : undefined,
+      body: JSON.stringify({
+        dishId: req.dishId,
+        quantity: req.quantity,
+        reason: trimmedReason,
+        ...(trimmedNote ? { note: trimmedNote } : {}),
+      }),
+    });
+
+    return {
+      id: String(res.id),
+      dishId: String(res.dishId),
+      dishName: res.dishName || '',
+      quantity: res.quantity,
+      reason: res.reason as WasteLogEntry['reason'],
+      note: res.note ?? trimmedNote,
+      recordedById: req.recordedById || res.recordedBy || '',
+      recordedByName: req.recordedByName || res.recordedBy || '',
+      recordedByRole: req.recordedByRole || 'CHEF',
+      recordedAt: res.recordedAt || new Date().toISOString(),
+      idempotencyKey: res.idempotencyKey || req.idempotencyKey,
+    };
   }
 }
 
