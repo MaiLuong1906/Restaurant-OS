@@ -24,6 +24,7 @@ import com.restaurantos.repository.KitchenWastageRepository;
 import com.restaurantos.repository.PrepBatchRepository;
 import com.restaurantos.repository.StockAuditItemRepository;
 import com.restaurantos.repository.StockAuditSessionRepository;
+import com.restaurantos.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -40,7 +41,9 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -48,6 +51,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class KdsStockService {
+
+    private static final ZoneId VIETNAM_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     private final DishRepository dishRepository;
     private final DishPortionRepository dishPortionRepository;
@@ -57,8 +62,9 @@ public class KdsStockService {
     private final StockAuditSessionRepository stockAuditSessionRepository;
     private final StockAuditItemRepository stockAuditItemRepository;
     private final KitchenWastageRepository kitchenWastageRepository;
+    private final UserRepository userRepository;
 
-    private static final java.util.Set<String> VALID_WASTE_REASONS = java.util.Set.of(
+    private static final Set<String> VALID_WASTE_REASONS = Set.of(
             "Nấu hỏng",
             "Nguyên liệu hết hạn",
             "Rơi vỡ",
@@ -198,6 +204,22 @@ public class KdsStockService {
             }
         }
 
+        if (req.getRawKg() != null && req.getRawKg().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Khối lượng nguyên liệu thô (rawKg) phải lớn hơn 0");
+        }
+        if (req.getPreppedKg() != null && req.getPreppedKg().compareTo(BigDecimal.ZERO) < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Khối lượng thành phẩm (preppedKg) không được âm");
+        }
+
+        BigDecimal rawWeight = req.getRawKg() != null ? req.getRawKg() : primaryRequired;
+        BigDecimal usableWeight = req.getPreppedKg() != null ? req.getPreppedKg() : primaryRequired;
+        if (usableWeight.compareTo(rawWeight) > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Khối lượng thành phẩm không được lớn hơn khối lượng thô");
+        }
+
         inventoryItemRepository.saveAll(itemsToSave);
 
         int currentPortions = portion.getAvailablePortions() != null ? portion.getAvailablePortions() : 0;
@@ -205,12 +227,9 @@ public class KdsStockService {
         dishPortionRepository.save(portion);
 
         Instant now = Instant.now();
-        Instant endOfDay = LocalDate.now(ZoneId.systemDefault()).atTime(LocalTime.MAX).atZone(ZoneId.systemDefault())
+        Instant endOfDay = LocalDate.now(VIETNAM_ZONE).atTime(LocalTime.MAX).atZone(VIETNAM_ZONE)
                 .toInstant();
         UUID batchId = UUID.randomUUID();
-
-        BigDecimal rawWeight = req.getRawKg() != null ? req.getRawKg() : primaryRequired;
-        BigDecimal usableWeight = req.getPreppedKg() != null ? req.getPreppedKg() : primaryRequired;
 
         PrepBatchEntity batchEntity = PrepBatchEntity.builder()
                 .id(batchId)
@@ -242,8 +261,7 @@ public class KdsStockService {
      * Case 7: Lấy danh sách mẻ chế biến trong ngày hôm nay từ DB (prep_batches).
      */
     public List<PrepBatchDto> listPrepBatches() {
-        ZoneId zone = ZoneId.systemDefault();
-        Instant startOfDay = LocalDate.now(zone).atStartOfDay(zone).toInstant();
+        Instant startOfDay = LocalDate.now(VIETNAM_ZONE).atStartOfDay(VIETNAM_ZONE).toInstant();
         Map<UUID, String> dishNames = dishRepository.findAll().stream()
                 .collect(Collectors.toMap(DishEntity::getId, DishEntity::getName, (a, b) -> a));
         return prepBatchRepository.findByPreppedAtGreaterThanEqualOrderByPreppedAtDesc(startOfDay).stream()
@@ -314,7 +332,7 @@ public class KdsStockService {
         StockAuditSessionEntity session = StockAuditSessionEntity.builder()
                 .id(sessionId)
                 .sessionCode("AUDIT-" + sessionId.toString().substring(0, 8).toUpperCase())
-                .sessionDate(LocalDate.now(ZoneId.systemDefault()))
+                .sessionDate(LocalDate.now(VIETNAM_ZONE))
                 .shiftType("ADHOC")
                 .auditedBy(auditedBy)
                 .approvedBy(auditedBy)
@@ -341,10 +359,21 @@ public class KdsStockService {
      * Case 8: Lấy danh sách phiên kiểm kho đã chốt trong ngày hôm nay từ DB.
      */
     public List<StockCountSessionDto> listStockCounts() {
-        LocalDate today = LocalDate.now(ZoneId.systemDefault());
+        LocalDate today = LocalDate.now(VIETNAM_ZONE);
         Map<UUID, UUID> dishIdByPortionId = dishPortionRepository.findAll().stream()
                 .collect(Collectors.toMap(DishPortionEntity::getId, DishPortionEntity::getDishId, (a, b) -> a));
-        return stockAuditSessionRepository.findBySessionDateOrderByCreatedAtDesc(today).stream()
+        List<StockAuditSessionEntity> sessions = stockAuditSessionRepository
+                .findBySessionDateOrderByCreatedAtDesc(today);
+        Set<UUID> auditedByIds = sessions.stream()
+                .map(StockAuditSessionEntity::getAuditedBy)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, UserEntity> usersById = auditedByIds.isEmpty()
+                ? Map.of()
+                : userRepository.findAllById(auditedByIds).stream()
+                        .collect(Collectors.toMap(UserEntity::getId, u -> u, (a, b) -> a));
+
+        return sessions.stream()
                 .map(s -> {
                     List<StockCountSessionDto.StockCountItemDto> items = stockAuditItemRepository
                             .findBySessionId(s.getId()).stream()
@@ -356,14 +385,30 @@ public class KdsStockService {
                                     .reason(i.getReason())
                                     .build())
                             .collect(Collectors.toList());
+                    String countedByName = s.getAuditedBy() != null
+                            ? resolveUserDisplayName(usersById.get(s.getAuditedBy()))
+                            : "CHEF";
                     return StockCountSessionDto.builder()
                             .id(s.getId())
                             .countedAt(s.getCreatedAt())
-                            .countedBy(s.getAuditedBy() != null ? s.getAuditedBy().toString() : "CHEF")
+                            .countedBy(countedByName)
                             .items(items)
                             .build();
                 })
                 .collect(Collectors.toList());
+    }
+
+    private String resolveUserDisplayName(UserEntity user) {
+        if (user == null) {
+            return "CHEF";
+        }
+        if (user.getFullName() != null && !user.getFullName().isBlank()) {
+            return user.getFullName();
+        }
+        if (user.getEmployeeCode() != null && !user.getEmployeeCode().isBlank()) {
+            return user.getEmployeeCode();
+        }
+        return "CHEF";
     }
 
     /**
@@ -425,6 +470,13 @@ public class KdsStockService {
                 .build();
 
         kitchenWastageRepository.save(entity);
+
+        dishPortionRepository.findByDishIdAndIsDefaultTrue(dish.getId()).ifPresent(portion -> {
+            int current = portion.getAvailablePortions() != null ? portion.getAvailablePortions() : 0;
+            portion.setAvailablePortions(Math.max(0, current - req.getQuantity()));
+            dishPortionRepository.save(portion);
+        });
+
         return toWasteLogDto(entity, dish.getName());
     }
 
@@ -432,8 +484,7 @@ public class KdsStockService {
      * Case 9: Thống kê hao hụt trong ngày hôm nay.
      */
     public WasteLogDto.TodayWastageSummary getTodayWastages() {
-        ZoneId zone = ZoneId.systemDefault();
-        Instant startOfDay = LocalDate.now(zone).atStartOfDay(zone).toInstant();
+        Instant startOfDay = LocalDate.now(VIETNAM_ZONE).atStartOfDay(VIETNAM_ZONE).toInstant();
         List<KitchenWastageEntity> entities = kitchenWastageRepository
                 .findByApprovedAtGreaterThanEqualOrderByApprovedAtDesc(startOfDay);
         Map<UUID, String> dishNames = dishRepository.findAll().stream()

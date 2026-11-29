@@ -22,6 +22,7 @@ import com.restaurantos.repository.KitchenWastageRepository;
 import com.restaurantos.repository.PrepBatchRepository;
 import com.restaurantos.repository.StockAuditItemRepository;
 import com.restaurantos.repository.StockAuditSessionRepository;
+import com.restaurantos.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -73,6 +74,9 @@ class KdsStockServiceTest {
 
     @Mock
     private KitchenWastageRepository kitchenWastageRepository;
+
+    @Mock
+    private UserRepository userRepository;
 
     @InjectMocks
     private KdsStockService kdsStockService;
@@ -246,8 +250,12 @@ class KdsStockServiceTest {
                         .reason("Khách làm rơi 2 phần")
                         .build()
         ));
+        when(userRepository.findAllById(any())).thenReturn(List.of(
+                UserEntity.builder().id(currentUserId).fullName("Bếp trưởng An").employeeCode("NV-CHEF01").build()
+        ));
         List<StockCountSessionDto> listed = kdsStockService.listStockCounts();
         assertThat(listed).hasSize(1);
+        assertThat(listed.get(0).getCountedBy()).isEqualTo("Bếp trưởng An");
         assertThat(listed.get(0).getItems().get(0).getItemId()).isEqualTo(d1);
     }
 
@@ -309,5 +317,124 @@ class KdsStockServiceTest {
         assertThatThrownBy(() -> kdsStockService.createWastage(req, null))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("401");
+    }
+
+    @Test
+    @DisplayName("Mục 2: createPrepBatch rawKg = 0 -> ném 400 và không lưu")
+    void createPrepBatch_rawKgZero_throws400() {
+        UUID dishId = UUID.randomUUID();
+        UUID invId = UUID.randomUUID();
+        DishEntity dish = DishEntity.builder().id(dishId).name("Sườn Nướng").isAvailable(true).build();
+        DishPortionEntity portion = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(dishId).isDefault(true)
+                .availablePortions(5).build();
+        DishRecipeEntity recipe = DishRecipeEntity.builder().id(UUID.randomUUID()).dishId(dishId).inventoryItemId(invId)
+                .quantityRequired(new BigDecimal("0.300")).build();
+        InventoryItemEntity inv = InventoryItemEntity.builder().id(invId).name("Sườn heo").unit("kg")
+                .currentStock(new BigDecimal("10.000")).build();
+
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+        when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(recipe));
+        when(inventoryItemRepository.findById(invId)).thenReturn(Optional.of(inv));
+
+        CreatePrepBatchRequest req = new CreatePrepBatchRequest(dishId, 10, BigDecimal.ZERO, null);
+        assertThatThrownBy(() -> kdsStockService.createPrepBatch(req, null))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("Khối lượng nguyên liệu thô (rawKg) phải lớn hơn 0");
+
+        verify(inventoryItemRepository, never()).saveAll(any());
+        verify(prepBatchRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Mục 2: createPrepBatch preppedKg âm -> ném 400 và không lưu")
+    void createPrepBatch_negativePreppedKg_throws400() {
+        UUID dishId = UUID.randomUUID();
+        UUID invId = UUID.randomUUID();
+        DishEntity dish = DishEntity.builder().id(dishId).name("Sườn Nướng").isAvailable(true).build();
+        DishPortionEntity portion = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(dishId).isDefault(true)
+                .availablePortions(5).build();
+        DishRecipeEntity recipe = DishRecipeEntity.builder().id(UUID.randomUUID()).dishId(dishId).inventoryItemId(invId)
+                .quantityRequired(new BigDecimal("0.300")).build();
+        InventoryItemEntity inv = InventoryItemEntity.builder().id(invId).name("Sườn heo").unit("kg")
+                .currentStock(new BigDecimal("10.000")).build();
+
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+        when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(recipe));
+        when(inventoryItemRepository.findById(invId)).thenReturn(Optional.of(inv));
+
+        CreatePrepBatchRequest req = new CreatePrepBatchRequest(dishId, 10, new BigDecimal("5.0"), new BigDecimal("-0.5"));
+        assertThatThrownBy(() -> kdsStockService.createPrepBatch(req, null))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("Khối lượng thành phẩm (preppedKg) không được âm");
+
+        verify(inventoryItemRepository, never()).saveAll(any());
+        verify(prepBatchRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Mục 2: createPrepBatch rawKg=2.0 + preppedKg=null với BOM primaryRequired=3.0 -> ném 400")
+    void createPrepBatch_usableWeightGreaterThanRawWeight_throws400() {
+        UUID dishId = UUID.randomUUID();
+        UUID invId = UUID.randomUUID();
+        DishEntity dish = DishEntity.builder().id(dishId).name("Sườn Nướng").isAvailable(true).build();
+        DishPortionEntity portion = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(dishId).isDefault(true)
+                .availablePortions(5).build();
+        DishRecipeEntity recipe = DishRecipeEntity.builder().id(UUID.randomUUID()).dishId(dishId).inventoryItemId(invId)
+                .quantityRequired(new BigDecimal("0.300")).build();
+        InventoryItemEntity inv = InventoryItemEntity.builder().id(invId).name("Sườn heo").unit("kg")
+                .currentStock(new BigDecimal("10.000")).build();
+
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+        when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(recipe));
+        when(inventoryItemRepository.findById(invId)).thenReturn(Optional.of(inv));
+
+        CreatePrepBatchRequest req = new CreatePrepBatchRequest(dishId, 10, new BigDecimal("2.0"), null);
+        assertThatThrownBy(() -> kdsStockService.createPrepBatch(req, null))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("Khối lượng thành phẩm không được lớn hơn khối lượng thô");
+
+        verify(inventoryItemRepository, never()).saveAll(any());
+        verify(prepBatchRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Mục 4: createWastage trừ availablePortions đúng theo số lượng hao hụt")
+    void createWastage_deductsAvailablePortions() {
+        UUID dishId = UUID.randomUUID();
+        DishEntity dish = DishEntity.builder().id(dishId).name("Phở Bò").isAvailable(true).build();
+        DishPortionEntity portion = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(dishId).isDefault(true)
+                .availablePortions(10).build();
+
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of());
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+
+        CreateWastageRequest req = new CreateWastageRequest(dishId, 2, "Nấu hỏng", null);
+        kdsStockService.createWastage(req, null);
+
+        assertThat(portion.getAvailablePortions()).isEqualTo(8);
+        verify(dishPortionRepository, times(1)).save(portion);
+    }
+
+    @Test
+    @DisplayName("Mục 4: createWastage vượt số phần còn lại -> kẹp về 0, không âm")
+    void createWastage_exceedingStock_clampsToZero() {
+        UUID dishId = UUID.randomUUID();
+        DishEntity dish = DishEntity.builder().id(dishId).name("Phở Bò").isAvailable(true).build();
+        DishPortionEntity portion = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(dishId).isDefault(true)
+                .availablePortions(2).build();
+
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of());
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+
+        CreateWastageRequest req = new CreateWastageRequest(dishId, 5, "Rơi vỡ", null);
+        kdsStockService.createWastage(req, null);
+
+        assertThat(portion.getAvailablePortions()).isEqualTo(0);
+        verify(dishPortionRepository, times(1)).save(portion);
     }
 }
