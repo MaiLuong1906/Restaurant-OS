@@ -63,12 +63,11 @@ public class KdsStockService {
             "Nguyên liệu hết hạn",
             "Rơi vỡ",
             "Khách trả lại",
-            "Lý do khác"
-    );
-
+            "Lý do khác");
 
     /**
-     * Case 6: Liệt kê tồn kho suất ăn KDS từ dishes + dish_portions (portion mặc định).
+     * Case 6: Liệt kê tồn kho suất ăn KDS từ dishes + dish_portions (portion mặc
+     * định).
      */
     public List<StockItemWithStatusDto> listStock() {
         List<DishEntity> dishes = dishRepository.findAll();
@@ -77,8 +76,7 @@ public class KdsStockService {
                 .collect(Collectors.toMap(
                         DishPortionEntity::getDishId,
                         p -> p,
-                        (a, b) -> a
-                ));
+                        (a, b) -> a));
 
         return dishes.stream()
                 .map(dish -> toStockItem(dish, defaultPortionByDish.get(dish.getId())))
@@ -130,7 +128,8 @@ public class KdsStockService {
 
     private UUID getCurrentUserId() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof UserEntity currentUser && currentUser.getId() != null) {
+        if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof UserEntity currentUser
+                && currentUser.getId() != null) {
             return currentUser.getId();
         }
         throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Không xác định được người dùng hiện tại");
@@ -138,7 +137,8 @@ public class KdsStockService {
 
     /**
      * Case 7: Ghi nhận mẻ chế biến mới trong 1 transaction.
-     * Tăng available_portions + trừ kho theo dish_recipes + ghi 1 dòng prep_batches cho nguyên liệu chính.
+     * Tăng available_portions + trừ kho theo dish_recipes + ghi 1 dòng prep_batches
+     * cho nguyên liệu chính.
      */
     @Transactional
     public PrepBatchDto createPrepBatch(CreatePrepBatchRequest req, String idempotencyKey) {
@@ -146,21 +146,27 @@ public class KdsStockService {
             Optional<PrepBatchEntity> existing = prepBatchRepository.findByIdempotencyKey(idempotencyKey);
             if (existing.isPresent()) {
                 PrepBatchEntity b = existing.get();
+                UUID resolvedDishId = b.getDishId() != null ? b.getDishId() : req.getDishId();
+                String resolvedDishName = dishRepository.findById(resolvedDishId)
+                        .map(DishEntity::getName)
+                        .orElse("Món ăn");
                 return PrepBatchDto.builder()
                         .id(b.getId())
-                        .dishId(req.getDishId())
-                        .dishName(b.getBatchCode())
-                        .portions(req.getPortions())
+                        .dishId(resolvedDishId)
+                        .dishName(resolvedDishName)
+                        .portions(b.getPortions() != null ? b.getPortions() : req.getPortions())
                         .createdAt(b.getPreppedAt())
                         .build();
             }
         }
 
         DishEntity dish = dishRepository.findById(req.getDishId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy món ăn: " + req.getDishId()));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Không tìm thấy món ăn: " + req.getDishId()));
 
         DishPortionEntity portion = dishPortionRepository.findByDishIdAndIsDefaultTrue(req.getDishId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy portion mặc định của món: " + req.getDishId()));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Không tìm thấy portion mặc định của món: " + req.getDishId()));
 
         List<DishRecipeEntity> recipes = dishRecipeRepository.findByDishId(req.getDishId());
         if (recipes.isEmpty()) {
@@ -175,11 +181,13 @@ public class KdsStockService {
 
         for (DishRecipeEntity recipe : recipes) {
             InventoryItemEntity inv = inventoryItemRepository.findById(recipe.getInventoryItemId())
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không tìm thấy nguyên liệu trong kho: " + recipe.getInventoryItemId()));
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "Không tìm thấy nguyên liệu trong kho: " + recipe.getInventoryItemId()));
             BigDecimal required = recipe.getQuantityRequired().multiply(multiplier);
             if (inv.getCurrentStock().compareTo(required) < 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "Không đủ nguyên liệu '" + inv.getName() + "' (cần " + required + ", còn " + inv.getCurrentStock() + ")");
+                        "Không đủ nguyên liệu '" + inv.getName() + "' (cần " + required + ", còn "
+                                + inv.getCurrentStock() + ")");
             }
             inv.setCurrentStock(inv.getCurrentStock().subtract(required));
             itemsToSave.add(inv);
@@ -197,7 +205,8 @@ public class KdsStockService {
         dishPortionRepository.save(portion);
 
         Instant now = Instant.now();
-        Instant endOfDay = LocalDate.now(ZoneId.systemDefault()).atTime(LocalTime.MAX).atZone(ZoneId.systemDefault()).toInstant();
+        Instant endOfDay = LocalDate.now(ZoneId.systemDefault()).atTime(LocalTime.MAX).atZone(ZoneId.systemDefault())
+                .toInstant();
         UUID batchId = UUID.randomUUID();
 
         BigDecimal rawWeight = req.getRawKg() != null ? req.getRawKg() : primaryRequired;
@@ -215,6 +224,8 @@ public class KdsStockService {
                 .expiresAt(endOfDay)
                 .isDepleted(false)
                 .idempotencyKey(idempotencyKey != null && !idempotencyKey.isBlank() ? idempotencyKey : null)
+                .dishId(dish.getId())
+                .portions(req.getPortions())
                 .build();
         prepBatchRepository.save(batchEntity);
 
@@ -233,12 +244,14 @@ public class KdsStockService {
     public List<PrepBatchDto> listPrepBatches() {
         ZoneId zone = ZoneId.systemDefault();
         Instant startOfDay = LocalDate.now(zone).atStartOfDay(zone).toInstant();
+        Map<UUID, String> dishNames = dishRepository.findAll().stream()
+                .collect(Collectors.toMap(DishEntity::getId, DishEntity::getName, (a, b) -> a));
         return prepBatchRepository.findByPreppedAtGreaterThanEqualOrderByPreppedAtDesc(startOfDay).stream()
                 .map(b -> PrepBatchDto.builder()
                         .id(b.getId())
-                        .dishId(b.getPreppedItemId())
-                        .dishName(b.getBatchCode())
-                        .portions(b.getUsableWeight() != null ? b.getUsableWeight().intValue() : 0)
+                        .dishId(b.getDishId())
+                        .dishName(b.getDishId() != null ? dishNames.getOrDefault(b.getDishId(), b.getBatchCode()) : b.getBatchCode())
+                        .portions(b.getPortions() != null ? b.getPortions() : 0)
                         .createdAt(b.getPreppedAt())
                         .build())
                 .collect(Collectors.toList());
@@ -246,7 +259,8 @@ public class KdsStockService {
 
     /**
      * Case 8: Chốt phiên kiểm kho cuối ca (shift_type ADHOC).
-     * Nếu lệch so với sổ (actualPortions != theoreticalPortions) thì reason bắt buộc 5-200 ký tự.
+     * Nếu lệch so với sổ (actualPortions != theoreticalPortions) thì reason bắt
+     * buộc 5-200 ký tự.
      */
     @Transactional
     public StockCountSessionDto createStockCount(CreateStockCountRequest req) {
@@ -260,7 +274,8 @@ public class KdsStockService {
 
         for (CreateStockCountRequest.StockCountItemInput input : req.getItems()) {
             DishPortionEntity portion = dishPortionRepository.findByDishIdAndIsDefaultTrue(input.getItemId())
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy món kiểm kho: " + input.getItemId()));
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "Không tìm thấy món kiểm kho: " + input.getItemId()));
 
             int theoretical = portion.getAvailablePortions() != null ? portion.getAvailablePortions() : 0;
             int actual = input.getActualPortions();
@@ -329,7 +344,8 @@ public class KdsStockService {
         LocalDate today = LocalDate.now(ZoneId.systemDefault());
         return stockAuditSessionRepository.findBySessionDateOrderByCreatedAtDesc(today).stream()
                 .map(s -> {
-                    List<StockCountSessionDto.StockCountItemDto> items = stockAuditItemRepository.findBySessionId(s.getId()).stream()
+                    List<StockCountSessionDto.StockCountItemDto> items = stockAuditItemRepository
+                            .findBySessionId(s.getId()).stream()
                             .map(i -> StockCountSessionDto.StockCountItemDto.builder()
                                     .itemId(i.getPortionId())
                                     .theoreticalPortions(i.getTheoreticalPortions())
@@ -370,12 +386,14 @@ public class KdsStockService {
         if ("Lý do khác".equals(req.getReason())) {
             String note = req.getNote() != null ? req.getNote().trim() : "";
             if (note.length() < 5 || note.length() > 200) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ghi chú cho 'Lý do khác' bắt buộc từ 5 đến 200 ký tự");
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Ghi chú cho 'Lý do khác' bắt buộc từ 5 đến 200 ký tự");
             }
         }
 
         DishEntity dish = dishRepository.findById(req.getDishId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy món ăn: " + req.getDishId()));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Không tìm thấy món ăn: " + req.getDishId()));
 
         long costLoss = 0L;
         List<DishRecipeEntity> recipes = dishRecipeRepository.findByDishId(req.getDishId());
@@ -414,12 +432,14 @@ public class KdsStockService {
     public WasteLogDto.TodayWastageSummary getTodayWastages() {
         ZoneId zone = ZoneId.systemDefault();
         Instant startOfDay = LocalDate.now(zone).atStartOfDay(zone).toInstant();
-        List<KitchenWastageEntity> entities = kitchenWastageRepository.findByApprovedAtGreaterThanEqualOrderByApprovedAtDesc(startOfDay);
+        List<KitchenWastageEntity> entities = kitchenWastageRepository
+                .findByApprovedAtGreaterThanEqualOrderByApprovedAtDesc(startOfDay);
         Map<UUID, String> dishNames = dishRepository.findAll().stream()
                 .collect(Collectors.toMap(DishEntity::getId, DishEntity::getName, (a, b) -> a));
 
         List<WasteLogDto> items = entities.stream()
-                .map(e -> toWasteLogDto(e, e.getDishId() != null ? dishNames.getOrDefault(e.getDishId(), "Món ăn") : "Món ăn"))
+                .map(e -> toWasteLogDto(e,
+                        e.getDishId() != null ? dishNames.getOrDefault(e.getDishId(), "Món ăn") : "Món ăn"))
                 .collect(Collectors.toList());
         int totalQty = items.stream().mapToInt(WasteLogDto::getQuantity).sum();
 
@@ -440,8 +460,7 @@ public class KdsStockService {
                 .collect(Collectors.toMap(
                         DishPortionEntity::getDishId,
                         p -> p.getAvailablePortions() != null ? p.getAvailablePortions() : 0,
-                        (a, b) -> a
-                ));
+                        (a, b) -> a));
         return dishRepository.findAll().stream()
                 .map(d -> WasteLogDto.DishOptionDto.builder()
                         .dishId(d.getId())

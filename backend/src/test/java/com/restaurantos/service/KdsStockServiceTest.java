@@ -84,8 +84,7 @@ class KdsStockServiceTest {
         currentUserId = UUID.randomUUID();
         UserEntity chef = UserEntity.builder().id(currentUserId).username("chef1").build();
         SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(chef, null, List.of())
-        );
+                new UsernamePasswordAuthenticationToken(chef, null, List.of()));
     }
 
     @AfterEach
@@ -104,9 +103,12 @@ class KdsStockServiceTest {
         DishEntity dish2 = DishEntity.builder().id(d2).name("Bún Chả").isAvailable(true).build();
         DishEntity dish3 = DishEntity.builder().id(d3).name("Cơm Tấm").isAvailable(true).build();
 
-        DishPortionEntity p1 = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(d1).isDefault(true).availablePortions(10).lowStockThreshold(3).build();
-        DishPortionEntity p2 = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(d2).isDefault(true).availablePortions(2).lowStockThreshold(3).build();
-        DishPortionEntity p3 = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(d3).isDefault(true).availablePortions(0).lowStockThreshold(3).build();
+        DishPortionEntity p1 = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(d1).isDefault(true)
+                .availablePortions(10).lowStockThreshold(3).build();
+        DishPortionEntity p2 = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(d2).isDefault(true)
+                .availablePortions(2).lowStockThreshold(3).build();
+        DishPortionEntity p3 = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(d3).isDefault(true)
+                .availablePortions(0).lowStockThreshold(3).build();
 
         when(dishRepository.findAll()).thenReturn(List.of(dish1, dish2, dish3));
         when(dishPortionRepository.findAll()).thenReturn(List.of(p1, p2, p3));
@@ -137,9 +139,12 @@ class KdsStockServiceTest {
         UUID dishId = UUID.randomUUID();
         UUID invId = UUID.randomUUID();
         DishEntity dish = DishEntity.builder().id(dishId).name("Phở Bò").isAvailable(true).build();
-        DishPortionEntity portion = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(dishId).isDefault(true).availablePortions(5).build();
-        DishRecipeEntity recipe = DishRecipeEntity.builder().id(UUID.randomUUID()).dishId(dishId).inventoryItemId(invId).quantityRequired(new BigDecimal("0.200")).build();
-        InventoryItemEntity inv = InventoryItemEntity.builder().id(invId).name("Thịt bò").unit("kg").currentStock(new BigDecimal("5.000")).build();
+        DishPortionEntity portion = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(dishId).isDefault(true)
+                .availablePortions(5).build();
+        DishRecipeEntity recipe = DishRecipeEntity.builder().id(UUID.randomUUID()).dishId(dishId).inventoryItemId(invId)
+                .quantityRequired(new BigDecimal("0.200")).build();
+        InventoryItemEntity inv = InventoryItemEntity.builder().id(invId).name("Thịt bò").unit("kg")
+                .currentStock(new BigDecimal("5.000")).build();
 
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
         when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
@@ -150,16 +155,26 @@ class KdsStockServiceTest {
         when(prepBatchRepository.findByIdempotencyKey("idem-prep-1")).thenReturn(Optional.empty());
         PrepBatchDto res1 = kdsStockService.createPrepBatch(req, "idem-prep-1");
         when(prepBatchRepository.findByIdempotencyKey("idem-prep-1")).thenReturn(Optional.of(
-                PrepBatchEntity.builder().id(res1.getId()).batchCode("PREP-1").preppedAt(res1.getCreatedAt()).build()
-        ));
+                PrepBatchEntity.builder().id(res1.getId()).batchCode("PREP-1").preppedAt(res1.getCreatedAt()).build()));
         PrepBatchDto res2 = kdsStockService.createPrepBatch(req, "idem-prep-1");
 
         assertThat(res1.getDishName()).isEqualTo("Phở Bò");
         assertThat(res1.getPortions()).isEqualTo(10);
         assertThat(res2.getId()).isEqualTo(res1.getId());
+        assertThat(res2.getDishName()).isEqualTo("Phở Bò");
         assertThat(inv.getCurrentStock()).isEqualByComparingTo("3.000");
         assertThat(portion.getAvailablePortions()).isEqualTo(15);
         verify(prepBatchRepository, times(1)).save(any());
+
+        when(dishRepository.findAll()).thenReturn(List.of(dish));
+        when(prepBatchRepository.findByPreppedAtGreaterThanEqualOrderByPreppedAtDesc(any())).thenReturn(List.of(
+                PrepBatchEntity.builder().id(res1.getId()).dishId(dishId).portions(10).batchCode("PREP-1").preppedAt(res1.getCreatedAt()).build()
+        ));
+        List<PrepBatchDto> listed = kdsStockService.listPrepBatches();
+        assertThat(listed).hasSize(1);
+        assertThat(listed.get(0).getDishId()).isEqualTo(dishId);
+        assertThat(listed.get(0).getDishName()).isEqualTo("Phở Bò");
+        assertThat(listed.get(0).getPortions()).isEqualTo(10);
     }
 
     @Test
@@ -168,9 +183,12 @@ class KdsStockServiceTest {
         UUID dishId = UUID.randomUUID();
         UUID invId = UUID.randomUUID();
         DishEntity dish = DishEntity.builder().id(dishId).name("Phở Bò").isAvailable(true).build();
-        DishPortionEntity portion = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(dishId).isDefault(true).availablePortions(5).build();
-        DishRecipeEntity recipe = DishRecipeEntity.builder().id(UUID.randomUUID()).dishId(dishId).inventoryItemId(invId).quantityRequired(new BigDecimal("1.000")).build();
-        InventoryItemEntity inv = InventoryItemEntity.builder().id(invId).name("Thịt bò").unit("kg").currentStock(new BigDecimal("2.000")).build();
+        DishPortionEntity portion = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(dishId).isDefault(true)
+                .availablePortions(5).build();
+        DishRecipeEntity recipe = DishRecipeEntity.builder().id(UUID.randomUUID()).dishId(dishId).inventoryItemId(invId)
+                .quantityRequired(new BigDecimal("1.000")).build();
+        InventoryItemEntity inv = InventoryItemEntity.builder().id(invId).name("Thịt bò").unit("kg")
+                .currentStock(new BigDecimal("2.000")).build();
 
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
         when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
@@ -189,14 +207,14 @@ class KdsStockServiceTest {
     @DisplayName("Case 8: createStockCount khớp sổ -> chốt được; lệch có lý do -> chốt được & xem lại được")
     void createStockCount_validMatchedAndVarianceWithReason_succeeds() {
         UUID d1 = UUID.randomUUID();
-        DishPortionEntity p1 = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(d1).isDefault(true).availablePortions(10).build();
+        DishPortionEntity p1 = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(d1).isDefault(true)
+                .availablePortions(10).build();
         when(dishPortionRepository.findByDishIdAndIsDefaultTrue(d1)).thenReturn(Optional.of(p1));
 
         // Khớp sổ
         CreateStockCountRequest matchedReq = new CreateStockCountRequest(
                 List.of(new CreateStockCountRequest.StockCountItemInput(d1, 10, null)),
-                "CHEF"
-        );
+                "CHEF");
         StockCountSessionDto matchedSession = kdsStockService.createStockCount(matchedReq);
         assertThat(matchedSession.getItems()).hasSize(1);
         assertThat(matchedSession.getItems().get(0).getVariance()).isEqualTo(0);
@@ -204,8 +222,7 @@ class KdsStockServiceTest {
         // Lệch có lý do hợp lệ
         CreateStockCountRequest varianceReq = new CreateStockCountRequest(
                 List.of(new CreateStockCountRequest.StockCountItemInput(d1, 8, "Khách làm rơi 2 phần")),
-                "CHEF"
-        );
+                "CHEF");
         StockCountSessionDto varianceSession = kdsStockService.createStockCount(varianceReq);
         assertThat(varianceSession.getItems().get(0).getVariance()).isEqualTo(-2);
         assertThat(varianceSession.getItems().get(0).getReason()).isEqualTo("Khách làm rơi 2 phần");
@@ -216,13 +233,13 @@ class KdsStockServiceTest {
     @DisplayName("Case 8: createStockCount lệch không lý do hoặc lý do < 5 ký tự -> ném 400")
     void createStockCount_varianceWithoutReason_throws400() {
         UUID d1 = UUID.randomUUID();
-        DishPortionEntity p1 = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(d1).isDefault(true).availablePortions(10).build();
+        DishPortionEntity p1 = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(d1).isDefault(true)
+                .availablePortions(10).build();
         when(dishPortionRepository.findByDishIdAndIsDefaultTrue(d1)).thenReturn(Optional.of(p1));
 
         CreateStockCountRequest badReq = new CreateStockCountRequest(
                 List.of(new CreateStockCountRequest.StockCountItemInput(d1, 7, "Hư")),
-                "CHEF"
-        );
+                "CHEF");
         assertThatThrownBy(() -> kdsStockService.createStockCount(badReq))
                 .isInstanceOf(ResponseStatusException.class);
         verify(stockAuditSessionRepository, never()).save(any());

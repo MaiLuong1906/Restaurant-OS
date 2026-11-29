@@ -50,4 +50,10 @@ public class PrepBatchEntity {
 
     @Column(name = "idempotency_key", length = 100, unique = true)
     private String idempotencyKey;
+
+    @Column(name = "dish_id")
+    private UUID dishId;
+
+    @Column(nullable = false)
+    private Integer portions;
 }
