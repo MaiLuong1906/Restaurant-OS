@@ -204,7 +204,7 @@ class KdsStockServiceTest {
         StockCountSessionDto varianceSession = kdsStockService.createStockCount(varianceReq);
         assertThat(varianceSession.getItems().get(0).getVariance()).isEqualTo(-2);
         assertThat(varianceSession.getItems().get(0).getReason()).isEqualTo("Khách làm rơi 2 phần");
-        assertThat(kdsStockService.listStockCounts()).hasSize(2);
+        verify(stockAuditSessionRepository, times(2)).save(any());
     }
 
     @Test

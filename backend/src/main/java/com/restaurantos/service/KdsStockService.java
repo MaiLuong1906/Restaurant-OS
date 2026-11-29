@@ -68,8 +68,6 @@ public class KdsStockService {
     );
 
     private final Map<String, PrepBatchDto> prepBatchIdempotencyCache = new ConcurrentHashMap<>();
-    private final List<PrepBatchDto> shiftPrepBatches = new ArrayList<>();
-    private final List<StockCountSessionDto> shiftStockCounts = new ArrayList<>();
 
     /**
      * Case 6: Liệt kê tồn kho suất ăn KDS từ dishes + dish_portions (portion mặc định).
@@ -217,7 +215,6 @@ public class KdsStockService {
                 .createdAt(now)
                 .build();
 
-        shiftPrepBatches.add(0, dto);
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
             prepBatchIdempotencyCache.put(idempotencyKey, dto);
         }
@@ -225,10 +222,20 @@ public class KdsStockService {
     }
 
     /**
-     * Case 7: Lấy danh sách mẻ chế biến trong ca.
+     * Case 7: Lấy danh sách mẻ chế biến trong ngày hôm nay từ DB (prep_batches).
      */
     public List<PrepBatchDto> listPrepBatches() {
-        return List.copyOf(shiftPrepBatches);
+        ZoneId zone = ZoneId.systemDefault();
+        Instant startOfDay = LocalDate.now(zone).atStartOfDay(zone).toInstant();
+        return prepBatchRepository.findByPreppedAtGreaterThanEqualOrderByPreppedAtDesc(startOfDay).stream()
+                .map(b -> PrepBatchDto.builder()
+                        .id(b.getId())
+                        .dishId(b.getPreppedItemId())
+                        .dishName(b.getBatchCode())
+                        .portions(b.getUsableWeight() != null ? b.getUsableWeight().intValue() : 0)
+                        .createdAt(b.getPreppedAt())
+                        .build())
+                .collect(Collectors.toList());
     }
 
     /**
@@ -306,15 +313,33 @@ public class KdsStockService {
                 .items(itemDtos)
                 .build();
 
-        shiftStockCounts.add(0, dto);
         return dto;
     }
 
     /**
-     * Case 8: Lấy danh sách phiên kiểm kho đã chốt trong ca.
+     * Case 8: Lấy danh sách phiên kiểm kho đã chốt trong ngày hôm nay từ DB.
      */
     public List<StockCountSessionDto> listStockCounts() {
-        return List.copyOf(shiftStockCounts);
+        LocalDate today = LocalDate.now(ZoneId.systemDefault());
+        return stockAuditSessionRepository.findBySessionDateOrderByCreatedAtDesc(today).stream()
+                .map(s -> {
+                    List<StockCountSessionDto.StockCountItemDto> items = stockAuditItemRepository.findBySessionId(s.getId()).stream()
+                            .map(i -> StockCountSessionDto.StockCountItemDto.builder()
+                                    .itemId(i.getPortionId())
+                                    .theoreticalPortions(i.getTheoreticalPortions())
+                                    .actualPortions(i.getActualPortions())
+                                    .variance(i.getActualPortions() - i.getTheoreticalPortions())
+                                    .reason(i.getReason())
+                                    .build())
+                            .collect(Collectors.toList());
+                    return StockCountSessionDto.builder()
+                            .id(s.getId())
+                            .countedAt(s.getCreatedAt())
+                            .countedBy(s.getAuditedBy() != null ? s.getAuditedBy().toString() : "CHEF")
+                            .items(items)
+                            .build();
+                })
+                .collect(Collectors.toList());
     }
 
     /**
