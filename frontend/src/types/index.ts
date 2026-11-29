@@ -90,7 +90,7 @@ export interface Batch {
 // DTOs & Models cho Staff Portal & KDS Authentication
 // --------------------------------------------------------------------
 
-export type StaffRole = 'MANAGER' | 'CHEF' | 'STAFF' | 'CASHIER' | 'WAITER';
+export type StaffRole = 'OWNER' | 'MANAGER' | 'CHEF' | 'STAFF' | 'CASHIER' | 'WAITER';
 
 export interface StaffUser {
   id: string;
@@ -102,7 +102,8 @@ export interface StaffUser {
 }
 
 export interface LoginRequest {
-  phoneNumber: string;
+  identifier?: string;
+  phoneNumber?: string;
   password?: string;
 }
 

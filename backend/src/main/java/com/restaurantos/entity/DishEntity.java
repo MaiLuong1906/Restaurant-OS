@@ -8,6 +8,8 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -35,11 +37,24 @@ public class DishEntity {
     @Column(nullable = false, length = 100)
     private String category;
 
+    @Column(name = "category_id")
+    private UUID categoryId;
+
     @Column(name = "image_url", columnDefinition = "TEXT")
     private String imageUrl;
 
     @Column(name = "is_available", nullable = false)
     private Boolean isAvailable;
+
+    @Column(name = "is_combo")
+    private Boolean isCombo;
+
+    @Column(name = "sold_out_reason")
+    private String soldOutReason;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "options", columnDefinition = "jsonb")
+    private String options;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;

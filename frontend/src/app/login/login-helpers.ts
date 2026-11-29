@@ -1,7 +1,9 @@
 export function homeHrefForRole(role?: string): string {
   switch (role) {
-    case 'CHEF':
+    case 'OWNER':
     case 'MANAGER':
+      return '/dashboard';
+    case 'CHEF':
       return '/chef';
     case 'CASHIER':
       return '/pos';
@@ -9,6 +11,6 @@ export function homeHrefForRole(role?: string): string {
       return '/wait';
     case 'STAFF':
     default:
-      return '/chef';
+      return '/staff';
   }
 }
