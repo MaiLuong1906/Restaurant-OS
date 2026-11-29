@@ -36,4 +36,7 @@ public class DishPortionEntity {
 
     @Column(name = "available_portions")
     private Integer availablePortions;
+
+    @Column(name = "low_stock_threshold")
+    private Integer lowStockThreshold;
 }
