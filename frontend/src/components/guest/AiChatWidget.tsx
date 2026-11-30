@@ -49,13 +49,13 @@ function DishBubbleCard({ dish }: { dish: DishCardData }) {
             {dish.description}
           </p>
         </div>
-        <div className="mt-2.5 pt-2 border-t border-[#E9E4DC]/60 flex items-center justify-between">
-          <span className="text-xs font-bold text-[#8C1D2C]">{formatVnd(dish.price)}</span>
+        <div className="mt-2.5 pt-2 border-t border-[#E9E4DC]/60 flex items-center justify-between gap-2">
+          <span className="text-xs font-bold text-[#8C1D2C] ops-nums">{formatVnd(dish.price)}</span>
           <Link
             href="/menu"
-            className="text-[11px] font-semibold text-[#7A6A58] hover:text-[#8C1D2C] transition-colors"
+            className="inline-flex items-center justify-center min-h-[36px] px-3 py-1.5 rounded-lg border border-[#E9E4DC] bg-[#F5F2EA] hover:bg-[#8C1D2C] hover:border-[#8C1D2C] hover:text-white text-[11px] font-semibold text-[#141210] transition-colors active:scale-[0.98]"
           >
-            Chi tiết &rarr;
+            Xem món
           </Link>
         </div>
       </div>
@@ -322,7 +322,7 @@ export function AiChatWidget() {
                 type="button"
                 onClick={() => setIsOpen(false)}
                 aria-label="Đóng trợ lý"
-                className="p-1.5 rounded-lg text-[#7A6A58] hover:text-[#141210] hover:bg-[#E9E4DC]/60 transition-colors"
+                className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center p-2 rounded-lg text-[#7A6A58] hover:text-[#141210] hover:bg-[#E9E4DC]/60 transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -384,7 +384,7 @@ export function AiChatWidget() {
                     type="button"
                     disabled={isThinking}
                     onClick={() => sendMessage(chip)}
-                    className="px-2.5 py-1 text-xs rounded-full bg-white border border-[#E9E4DC] text-[#141210] hover:border-[#8C1D2C] hover:text-[#8C1D2C] disabled:opacity-50 transition-colors"
+                    className="min-h-[36px] px-3 py-1.5 text-xs rounded-full bg-white border border-[#E9E4DC] text-[#141210] hover:border-[#8C1D2C] hover:text-[#8C1D2C] disabled:opacity-50 transition-colors active:scale-[0.98]"
                   >
                     {chip}
                   </button>
@@ -404,13 +404,13 @@ export function AiChatWidget() {
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
                 placeholder={isThinking ? 'Đang phản hồi...' : 'Nhập câu hỏi hoặc yêu cầu...'}
-                className="flex-1 min-h-[40px] px-3.5 py-2 text-xs sm:text-sm rounded-lg border border-[#E9E4DC] bg-[#F5F2EA]/30 text-[#141210] placeholder-[#7A6A58] focus:outline-hidden focus:border-[#8C1D2C] disabled:opacity-50"
+                className="flex-1 min-h-[48px] px-3.5 py-2.5 text-xs sm:text-sm rounded-lg border border-[#E9E4DC] bg-[#F5F2EA]/30 text-[#141210] placeholder-[#7A6A58] focus:outline-hidden focus:border-[#8C1D2C] disabled:opacity-50"
               />
               <button
                 type="submit"
                 disabled={!inputValue.trim() || isThinking}
                 aria-label="Gửi tin nhắn"
-                className="inline-flex items-center justify-center min-h-[40px] px-3.5 py-2 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] disabled:opacity-40 disabled:hover:bg-[#8C1D2C] text-white transition-colors"
+                className="inline-flex items-center justify-center min-h-[48px] min-w-[48px] px-4 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] disabled:opacity-40 disabled:hover:bg-[#8C1D2C] text-white transition-colors active:scale-[0.98]"
               >
                 <Send className="w-4 h-4" />
               </button>

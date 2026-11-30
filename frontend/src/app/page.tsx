@@ -22,6 +22,7 @@ export default function GuestHomePage() {
   const navLinks = [
     { label: 'Thực đơn', href: '/menu', isExternal: false },
     { label: 'Về quán', href: '#about', isExternal: false },
+    { label: 'Đặt bàn', href: '#booking', isExternal: false },
     { label: 'Ưu đãi', href: '#offers', isExternal: false },
     { label: 'Liên hệ', href: '#contact', isExternal: false },
     { label: 'Hub', href: '/hub', isExternal: false },
@@ -35,19 +36,19 @@ export default function GuestHomePage() {
           {/* Brand */}
           <Link
             href="/"
-            className="text-xl font-bold tracking-tight text-[#8C1D2C] flex items-center gap-2"
+            className="min-h-[48px] px-1 text-xl font-bold tracking-tight text-[#8C1D2C] flex items-center gap-2"
           >
             <span className="w-2 h-2 rounded-full bg-[#8C1D2C]" />
             Phố Cổ
           </Link>
 
           {/* Desktop Nav */}
-          <nav className="hidden md:flex items-center gap-6">
+          <nav className="hidden md:flex items-center gap-4">
             {navLinks.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
-                className="text-sm font-medium text-[#7A6A58] hover:text-[#141210] transition-colors"
+                className="min-h-[48px] px-3 inline-flex items-center text-sm font-medium text-[#7A6A58] hover:text-[#141210] transition-colors"
               >
                 {item.label}
               </Link>
@@ -59,7 +60,7 @@ export default function GuestHomePage() {
             <button
               type="button"
               onClick={handleBooking}
-              className="inline-flex items-center justify-center min-h-[40px] px-5 py-2 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-colors active:scale-[0.98] shadow-xs"
+              className="inline-flex items-center justify-center min-h-[48px] px-5 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-colors active:scale-[0.98] shadow-xs"
             >
               Đặt bàn
             </button>
@@ -70,7 +71,7 @@ export default function GuestHomePage() {
             <button
               type="button"
               onClick={handleBooking}
-              className="inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#8C1D2C] text-white text-xs font-semibold active:scale-[0.98]"
+              className="inline-flex items-center justify-center min-h-[48px] px-4 py-2 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-xs font-semibold active:scale-[0.98]"
             >
               Đặt bàn
             </button>
@@ -79,7 +80,7 @@ export default function GuestHomePage() {
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label="Toggle navigation menu"
               aria-expanded={mobileMenuOpen}
-              className="p-2 rounded-lg text-[#7A6A58] hover:text-[#141210] hover:bg-[#E9E4DC]/50 transition-colors"
+              className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center p-2.5 rounded-lg text-[#7A6A58] hover:text-[#141210] hover:bg-[#E9E4DC]/50 transition-colors"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -94,7 +95,7 @@ export default function GuestHomePage() {
                 key={item.href}
                 href={item.href}
                 onClick={() => setMobileMenuOpen(false)}
-                className="block px-3 py-2.5 rounded-lg text-sm font-medium text-[#141210] hover:bg-white transition-colors"
+                className="min-h-[48px] flex items-center px-3 py-2.5 rounded-lg text-sm font-medium text-[#141210] hover:bg-white transition-colors"
               >
                 {item.label}
               </Link>
@@ -103,7 +104,7 @@ export default function GuestHomePage() {
               <button
                 type="button"
                 onClick={handleBooking}
-                className="w-full flex items-center justify-center min-h-[44px] px-4 py-2.5 rounded-lg bg-[#8C1D2C] text-white text-sm font-semibold active:scale-[0.98]"
+                className="w-full flex items-center justify-center min-h-[48px] px-4 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold active:scale-[0.98]"
               >
                 Đặt bàn ngay
               </button>
@@ -123,12 +124,48 @@ export default function GuestHomePage() {
         {/* About Section */}
         <AboutSection />
 
-        {/* Minimal Anchor Targets for Non-broken Links */}
-        <section id="offers" className="py-16 px-4 max-w-5xl mx-auto border-t border-[#E9E4DC]">
-          <h2 className="text-2xl font-bold text-[#141210] mb-3">Ưu đãi hôm nay</h2>
-          <p className="text-sm text-[#7A6A58] leading-relaxed max-w-2xl">
-            Nhận ngay voucher ưu đãi đặt bàn sớm trong khung giờ vàng và các combo trải nghiệm ẩm thực đặc sắc.
-          </p>
+        {/* Table Reservation Showcase Section (G0) */}
+        <section id="booking" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]">
+          <div className="rounded-lg bg-white border border-[#E9E4DC] p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 shadow-xs">
+            <div className="space-y-3 max-w-2xl">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F5F2EA] text-xs font-semibold text-[#8C1D2C]">
+                Đặt Bàn Trực Tuyến
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
+                Đặt bàn nhanh qua Trợ lý AI Phố Cổ
+              </h2>
+              <p className="text-sm sm:text-base text-[#7A6A58] leading-relaxed">
+                Không cần đăng nhập tài khoản — chỉ cần chọn khung giờ, số lượng khách và khu vực bàn mong muốn. Trợ lý AI Phố Cổ sẽ gợi ý bàn phù hợp và hỗ trợ tư vấn thực đơn ngay tức thì.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={handleBooking}
+                className="inline-flex items-center justify-center min-h-[48px] px-6 py-3 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-colors active:scale-[0.98] shadow-xs"
+              >
+                Đặt bàn với Phố Cổ AI
+              </button>
+              <Link
+                href="/menu"
+                className="inline-flex items-center justify-center min-h-[48px] px-6 py-3 rounded-lg border border-[#E9E4DC] bg-[#F5F2EA] hover:bg-[#E9E4DC]/60 text-[#141210] text-sm font-semibold transition-colors active:scale-[0.98]"
+              >
+                Xem thực đơn
+              </Link>
+            </div>
+          </div>
+        </section>
+
+        {/* Offers Section */}
+        <section id="offers" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]">
+          <div className="max-w-3xl space-y-4">
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
+              Ưu đãi hôm nay
+            </h2>
+            <p className="text-sm sm:text-base text-[#7A6A58] leading-relaxed">
+              Nhận ngay voucher ưu đãi đặt bàn sớm trong khung giờ vàng và các combo trải nghiệm ẩm thực đặc sắc khi trò chuyện cùng Trợ lý ẩm thực Phố Cổ.
+            </p>
+          </div>
         </section>
       </main>
 

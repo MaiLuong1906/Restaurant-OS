@@ -6,6 +6,7 @@ export function GuestFooter() {
     { label: 'Thực đơn', href: '/menu' },
     { label: 'Về quán', href: '#about' },
     { label: 'Món nổi bật', href: '#featured' },
+    { label: 'Đặt bàn', href: '#booking' },
     { label: 'Hub điều hướng', href: '/hub' },
   ];
 

@@ -44,15 +44,15 @@ function DishCard({ dish }: { dish: CustomerDish }) {
           </p>
         </div>
 
-        <div className="mt-4 pt-3 border-t border-[#E9E4DC]/60 flex items-center justify-between">
-          <span className="text-sm font-bold text-[#8C1D2C]">
+        <div className="mt-4 pt-3 border-t border-[#E9E4DC]/60 flex items-center justify-between gap-2">
+          <span className="text-sm font-bold text-[#8C1D2C] ops-nums">
             {formatVnd(dish.price)}
           </span>
           <Link
             href="/menu"
-            className="text-xs font-semibold text-[#7A6A58] hover:text-[#8C1D2C] transition-colors"
+            className="inline-flex items-center justify-center min-h-[48px] px-4 py-2 rounded-lg border border-[#E9E4DC] bg-[#F5F2EA] hover:bg-[#8C1D2C] hover:border-[#8C1D2C] hover:text-white text-xs font-semibold text-[#141210] transition-colors active:scale-[0.98]"
           >
-            Chi tiết &rarr;
+            Xem món
           </Link>
         </div>
       </div>

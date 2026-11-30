@@ -81,6 +81,8 @@ export const mockAiChatService: AiChatService = {
 
           // Complete booking flow
           const bookingCard: BookingCardData = {
+            bookingCode: 'PC-MOCK-01',
+            tableId: 'TB-02',
             date: currentStep.date,
             time: currentStep.time,
             partySize: size,

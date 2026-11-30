@@ -133,6 +133,8 @@ describe('AiChatWidget & AI Client Tests', () => {
       const bookingCardEvent = events.find((e) => e.type === 'booking_card');
       expect(bookingCardEvent).toBeDefined();
       if (bookingCardEvent && bookingCardEvent.type === 'booking_card') {
+        expect(bookingCardEvent.booking.bookingCode).toBe('PC-MOCK-01');
+        expect(bookingCardEvent.booking.tableId).toBe('TB-02');
         expect(bookingCardEvent.booking.partySize).toBe(4);
         expect(bookingCardEvent.booking.date).toBe('Tối mai');
         expect(bookingCardEvent.booking.time).toBe('19:00');
