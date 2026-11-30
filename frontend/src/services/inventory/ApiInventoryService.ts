@@ -1,4 +1,5 @@
-import { fetchApi } from '../../lib/api-client';
+import { fetchApi, ApiError } from '../../lib/api-client';
+import { generateIdempotencyKey } from '../../lib/utils';
 
 export type InventoryItemStatus = 'out' | 'low' | 'ok';
 
@@ -44,6 +45,43 @@ export interface GetInventoryItemsParams {
   q?: string;
 }
 
+export interface InventoryStockInRequest {
+  itemId: string;
+  quantity: number;
+  unitCost: number;
+  supplierId?: string;
+  notes?: string;
+  idempotencyKey: string;
+}
+
+export interface InventoryStockInResponse {
+  itemId: string;
+  newStock: number;
+  newCostPerUnit: number;
+  balanceAfter: number;
+  transactionId: string;
+}
+
+export function validateStockInInput(quantity: number, unitCost: number): string | null {
+  if (!Number.isFinite(quantity) || quantity <= 0) {
+    return 'Số lượng nhập phải lớn hơn 0';
+  }
+  if (!Number.isFinite(unitCost) || unitCost < 0) {
+    return 'Đơn giá nhập không được âm';
+  }
+  return null;
+}
+
+export function formatStockInError(err: unknown): string {
+  if (err instanceof ApiError && err.status === 403) {
+    return 'không có quyền nhập kho, liên hệ quản lý';
+  }
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  return 'Lỗi khi nhập kho nguyên vật liệu';
+}
+
 export class ApiInventoryService {
   async getItems(params?: GetInventoryItemsParams): Promise<InventoryItemStock[]> {
     const searchParams = new URLSearchParams();
@@ -60,6 +98,31 @@ export class ApiInventoryService {
 
   async getItemById(id: string): Promise<InventoryItemDetail> {
     return fetchApi<InventoryItemDetail>(`/inventory/items/${id}`);
+  }
+
+  async stockIn(req: InventoryStockInRequest): Promise<InventoryStockInResponse> {
+    const validationErr = validateStockInInput(req.quantity, req.unitCost);
+    if (validationErr) {
+      throw new Error(validationErr);
+    }
+
+    const idempotencyKey = req.idempotencyKey?.trim() || generateIdempotencyKey();
+    const trimmedNotes = req.notes?.trim();
+
+    return fetchApi<InventoryStockInResponse>('/inventory/stock-in', {
+      method: 'POST',
+      headers: {
+        'X-Idempotency-Key': idempotencyKey,
+      },
+      body: JSON.stringify({
+        itemId: req.itemId,
+        quantity: req.quantity,
+        unitCost: req.unitCost,
+        ...(req.supplierId ? { supplierId: req.supplierId } : {}),
+        ...(trimmedNotes ? { notes: trimmedNotes } : {}),
+        idempotencyKey,
+      }),
+    });
   }
 }
 
