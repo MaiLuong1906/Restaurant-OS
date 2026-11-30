@@ -70,6 +70,25 @@ public final class OrderDtos {
             String status
     ) {}
 
+    public record MergedMemberTableInfo(
+            UUID tableId,
+            String tableNumber,
+            Integer capacity,
+            String originalStatus
+    ) {}
+
+    public record MergeTablesRequest(
+            List<UUID> sourceTableIds,
+            UUID targetTableId,
+            String idempotencyKey
+    ) {}
+
+    public record SplitMergedTablesRequest(
+            UUID masterTableId,
+            List<UUID> memberTableIds,
+            String idempotencyKey
+    ) {}
+
     public record TableResponse(
             UUID id,
             String tableNumber,
@@ -78,10 +97,26 @@ public final class OrderDtos {
             UUID currentOrderId,
             UUID zoneId,
             String zoneName,
-            Instant occupiedAt
+            Instant occupiedAt,
+            UUID mergedIntoTableId,
+            String mergedIntoTableNumber,
+            List<MergedMemberTableInfo> mergedMemberTables
     ) {
         public TableResponse(UUID id, String tableNumber, Integer capacity, String status, UUID currentOrderId) {
-            this(id, tableNumber, capacity, status, currentOrderId, null, null, null);
+            this(id, tableNumber, capacity, status, currentOrderId, null, null, null, null, null, null);
+        }
+
+        public TableResponse(
+                UUID id,
+                String tableNumber,
+                Integer capacity,
+                String status,
+                UUID currentOrderId,
+                UUID zoneId,
+                String zoneName,
+                Instant occupiedAt
+        ) {
+            this(id, tableNumber, capacity, status, currentOrderId, zoneId, zoneName, occupiedAt, null, null, null);
         }
     }
 

@@ -54,6 +54,13 @@ interface BackendAvailableTableResponse {
   qrCodeToken: string | null;
 }
 
+interface BackendMergedMemberTableInfo {
+  tableId: string;
+  tableNumber: string;
+  capacity?: number | null;
+  originalStatus?: string | null;
+}
+
 interface BackendTableResponse {
   id: string;
   tableNumber: string;
@@ -63,6 +70,9 @@ interface BackendTableResponse {
   zoneId?: string | null;
   zoneName?: string | null;
   occupiedAt?: string | null;
+  mergedIntoTableId?: string | null;
+  mergedIntoTableNumber?: string | null;
+  mergedMemberTables?: BackendMergedMemberTableInfo[] | null;
 }
 
 interface BackendOrderItemResponse {
@@ -673,11 +683,119 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
                 : activeOrder
                 ? undefined
                 : prev?.allergyAlert,
-            mergedIntoTableId: prev?.mergedIntoTableId,
-            mergedIntoTableLabel: prev?.mergedIntoTableLabel,
+            mergedIntoTableId:
+              bt.mergedIntoTableId !== undefined
+                ? bt.mergedIntoTableId ?? undefined
+                : prev?.mergedIntoTableId,
+            mergedIntoTableLabel:
+              bt.mergedIntoTableNumber !== undefined
+                ? bt.mergedIntoTableNumber ?? undefined
+                : prev?.mergedIntoTableLabel,
             mergedMemberTables: prev?.mergedMemberTables,
             items: mappedStatus === 'IDLE' || mappedStatus === 'CLEANING' ? [] : orderItems,
           };
+        });
+
+        // Đồng bộ nhóm bàn đang gộp từ Backend (mergedIntoTableId / mergedMemberTables)
+        const backendTablesById = new Map(sortedBackendTables.map((bt) => [bt.id, bt]));
+        const unmergedTablesById = new Map(nextTables.map((t) => [t.id, t]));
+
+        nextTables = nextTables.map((t) => {
+          const bt = backendTablesById.get(t.id);
+          if (!bt) return t;
+
+          // Nếu bàn này là bàn thành viên đang gộp vào bàn chính khác
+          if (bt.mergedIntoTableId) {
+            return {
+              ...t,
+              status: 'OCCUPIED',
+              items: [],
+              mergedIntoTableId: bt.mergedIntoTableId,
+              mergedIntoTableLabel: bt.mergedIntoTableNumber ?? t.mergedIntoTableLabel,
+              mergedMemberTables: undefined,
+            };
+          }
+
+          // Nếu bàn này là bàn chính đang gộp các bàn thành viên từ Backend
+          if (Array.isArray(bt.mergedMemberTables) && bt.mergedMemberTables.length > 0) {
+            const combinedItems = t.items.map((it) => ({ ...it }));
+            const memberSnapshots: MergedTableSnapshot[] = [];
+            let extraGuests = 0;
+            let extraDeposit = 0;
+
+            for (const memberInfo of bt.mergedMemberTables) {
+              const memberTable = unmergedTablesById.get(memberInfo.tableId);
+              const prevSnap = (t.mergedMemberTables ?? []).find(
+                (s) => s.tableId === memberInfo.tableId
+              );
+              const memberItems = memberTable?.items.length
+                ? memberTable.items.map((it) => ({ ...it }))
+                : prevSnap?.items.map((it) => ({ ...it })) ?? [];
+
+              const origStatus = memberInfo.originalStatus
+                ? mapBackendTableStatus(memberInfo.originalStatus)
+                : prevSnap?.originalStatus ?? (memberItems.length > 0 ? 'OCCUPIED' : 'IDLE');
+
+              const snap: MergedTableSnapshot = {
+                tableId: memberInfo.tableId,
+                label: memberInfo.tableNumber || memberTable?.label || 'Bàn gộp',
+                originalStatus: origStatus,
+                guests: memberTable?.guests || prevSnap?.guests || 0,
+                seatedMin: memberTable?.seatedMin || prevSnap?.seatedMin || 0,
+                staff: memberTable?.staff || prevSnap?.staff || '',
+                depositAmount: memberTable?.depositAmount || prevSnap?.depositAmount || 0,
+                discountAmount: memberTable?.discountAmount || prevSnap?.discountAmount || 0,
+                discountLabel: memberTable?.discountLabel || prevSnap?.discountLabel,
+                reservationId: memberTable?.reservationId || prevSnap?.reservationId,
+                allergyAlert: memberTable?.allergyAlert || prevSnap?.allergyAlert,
+                items: memberItems,
+              };
+              memberSnapshots.push(snap);
+              extraGuests += snap.guests;
+              extraDeposit += snap.depositAmount;
+
+              for (const srcItem of memberItems) {
+                const existingIdx = combinedItems.findIndex(
+                  (it) =>
+                    it.name === srcItem.name &&
+                    it.unitPrice === srcItem.unitPrice &&
+                    it.status === srcItem.status &&
+                    (it.note ?? '') === (srcItem.note ?? '')
+                );
+                if (existingIdx >= 0) {
+                  combinedItems[existingIdx] = {
+                    ...combinedItems[existingIdx],
+                    qty: combinedItems[existingIdx].qty + srcItem.qty,
+                  };
+                } else {
+                  combinedItems.push({ ...srcItem, id: `${srcItem.id}_m_${snap.tableId}` });
+                }
+              }
+            }
+
+            return {
+              ...t,
+              status: t.status === 'IDLE' ? 'OCCUPIED' : t.status,
+              guests: t.guests + extraGuests,
+              depositAmount: t.depositAmount + extraDeposit,
+              items: combinedItems,
+              mergedIntoTableId: undefined,
+              mergedIntoTableLabel: undefined,
+              mergedMemberTables: memberSnapshots,
+            };
+          }
+
+          // Nếu Backend báo rõ bàn này không thuộc nhóm gộp nào (mergedIntoTableId == null và mergedMemberTables == null)
+          if (bt.mergedIntoTableId === null && bt.mergedMemberTables === null) {
+            return {
+              ...t,
+              mergedIntoTableId: undefined,
+              mergedIntoTableLabel: undefined,
+              mergedMemberTables: undefined,
+            };
+          }
+
+          return t;
         });
       } else if (
         availableTablesResult.status === 'fulfilled' &&
@@ -884,9 +1002,14 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
                 lastSyncedAt: Date.now(),
               }));
 
-              // Chỉ gọi syncWithBackend khi có món mới (ORDER_UPDATED) hoặc thay đổi danh sách đơn đặt bàn (RESERVATION_*)
+              // Chỉ gọi syncWithBackend khi có món mới (ORDER_UPDATED), gộp/tách bàn (TABLES_MERGED / TABLES_SPLIT) hoặc thay đổi danh sách đơn đặt bàn (RESERVATION_*)
               // Tránh refetch toàn bộ 4 endpoint mỗi khi lock/unlock/dọn bàn (TABLE_STATUS_CHANGED / TABLE_STATUS_UPDATED)
-              if (eventType === 'ORDER_UPDATED' || eventType.startsWith('RESERVATION_')) {
+              if (
+                eventType === 'ORDER_UPDATED' ||
+                eventType === 'TABLES_MERGED' ||
+                eventType === 'TABLES_SPLIT' ||
+                eventType.startsWith('RESERVATION_')
+              ) {
                 void get().syncWithBackend();
               }
             }
@@ -1237,12 +1360,13 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
       addedDeposit += src.depositAmount;
       addedDiscount += src.discountAmount;
 
-      // Hợp nhất các món trùng tên, đơn giá & ghi chú; bảo toàn số nguyên VND
+      // Hợp nhất các món trùng tên, đơn giá, trạng thái & ghi chú; bảo toàn số nguyên VND
       for (const srcItem of src.items) {
         const existingIdx = mergedItems.findIndex(
           (it) =>
             it.name === srcItem.name &&
             it.unitPrice === srcItem.unitPrice &&
+            it.status === srcItem.status &&
             (it.note ?? '') === (srcItem.note ?? '')
         );
         if (existingIdx >= 0) {
@@ -1258,6 +1382,22 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
 
     const allMergedSnapshots = [...(target.mergedMemberTables ?? []), ...newSnapshots];
     const mergedLabels = sources.map((s) => s.label).join(', ');
+
+    // Lưu snapshot riêng các bàn bị ảnh hưởng để rollback an toàn nếu Backend từ chối
+    const prevAffectedById = new Map<string, CashierTable>();
+    prevAffectedById.set(target.id, {
+      ...target,
+      items: target.items.map((it) => ({ ...it })),
+      mergedMemberTables: target.mergedMemberTables
+        ? target.mergedMemberTables.map((m) => ({ ...m, items: m.items.map((it) => ({ ...it })) }))
+        : undefined,
+    });
+    for (const src of sources) {
+      prevAffectedById.set(src.id, {
+        ...src,
+        items: src.items.map((it) => ({ ...it })),
+      });
+    }
 
     set({
       tables: tables.map((t) => {
@@ -1295,15 +1435,26 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
       lastActionToast: `Đã gộp ${mergedLabels} vào ${target.label}. Các bàn gộp vẫn giữ trạng thái Đang phục vụ.`,
     });
 
-    fetchApi('/pos/invoices/merge', {
-      method: 'POST',
-      headers: { 'X-Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({
-        sourceTableIds: sources.map((s) => s.id),
-        targetTableId,
-        idempotencyKey,
-      }),
-    }).catch(() => {});
+    const isUuidMerge =
+      UUID_V4_REGEX.test(targetTableId) && sources.every((s) => UUID_V4_REGEX.test(s.id));
+
+    if (isUuidMerge) {
+      fetchApi('/pos/invoices/merge', {
+        method: 'POST',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({
+          sourceTableIds: sources.map((s) => s.id),
+          targetTableId,
+          idempotencyKey,
+        }),
+      }).catch((err) => {
+        const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi gộp bàn';
+        set((state) => ({
+          tables: state.tables.map((t) => prevAffectedById.get(t.id) ?? t),
+          lastActionToast: `Không thể gộp bàn vào ${target.label}: ${reason} (Đã hoàn tác trạng thái các bàn).`,
+        }));
+      });
+    }
   },
 
   splitMergedTables: (masterTableId, memberTableIds) => {
@@ -1323,6 +1474,26 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
     );
     if (toDetach.length === 0) return;
 
+    // Lưu snapshot các bàn bị ảnh hưởng để rollback nếu Backend báo lỗi
+    const prevAffectedById = new Map<string, CashierTable>();
+    prevAffectedById.set(master.id, {
+      ...master,
+      items: master.items.map((it) => ({ ...it })),
+      mergedMemberTables: master.mergedMemberTables.map((m) => ({
+        ...m,
+        items: m.items.map((it) => ({ ...it })),
+      })),
+    });
+    for (const snap of toDetach) {
+      const memberTable = tables.find((t) => t.id === snap.tableId);
+      if (memberTable) {
+        prevAffectedById.set(memberTable.id, {
+          ...memberTable,
+          items: memberTable.items.map((it) => ({ ...it })),
+        });
+      }
+    }
+
     const snapshotByTableId = new Map(toDetach.map((snap) => [snap.tableId, snap]));
     const remainingMasterItems = master.items.map((it) => ({ ...it }));
     let detachedGuests = 0;
@@ -1341,6 +1512,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
           if (
             cur.name === origItem.name &&
             cur.unitPrice === origItem.unitPrice &&
+            cur.status === origItem.status &&
             (cur.note ?? '') === (origItem.note ?? '')
           ) {
             const take = Math.min(cur.qty, qtyLeftToSubtract);
@@ -1396,15 +1568,26 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
       lastActionToast: `Đã tách ${detachedLabels} ra khỏi nhóm ${master.label}.`,
     });
 
-    fetchApi('/pos/tables/split', {
-      method: 'POST',
-      headers: { 'X-Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({
-        masterTableId: master.id,
-        memberTableIds: toDetach.map((s) => s.tableId),
-        idempotencyKey,
-      }),
-    }).catch(() => {});
+    const isUuidSplit =
+      UUID_V4_REGEX.test(master.id) && toDetach.every((s) => UUID_V4_REGEX.test(s.tableId));
+
+    if (isUuidSplit) {
+      fetchApi('/pos/tables/split', {
+        method: 'POST',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({
+          masterTableId: master.id,
+          memberTableIds: toDetach.map((s) => s.tableId),
+          idempotencyKey,
+        }),
+      }).catch((err) => {
+        const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi tách bàn';
+        set((state) => ({
+          tables: state.tables.map((t) => prevAffectedById.get(t.id) ?? t),
+          lastActionToast: `Không thể tách bàn khỏi ${master.label}: ${reason} (Đã hoàn tác nhóm bàn gộp).`,
+        }));
+      });
+    }
   },
 
   // UC4 <<include>> Lock Table State

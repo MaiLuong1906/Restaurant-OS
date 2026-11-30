@@ -122,6 +122,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/tables/*/status").hasAuthority("TABLE:STATE:UPDATE")
                         .requestMatchers(HttpMethod.GET, "/api/v1/tables/*").permitAll()
 
+                        // 12. Nghiệp vụ Thu ngân POS (Gộp bàn / Tách bàn UC_CASH_03 - kết hợp @PreAuthorize chi tiết theo từng method)
+                        .requestMatchers("/api/v1/pos/**").authenticated()
+
                         // Mọi endpoint nghiệp vụ còn lại bắt buộc phải xác thực Token
                         .anyRequest().authenticated());
 

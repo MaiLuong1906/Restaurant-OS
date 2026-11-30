@@ -3,10 +3,12 @@ package com.restaurantos.service;
 import com.restaurantos.dto.OrderDtos;
 import com.restaurantos.entity.DiningZoneEntity;
 import com.restaurantos.entity.OrderEntity;
+import com.restaurantos.entity.OrderTableEntity;
 import com.restaurantos.entity.TableEntity;
 import com.restaurantos.repository.DiningZoneRepository;
 import com.restaurantos.repository.OrderItemRepository;
 import com.restaurantos.repository.OrderRepository;
+import com.restaurantos.repository.OrderTableRepository;
 import com.restaurantos.repository.TableRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -46,10 +48,16 @@ class TableServiceTest {
     private OrderItemRepository orderItemRepository;
 
     @Mock
+    private OrderTableRepository orderTableRepository;
+
+    @Mock
     private DiningZoneRepository diningZoneRepository;
 
     @Mock
     private SimpMessagingTemplate messagingTemplate;
+
+    @Mock
+    private ObjectProvider<OrderTableRepository> orderTableRepositoryProvider;
 
     @Mock
     private ObjectProvider<DiningZoneRepository> diningZoneRepositoryProvider;
@@ -61,12 +69,14 @@ class TableServiceTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(orderTableRepositoryProvider.getIfAvailable()).thenReturn(orderTableRepository);
         lenient().when(diningZoneRepositoryProvider.getIfAvailable()).thenReturn(diningZoneRepository);
         lenient().when(messagingTemplateProvider.getIfAvailable()).thenReturn(messagingTemplate);
         tableService = new TableService(
                 tableRepository,
                 orderRepository,
                 orderItemRepository,
+                orderTableRepositoryProvider,
                 diningZoneRepositoryProvider,
                 messagingTemplateProvider
         );
@@ -180,5 +190,161 @@ class TableServiceTest {
                 .isInstanceOf(ResponseStatusException.class)
                 .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode())
                         .isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void mergeTables_linksMasterAndMembersAndKeepsServingStatus() {
+        UUID zoneId = UUID.randomUUID();
+        UUID masterId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        UUID masterOrderId = UUID.randomUUID();
+
+        TableEntity masterTable = TableEntity.builder()
+                .id(masterId)
+                .tableNumber("Bàn 04")
+                .capacity(6)
+                .status("SERVING")
+                .zoneId(zoneId)
+                .build();
+
+        TableEntity memberTable = TableEntity.builder()
+                .id(memberId)
+                .tableNumber("Bàn 06")
+                .capacity(4)
+                .status("VACANT")
+                .zoneId(zoneId)
+                .build();
+
+        OrderEntity masterOrder = OrderEntity.builder()
+                .id(masterOrderId)
+                .tableId(masterId)
+                .status("PLACED")
+                .totalAmount(250000L)
+                .openedAt(Instant.now())
+                .build();
+
+        when(tableRepository.findById(masterId)).thenReturn(Optional.of(masterTable));
+        when(tableRepository.findById(memberId)).thenReturn(Optional.of(memberTable));
+        when(orderTableRepository.findByTableIdAndIsActiveTrue(masterId)).thenReturn(Optional.empty());
+        when(orderTableRepository.findByTableIdAndIsActiveTrue(memberId)).thenReturn(Optional.empty());
+        when(orderRepository.findByTableIdAndStatusIn(eq(masterId), any())).thenReturn(List.of(masterOrder));
+        when(orderTableRepository.findByOrderIdAndTableId(eq(masterOrderId), any())).thenReturn(Optional.empty());
+
+        OrderTableEntity primaryLink = OrderTableEntity.builder()
+                .id(UUID.randomUUID())
+                .orderId(masterOrderId)
+                .tableId(masterId)
+                .isPrimary(true)
+                .isActive(true)
+                .mergedAt(Instant.now())
+                .build();
+        OrderTableEntity memberLink = OrderTableEntity.builder()
+                .id(UUID.randomUUID())
+                .orderId(masterOrderId)
+                .tableId(memberId)
+                .isPrimary(false)
+                .isActive(true)
+                .mergedAt(Instant.now())
+                .build();
+
+        when(tableRepository.findAll()).thenReturn(List.of(masterTable, memberTable));
+        when(orderRepository.findByStatusIn(any())).thenReturn(List.of(masterOrder));
+        when(diningZoneRepository.findAll()).thenReturn(List.of());
+        when(orderTableRepository.findByIsActiveTrue()).thenReturn(List.of(primaryLink, memberLink));
+
+        OrderDtos.MergeTablesRequest req = new OrderDtos.MergeTablesRequest(
+                List.of(memberId),
+                masterId,
+                "idem-merge-01"
+        );
+
+        List<OrderDtos.TableResponse> tables = tableService.mergeTables(req);
+
+        assertThat(memberTable.getStatus()).isEqualTo("SERVING");
+        assertThat(tables).hasSize(2);
+
+        OrderDtos.TableResponse masterRes = tables.stream().filter(t -> t.id().equals(masterId)).findFirst().orElseThrow();
+        OrderDtos.TableResponse memberRes = tables.stream().filter(t -> t.id().equals(memberId)).findFirst().orElseThrow();
+
+        assertThat(masterRes.mergedMemberTables()).hasSize(1);
+        assertThat(masterRes.mergedMemberTables().get(0).tableId()).isEqualTo(memberId);
+        assertThat(memberRes.mergedIntoTableId()).isEqualTo(masterId);
+        assertThat(memberRes.mergedIntoTableNumber()).isEqualTo("Bàn 04");
+
+        ArgumentCaptor<Map<String, Object>> eventCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(messagingTemplate).convertAndSend(eq("/topic/pos/tables"), eventCaptor.capture());
+        assertThat(eventCaptor.getValue()).containsEntry("type", "TABLES_MERGED");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void splitMergedTables_detachesMemberAndRestoresVacantWhenNoOwnItems() {
+        UUID zoneId = UUID.randomUUID();
+        UUID masterId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        UUID masterOrderId = UUID.randomUUID();
+
+        TableEntity masterTable = TableEntity.builder()
+                .id(masterId)
+                .tableNumber("Bàn 04")
+                .capacity(6)
+                .status("SERVING")
+                .zoneId(zoneId)
+                .build();
+
+        TableEntity memberTable = TableEntity.builder()
+                .id(memberId)
+                .tableNumber("Bàn 08")
+                .capacity(8)
+                .status("SERVING")
+                .zoneId(zoneId)
+                .build();
+
+        OrderTableEntity primaryLink = OrderTableEntity.builder()
+                .id(UUID.randomUUID())
+                .orderId(masterOrderId)
+                .tableId(masterId)
+                .isPrimary(true)
+                .isActive(true)
+                .mergedAt(Instant.now())
+                .build();
+        OrderTableEntity memberLink = OrderTableEntity.builder()
+                .id(UUID.randomUUID())
+                .orderId(masterOrderId)
+                .tableId(memberId)
+                .isPrimary(false)
+                .isActive(true)
+                .mergedAt(Instant.now())
+                .build();
+
+        when(orderTableRepository.findByTableIdAndIsActiveTrue(masterId)).thenReturn(Optional.of(primaryLink));
+        when(orderTableRepository.findByOrderIdAndIsActiveTrue(masterOrderId))
+                .thenReturn(List.of(primaryLink, memberLink))
+                .thenReturn(List.of(primaryLink));
+        when(tableRepository.findById(masterId)).thenReturn(Optional.of(masterTable));
+        when(tableRepository.findById(memberId)).thenReturn(Optional.of(memberTable));
+        when(orderRepository.findByTableIdAndStatusIn(eq(memberId), any())).thenReturn(List.of());
+        when(orderRepository.findByTableIdAndStatusIn(eq(masterId), any())).thenReturn(List.of());
+
+        when(tableRepository.findAll()).thenReturn(List.of(masterTable, memberTable));
+        when(orderRepository.findByStatusIn(any())).thenReturn(List.of());
+        when(diningZoneRepository.findAll()).thenReturn(List.of());
+        when(orderTableRepository.findByIsActiveTrue()).thenReturn(List.of());
+
+        OrderDtos.SplitMergedTablesRequest splitReq = new OrderDtos.SplitMergedTablesRequest(
+                masterId,
+                List.of(memberId),
+                "idem-split-01"
+        );
+
+        tableService.splitMergedTables(splitReq);
+
+        assertThat(memberLink.getIsActive()).isFalse();
+        assertThat(memberTable.getStatus()).isEqualTo("VACANT");
+
+        ArgumentCaptor<Map<String, Object>> eventCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(messagingTemplate).convertAndSend(eq("/topic/pos/tables"), eventCaptor.capture());
+        assertThat(eventCaptor.getValue()).containsEntry("type", "TABLES_SPLIT");
     }
 }
