@@ -5,8 +5,16 @@ import Link from 'next/link';
 import { PHO_CO_DISHES, FALLBACK_DISH_IMAGE, CustomerDish } from '@/lib/customer-menu-data';
 import { formatVnd } from '@/lib/formatMoney';
 
+const LOCAL_DISH_IMAGES: Record<string, string> = {
+  'dish-goi-ngo-sen': '/images/dishes/d2.jpg',
+  'dish-nem-ran': '/images/dishes/d1.jpg',
+  'dish-pho-cuon': '/images/dishes/d3.jpg',
+  'dish-bun-cha': '/images/dishes/d4.jpg',
+};
+
 function DishCard({ dish }: { dish: CustomerDish }) {
-  const [imgSrc, setImgSrc] = React.useState<string>(dish.imageUrl || FALLBACK_DISH_IMAGE);
+  const initialImg = LOCAL_DISH_IMAGES[dish.id] || '/images/dishes/d1.jpg';
+  const [imgSrc, setImgSrc] = React.useState<string>(initialImg);
   const [hasFallback, setHasFallback] = React.useState(false);
 
   const handleImageError = () => {
@@ -61,17 +69,15 @@ function DishCard({ dish }: { dish: CustomerDish }) {
 }
 
 export function FeaturedDishes() {
-  // Matched dishes from PHO_CO_DISHES preserving data order:
-  // 1. Gỏi Ngó Sen Tôm Thịt
-  // 2. Nem Rán Phố Cổ Giòn Rụm
-  // 3. Phở Cuốn Hà Nội Bò Tươi
-  // 4. Bún Chả Nướng Phố Cổ Than Hoa
   const featuredIds = ['dish-goi-ngo-sen', 'dish-nem-ran', 'dish-pho-cuon', 'dish-bun-cha'];
   const dishes = PHO_CO_DISHES.filter((d) => featuredIds.includes(d.id));
 
   return (
-    <section id="featured" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
+    <section id="featured" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]">
       <div className="text-center max-w-2xl mx-auto mb-10">
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E9E4DC]/60 text-xs font-semibold text-[#8C1D2C] mb-3">
+          Thực Đơn &amp; Thư Viện Món
+        </div>
         <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
           Món Nổi Bật
         </h2>

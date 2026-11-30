@@ -11,8 +11,7 @@ import { mockAiChatService } from './ai-chat-mock';
 
 const SESSION_STORAGE_KEY = 'phoco_ai_session_id';
 
-const FALLBACK_DISH_IMAGE =
-  'https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?w=600&auto=format&fit=crop&q=80';
+const FALLBACK_DISH_IMAGE = '/images/dishes/d1.jpg';
 
 function formatVnd(amount: number): string {
   return new Intl.NumberFormat('vi-VN', {

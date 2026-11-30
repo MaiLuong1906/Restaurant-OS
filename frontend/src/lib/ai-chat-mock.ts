@@ -5,7 +5,7 @@ import {
   VoucherCardData,
   DishCardData,
 } from './ai-chat-contract';
-import { PHO_CO_DISHES, FALLBACK_DISH_IMAGE } from './customer-menu-data';
+import { PHO_CO_DISHES } from './customer-menu-data';
 
 export const MOCK_DELAY_MS = 750;
 
@@ -15,6 +15,15 @@ type BookingStep =
   | { step: 'awaiting_party_size'; date: string; time: string };
 
 const sessionBookingSteps = new Map<string, BookingStep>();
+
+const LOCAL_MOCK_DISH_IMAGES: Record<string, string> = {
+  'dish-goi-ngo-sen': '/images/dishes/d2.jpg',
+  'dish-nem-ran': '/images/dishes/d1.jpg',
+  'dish-pho-cuon': '/images/dishes/d3.jpg',
+  'dish-bun-cha': '/images/dishes/d4.jpg',
+  'dish-nam-kho-to-chay': '/images/dishes/d5.jpg',
+  'dish-che-sen': '/images/dishes/d7.jpg',
+};
 
 function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -119,7 +128,7 @@ export const mockAiChatService: AiChatService = {
             name: vegDish.name,
             price: vegDish.price,
             description: vegDish.description || '',
-            imageUrl: vegDish.imageUrl || FALLBACK_DISH_IMAGE,
+            imageUrl: LOCAL_MOCK_DISH_IMAGES[vegDish.id] || '/images/dishes/d5.jpg',
             badge: vegDish.badge,
           });
         }
@@ -131,7 +140,7 @@ export const mockAiChatService: AiChatService = {
             name: refreshing.name,
             price: refreshing.price,
             description: refreshing.description || '',
-            imageUrl: refreshing.imageUrl || FALLBACK_DISH_IMAGE,
+            imageUrl: LOCAL_MOCK_DISH_IMAGES[refreshing.id] || '/images/dishes/d7.jpg',
             badge: refreshing.badge,
           });
         }
@@ -187,7 +196,7 @@ export const mockAiChatService: AiChatService = {
             name: d.name,
             price: d.price,
             description: d.description || '',
-            imageUrl: d.imageUrl || FALLBACK_DISH_IMAGE,
+            imageUrl: LOCAL_MOCK_DISH_IMAGES[d.id] || '/images/dishes/d1.jpg',
             badge: d.badge,
           })
         );

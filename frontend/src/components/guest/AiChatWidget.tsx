@@ -305,7 +305,7 @@ export function AiChatWidget() {
             role="dialog"
             aria-modal="true"
             aria-label="Trợ lý ẩm thực Phố Cổ"
-            className="fixed bottom-0 inset-x-0 w-full max-h-[85svh] rounded-t-xl bg-white border-t border-[#E9E4DC] sm:bottom-20 sm:right-6 sm:left-auto sm:inset-x-auto sm:w-96 sm:max-h-[600px] sm:rounded-xl sm:shadow-xl sm:border sm:border-[#E9E4DC] z-[60] flex flex-col font-sans text-[#141210] overflow-hidden"
+            className="fixed bottom-0 inset-x-0 w-full max-h-[85svh] rounded-t-xl bg-white border-t border-[#E9E4DC] sm:bottom-20 sm:right-6 sm:left-auto sm:inset-x-auto sm:w-96 sm:max-h-[600px] sm:rounded-xl sm:shadow-xl sm:border sm:border-[#E9E4DC] z-[60] flex flex-col text-[#141210] overflow-hidden"
           >
             {/* Mobile Drag Handle */}
             <div className="sm:hidden pt-2.5 pb-1 flex justify-center">
