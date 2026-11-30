@@ -40,6 +40,49 @@ export interface TableInfoDto {
   currentOrderId?: string | null;
 }
 
+export interface CreateCustomerOrderItemRequest {
+  dishId: string;
+  quantity: number;
+  notes?: string | null;
+  allergyNote?: string | null;
+}
+
+export interface CreateCustomerOrderRequest {
+  tableId: string;
+  items: CreateCustomerOrderItemRequest[];
+  customerNotes?: string | null;
+  idempotencyKey?: string | null;
+}
+
+export interface CustomerOrderItemResponse {
+  id: string;
+  dishId: string;
+  dishNameSnapshot: string;
+  portionId?: string | null;
+  portionNameSnapshot?: string | null;
+  quantity: number;
+  unitPrice: number; // VND integer
+  status: string; // 'WAITING' | 'COOKING' | 'READY' | 'SERVED' | 'CANCELLED'
+  notes?: string | null;
+  allergyNote?: string | null;
+  createdAt: string;
+  slaDeadline?: string | null;
+  updatedAt?: string | null;
+  imageUrl?: string | null;
+}
+
+export interface CustomerOrderResponse {
+  id: string;
+  tableId: string;
+  orderCode: string;
+  status: string;
+  totalAmount: number; // VND integer
+  customerNotes?: string | null;
+  openedAt?: string | null;
+  createdAt: string;
+  items: CustomerOrderItemResponse[];
+}
+
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isUuid(value: string): boolean {
@@ -192,5 +235,35 @@ export const customerMenuService = {
     }
     const info = await fetchApi<TableInfoDto>(`/tables/${tableId}`);
     return info;
+  },
+
+  /**
+   * Khách hàng gửi đơn hàng xuống bếp (UC03)
+   * Endpoint: POST /api/v1/orders
+   * Tự động gửi X-Table-Token qua fetchApi
+   */
+  async createOrder(req: CreateCustomerOrderRequest): Promise<CustomerOrderResponse> {
+    if (!req.tableId || !isUuid(req.tableId)) {
+      throw new ApiError('INVALID_TABLE_ID', 'Mã bàn không đúng định dạng UUID', 400);
+    }
+    if (!req.items || req.items.length === 0) {
+      throw new ApiError('EMPTY_ITEMS', 'Đơn hàng phải có ít nhất 1 món', 400);
+    }
+    return await fetchApi<CustomerOrderResponse>('/orders', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    });
+  },
+
+  /**
+   * Lấy chi tiết đơn hàng theo orderId (UC04)
+   * Endpoint: GET /api/v1/orders/{orderId}
+   * Tự động gửi X-Table-Token qua fetchApi
+   */
+  async getOrderDetails(orderId: string): Promise<CustomerOrderResponse> {
+    if (!isUuid(orderId)) {
+      throw new ApiError('INVALID_ORDER_ID', 'Mã đơn hàng không hợp lệ', 400);
+    }
+    return await fetchApi<CustomerOrderResponse>(`/orders/${orderId}`);
   },
 };

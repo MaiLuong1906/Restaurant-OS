@@ -1,5 +1,6 @@
 'use client';
 
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { UtensilsCrossed, Search, ReceiptText, ShoppingBag } from 'lucide-react';
 
@@ -18,6 +19,11 @@ export function CustomerBottomNav({
   ordersCount = 0,
   onTabChange,
 }: CustomerBottomNavProps) {
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
   const navItems: {
     key: CustomerTabKey;
     label: string;
@@ -97,7 +103,7 @@ export function CustomerBottomNav({
             >
               <div className="relative flex items-center justify-center">
                 <Icon className="h-5 w-5" />
-                {item.badge && item.badge > 0 ? (
+                {isMounted && item.badge && item.badge > 0 ? (
                   <span className="ops-nums absolute -top-1.5 -right-2.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#9a401c] px-1 text-[10px] font-bold text-white shadow-xs">
                     {item.badge}
                   </span>

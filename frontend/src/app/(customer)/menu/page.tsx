@@ -125,6 +125,9 @@ function MenuCustomerContent() {
     try {
       const data = await customerMenuService.getPublicDishes();
       setDishes(data || []);
+      if (data && data.length > 0) {
+        registerDishImages(data);
+      }
     } catch {
       setMenuError('Không thể đồng bộ thực đơn từ máy chủ nhà hàng. Vui lòng thử lại.');
     } finally {
@@ -164,9 +167,10 @@ function MenuCustomerContent() {
     getTotalItemCount,
     getDishQuantityInCart,
     getPlacedItemCount,
+    registerDishImages,
   } = useCartStore();
 
-  const displayTable = mounted ? (tableNumber || 'Bàn 04') : 'Bàn 04';
+  const displayTable = mounted ? (tableNumber || 'Bàn chưa chọn') : 'Bàn...';
   const cartCount = mounted ? getTotalItemCount() : 0;
   const cartTotal = mounted ? getTotalAmount() : 0;
   const placedCount = mounted ? getPlacedItemCount() : 0;

@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCartStore } from '@/stores/useCartStore';
+import { customerMenuService } from '@/services/customerMenuService';
 import { formatVND } from '@/lib/utils';
 import {
   FALLBACK_DISH_IMAGE,
@@ -29,26 +30,97 @@ import {
 
 export default function CustomerOrdersTrackingPage() {
   const router = useRouter();
+  const [isClientMounted, setIsClientMounted] = useState(false);
   const [isCallStaffOpen, setIsCallStaffOpen] = useState(false);
+
+  useEffect(() => {
+    setIsClientMounted(true);
+  }, []);
 
   const {
     tableNumber,
+    activeOrderId,
+    activeOrderCode,
+    activeOrderTotal,
     placedBatches,
+    syncOrder,
+    registerDishImages,
+    clearPlacedBatches,
     expeditePlacedItem,
     getTotalItemCount,
     getPlacedSubtotal,
     getPlacedItemCount,
   } = useCartStore();
 
-  const displayTable = tableNumber || 'Bàn 04';
+  const displayTable = tableNumber || 'Bàn chưa chọn';
   const cartCount = getTotalItemCount();
   const placedSubtotal = getPlacedSubtotal();
   const totalOrderedItems = getPlacedItemCount();
+  const displayTotalAmount = activeOrderTotal ?? placedSubtotal;
 
   const allItems = placedBatches.flatMap((b) => b.items);
   const servedItemsCount = allItems
     .filter((i) => i.status === 'SERVED')
     .reduce((sum, i) => sum + i.quantity, 0);
+
+  const isAllServed =
+    totalOrderedItems > 0 &&
+    allItems.length > 0 &&
+    allItems.every((i) => i.status === 'SERVED' || i.status === 'REJECTED');
+
+  const fetchOrderDetails = useCallback(async () => {
+    if (!activeOrderId) return;
+    try {
+      const res = await customerMenuService.getOrderDetails(activeOrderId);
+      if (res) {
+        syncOrder(res);
+      }
+    } catch {
+      // Bỏ qua lỗi kết nối tạm thời khi đồng bộ ngầm
+    }
+  }, [activeOrderId, syncOrder]);
+
+  // Initial fetch on mount & pre-load dish catalog images
+  useEffect(() => {
+    customerMenuService
+      .getPublicDishes()
+      .then((dishes) => {
+        if (dishes && dishes.length > 0) {
+          registerDishImages(dishes);
+        }
+      })
+      .catch(() => {
+        // Bỏ qua lỗi nền khi tải danh mục ảnh phụ
+      });
+
+    if (activeOrderId) {
+      fetchOrderDetails();
+    }
+  }, [activeOrderId, fetchOrderDetails, registerDishImages]);
+
+  // Smart Polling (AC-06 & Rule 04: Chu kỳ 15s, tự ngắt khi 100% SERVED, tạm dừng khi ẩn tab)
+  useEffect(() => {
+    if (!activeOrderId || isAllServed) return;
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchOrderDetails();
+      }
+    }, 15_000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && !isAllServed) {
+        fetchOrderDetails();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [activeOrderId, isAllServed, fetchOrderDetails]);
 
   const progressPercent =
     totalOrderedItems > 0
@@ -65,6 +137,26 @@ export default function CustomerOrdersTrackingPage() {
   const latestBatchTime =
     placedBatches.length > 0 ? placedBatches[0].submittedAt : '--:--';
 
+  if (!isClientMounted) {
+    return (
+      <div className="min-h-screen bg-[#fff8f6] text-[#1e1b1a] pb-28">
+        <CustomerHeader
+          title="Đơn Đã Đặt"
+          subtitle="Tiến độ bếp thời gian thực"
+          tableNumber="Bàn ăn"
+          showBack
+        />
+        <main className="mx-auto w-full max-w-md px-4 pt-4 space-y-5">
+          <div className="rounded-2xl bg-white p-8 text-center shadow-2xs border border-[#dcc1b8]/40 animate-pulse space-y-3">
+            <div className="mx-auto h-12 w-12 rounded-full bg-[#f5ecea]" />
+            <div className="h-4 w-40 mx-auto rounded bg-[#f5ecea]" />
+          </div>
+        </main>
+        <CustomerBottomNav activeTab="orders" cartCount={0} ordersCount={0} />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#fff8f6] text-[#1e1b1a] pb-28">
       <CustomerHeader
@@ -76,6 +168,22 @@ export default function CustomerOrdersTrackingPage() {
       />
 
       <main className="mx-auto w-full max-w-md px-4 pt-4 space-y-5">
+        {/* Banner cảnh báo dữ liệu cũ chưa đồng bộ từ QR */}
+        {!activeOrderId && placedBatches.length > 0 && (
+          <div className="flex items-center justify-between gap-2.5 rounded-xl bg-[#fff5e6] p-3 text-xs text-[#663c00] border border-[#ffd599]/60 shadow-2xs">
+            <span className="leading-relaxed">
+              Bạn đang xem dữ liệu lưu tạm cũ của trình duyệt.
+            </span>
+            <button
+              type="button"
+              onClick={() => clearPlacedBatches()}
+              className="shrink-0 rounded-full bg-[#d97706] hover:bg-[#b45309] px-3 py-1 font-bold text-white active:scale-95 transition-all text-[11px]"
+            >
+              Làm mới dữ liệu
+            </button>
+          </div>
+        )}
+
         {placedBatches.length === 0 ? (
           <div className="rounded-2xl bg-white p-8 text-center shadow-2xs border border-[#dcc1b8]/40 space-y-3">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#f5ecea] text-[#9a401c]">
@@ -114,11 +222,16 @@ export default function CustomerOrdersTrackingPage() {
             <div className="relative overflow-hidden rounded-2xl bg-[#fbf2f0] p-4 shadow-2xs border border-[#dcc1b8]/40">
               <div className="flex items-start justify-between gap-2 mb-3">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="h-2 w-2 shrink-0 rounded-full bg-[#006b2c]" />
                     <span className="truncate font-display text-base font-bold text-[#1e1b1a]">
                       Đang phục vụ {displayTable}
                     </span>
+                    {activeOrderCode && (
+                      <span className="ops-nums rounded-md bg-[#efe6e4] px-1.5 py-0.5 text-[10px] font-mono font-bold text-[#56423c]">
+                        {activeOrderCode}
+                      </span>
+                    )}
                   </div>
                   <p className="mt-0.5 text-xs text-[#56423c]">
                     Gửi lượt đầu lúc {firstBatchTime} · {totalOrderedItems} phần
@@ -343,10 +456,10 @@ export default function CustomerOrdersTrackingPage() {
               <div className="flex items-center justify-between rounded-xl bg-[#f5ecea] px-4 py-3">
                 <div>
                   <p className="text-[11px] font-medium text-[#56423c]">
-                    Tạm tính {totalOrderedItems} phần đã gọi
+                    Tổng tiền đơn hàng ({totalOrderedItems} phần)
                   </p>
                   <p className="ops-nums font-display text-lg font-extrabold text-[#9a401c]">
-                    {formatVND(placedSubtotal)}
+                    {formatVND(displayTotalAmount)}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[#56423c]">

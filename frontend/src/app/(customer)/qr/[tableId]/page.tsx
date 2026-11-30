@@ -25,6 +25,7 @@ function TableQrEntryContent() {
 
   const router = useRouter();
   const setTable = useCartStore((state) => state.setTable);
+  const syncOrder = useCartStore((state) => state.syncOrder);
 
   const [tableInfo, setTableInfo] = useState<TableInfoDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -86,7 +87,19 @@ function TableQrEntryContent() {
           }
 
           setTableInfo(info);
-          setTable(info.id, info.tableNumber, token || null);
+          setTable(info.id, info.tableNumber, token || null, info.currentOrderId || null);
+
+          // AC-04: Tự động khôi phục phiên đơn hàng nếu bàn đang có đơn
+          if (info.currentOrderId) {
+            try {
+              const orderDetails = await customerMenuService.getOrderDetails(info.currentOrderId);
+              if (isMounted && orderDetails) {
+                syncOrder(orderDetails);
+              }
+            } catch {
+              // Tiếp tục luồng vào menu bình thường nếu chưa tải được chi tiết đơn cũ
+            }
+          }
         }
       } catch (err: unknown) {
         if (isMounted) {
@@ -110,7 +123,7 @@ function TableQrEntryContent() {
     return () => {
       isMounted = false;
     };
-  }, [tableId, token, setTable]);
+  }, [tableId, token, setTable, syncOrder]);
 
   // Auto redirect countdown: 3s timer with visible countdown
   useEffect(() => {
