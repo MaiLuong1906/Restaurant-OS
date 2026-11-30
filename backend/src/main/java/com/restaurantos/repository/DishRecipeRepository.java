@@ -10,4 +10,5 @@ import java.util.UUID;
 @Repository
 public interface DishRecipeRepository extends JpaRepository<DishRecipeEntity, UUID> {
     List<DishRecipeEntity> findByDishId(UUID dishId);
+    List<DishRecipeEntity> findByInventoryItemId(UUID inventoryItemId);
 }

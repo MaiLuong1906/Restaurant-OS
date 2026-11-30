@@ -21,6 +21,9 @@ public class InventoryItemEntity {
     @Id
     private UUID id;
 
+    @Column(length = 50)
+    private String code;
+
     @Column(nullable = false, unique = true)
     private String name;
 
@@ -35,6 +38,9 @@ public class InventoryItemEntity {
 
     @Column(name = "cost_per_unit", nullable = false)
     private Long costPerUnit;
+
+    @Column(name = "preferred_supplier_id")
+    private UUID preferredSupplierId;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
