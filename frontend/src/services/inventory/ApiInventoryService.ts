@@ -64,3 +64,17 @@ export class ApiInventoryService {
 }
 
 export const apiInventoryService = new ApiInventoryService();
+
+export function filterInventoryItems(
+  items: InventoryItemStock[],
+  searchQuery: string
+): InventoryItemStock[] {
+  const q = searchQuery.trim().toLowerCase();
+  if (!q) return items;
+  return items.filter(
+    (item) =>
+      item.name.toLowerCase().includes(q) ||
+      (item.code && item.code.toLowerCase().includes(q)) ||
+      (item.preferredSupplierName && item.preferredSupplierName.toLowerCase().includes(q))
+  );
+}

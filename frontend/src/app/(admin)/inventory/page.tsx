@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { formatVND } from '@/lib/utils';
 import { ApiError } from '@/lib/api-client';
-import { apiInventoryService, InventoryItemStock } from '@/services/inventory';
+import { apiInventoryService, filterInventoryItems, InventoryItemStock } from '@/services/inventory';
 import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
 
 export default function AdminInventoryPage() {
@@ -60,15 +60,7 @@ export default function AdminInventoryPage() {
     (i) => i.status === 'low' || i.status === 'out'
   ).length;
 
-  const filteredItems = stockItems.filter((item) => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      item.name.toLowerCase().includes(q) ||
-      (item.code && item.code.toLowerCase().includes(q)) ||
-      (item.preferredSupplierName && item.preferredSupplierName.toLowerCase().includes(q))
-    );
-  });
+  const filteredItems = filterInventoryItems(stockItems, searchQuery);
 
   return (
     <div className="w-full">
@@ -176,7 +168,14 @@ export default function AdminInventoryPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-200 font-mono text-sm">
-                  {filteredItems.map((item) => (
+                  {filteredItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-10 text-center text-stone-500 font-sans text-sm">
+                        Không tìm thấy nguyên vật liệu nào phù hợp.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredItems.map((item) => (
                     <tr key={item.id} className="hover:bg-stone-50/80 transition-colors">
                       <td className="py-4 px-4 font-sans">
                         <div>
@@ -224,7 +223,8 @@ export default function AdminInventoryPage() {
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
