@@ -746,4 +746,41 @@ class KdsServiceTest {
         kdsService.acknowledgeOrderChange(todayVoidId);
         assertThat(kdsService.getPendingOrderChanges()).isEmpty();
     }
+
+    @Test
+    @DisplayName("K1: findActiveOrdersByPriority chỉ chọn order còn món WAITING (ẩn order chỉ còn READY/REJECTED)")
+    void findActiveOrdersByPriority_queryFiltersOnlyWaitingOrders() throws NoSuchMethodException {
+        org.springframework.data.jpa.repository.Query queryAnnotation = OrderRepository.class
+                .getMethod("findActiveOrdersByPriority")
+                .getAnnotation(org.springframework.data.jpa.repository.Query.class);
+
+        assertThat(queryAnnotation).isNotNull();
+        String jpql = queryAnnotation.value();
+        String whereSection = jpql.substring(jpql.indexOf("WHERE EXISTS"), jpql.indexOf("ORDER BY"));
+        assertThat(whereSection).contains("oi.status = 'WAITING'");
+        assertThat(whereSection).doesNotContain("'READY'");
+        assertThat(whereSection).doesNotContain("'REJECTED'");
+    }
+
+    @Test
+    @DisplayName("K1: getTickets ẩn order chỉ có món READY/REJECTED và vẫn trả order có ít nhất 1 món WAITING")
+    void getTickets_hidesCompletedOrdersAndReturnsOrdersWithWaitingItems() {
+        // Trường hợp 1: tất cả order chỉ còn READY/REJECTED -> findActiveOrdersByPriority trả rỗng -> getTickets trả rỗng
+        when(orderRepository.findActiveOrdersByPriority()).thenReturn(List.of());
+        assertThat(kdsService.getTickets()).isEmpty();
+
+        // Trường hợp 2: order có ít nhất 1 món WAITING (kèm món READY/REJECTED) -> vẫn trả về
+        OrderItemEntity waitingItem = createItem("WAITING", null, now.plus(Duration.ofMinutes(10)));
+        OrderItemEntity readyItem = createItem("READY", null, now.plus(Duration.ofMinutes(5)));
+        OrderItemEntity rejectedItem = createItem("REJECTED", null, now.plus(Duration.ofMinutes(3)));
+
+        when(orderRepository.findActiveOrdersByPriority()).thenReturn(List.of(order));
+        when(orderItemRepository.findByOrderIdInOrderByCreatedAtAsc(List.of(order.getId())))
+                .thenReturn(List.of(waitingItem, readyItem, rejectedItem));
+
+        List<KdsTicketDto> tickets = kdsService.getTickets();
+        assertThat(tickets).hasSize(1);
+        assertThat(tickets.get(0).id()).isEqualTo(order.getId());
+        assertThat(tickets.get(0).status()).isEqualTo("WAITING");
+    }
 }
