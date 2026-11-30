@@ -251,81 +251,60 @@ describe('K1–K2 Stock Screens & Helpers Unit Tests', () => {
     });
   });
 
-  describe('resolveStockBackAction helper', () => {
-    it('returns fallback when historyLength <= 1', async () => {
-      const { resolveStockBackAction } = await import('../stock-helpers');
-      expect(
-        resolveStockBackAction({
-          historyLength: 1,
-          referrer: 'https://app.example/chef',
-          currentOrigin: 'https://app.example',
-        })
-      ).toBe('fallback');
-
-      expect(
-        resolveStockBackAction({
-          historyLength: 0,
-          referrer: 'https://app.example/chef',
-          currentOrigin: 'https://app.example',
-        })
-      ).toBe('fallback');
+  describe('resolveStockBackTarget & buildStockHref helpers', () => {
+    it('routes to /kds when from=/kds', async () => {
+      const { resolveStockBackTarget } = await import('../stock-helpers');
+      expect(resolveStockBackTarget({ from: '/kds', historyLength: 1 })).toEqual({
+        type: 'push',
+        href: '/kds',
+      });
+      expect(resolveStockBackTarget({ from: '/kds', historyLength: 5 })).toEqual({
+        type: 'push',
+        href: '/kds',
+      });
     });
 
-    it('returns fallback when referrer is empty, whitespace, or invalid', async () => {
-      const { resolveStockBackAction } = await import('../stock-helpers');
-      expect(
-        resolveStockBackAction({
-          historyLength: 5,
-          referrer: '',
-          currentOrigin: 'https://app.example',
-        })
-      ).toBe('fallback');
-
-      expect(
-        resolveStockBackAction({
-          historyLength: 5,
-          referrer: '   ',
-          currentOrigin: 'https://app.example',
-        })
-      ).toBe('fallback');
-
-      expect(
-        resolveStockBackAction({
-          historyLength: 5,
-          referrer: 'not-a-url',
-          currentOrigin: 'https://app.example',
-        })
-      ).toBe('fallback');
+    it('routes to /chef when from=/chef', async () => {
+      const { resolveStockBackTarget } = await import('../stock-helpers');
+      expect(resolveStockBackTarget({ from: '/chef', historyLength: 1 })).toEqual({
+        type: 'push',
+        href: '/chef',
+      });
+      expect(resolveStockBackTarget({ from: '/chef', historyLength: 4 })).toEqual({
+        type: 'push',
+        href: '/chef',
+      });
     });
 
-    it('returns fallback when referrer is cross-origin', async () => {
-      const { resolveStockBackAction } = await import('../stock-helpers');
-      expect(
-        resolveStockBackAction({
-          historyLength: 5,
-          referrer: 'https://other.example/chef',
-          currentOrigin: 'https://app.example',
-        })
-      ).toBe('fallback');
+    it('falls back to router.back() when no valid from and historyLength > 1, else /chef', async () => {
+      const { resolveStockBackTarget } = await import('../stock-helpers');
+      expect(resolveStockBackTarget({ from: null, historyLength: 3 })).toEqual({
+        type: 'back',
+      });
+      expect(resolveStockBackTarget({ from: '/unknown', historyLength: 2 })).toEqual({
+        type: 'back',
+      });
+      expect(resolveStockBackTarget({ from: null, historyLength: 1 })).toEqual({
+        type: 'push',
+        href: '/chef',
+      });
+      expect(resolveStockBackTarget({ from: undefined, historyLength: 0 })).toEqual({
+        type: 'push',
+        href: '/chef',
+      });
     });
 
-    it('returns back when historyLength > 1 and referrer is on same origin', async () => {
-      const { resolveStockBackAction } = await import('../stock-helpers');
-      expect(
-        resolveStockBackAction({
-          historyLength: 2,
-          referrer: 'https://app.example/kds',
-          currentOrigin: 'https://app.example',
-        })
-      ).toBe('back');
-
-      expect(
-        resolveStockBackAction({
-          historyLength: 4,
-          referrer: 'https://app.example/chef',
-          currentOrigin: 'https://app.example',
-        })
-      ).toBe('back');
+    it('buildStockHref preserves from across stock, prep, and count routes', async () => {
+      const { buildStockHref } = await import('../stock-helpers');
+      expect(buildStockHref('/kds/stock', '/kds')).toBe('/kds/stock?from=%2Fkds');
+      expect(buildStockHref('/kds/stock/count', '/chef')).toBe('/kds/stock/count?from=%2Fchef');
+      expect(buildStockHref('/kds/stock/prep', '/kds', { dishId: 'dish-1' })).toBe(
+        '/kds/stock/prep?dishId=dish-1&from=%2Fkds'
+      );
+      expect(buildStockHref('/kds/stock/prep', null, { dishId: 'dish-1' })).toBe(
+        '/kds/stock/prep?dishId=dish-1'
+      );
+      expect(buildStockHref('/kds/stock', '/evil')).toBe('/kds/stock');
     });
   });
 });

@@ -3,9 +3,14 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { WasteDishOption, WasteTodayStats, WasteReason } from '@/types';
-import { kdsService } from '@/services/mock';
+import { kdsService as mockKdsService } from '@/services/mock';
+import { ApiKdsService, KdsService } from '@/services/kds';
+import { ApiError } from '@/lib/api-client';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { ArrowLeft, Lock, CheckCircle2, RefreshCw } from 'lucide-react';
+
+const isLiveMode = process.env.NEXT_PUBLIC_KDS_MODE === 'live';
+const kdsService: KdsService = isLiveMode ? new ApiKdsService() : mockKdsService;
 
 const REASONS: WasteReason[] = [
   'Nấu hỏng',
@@ -14,6 +19,16 @@ const REASONS: WasteReason[] = [
   'Khách trả lại',
   'Lý do khác',
 ];
+
+function formatWasteError(err: unknown, fallback: string): string {
+  if (err instanceof ApiError && err.status === 403) {
+    return 'Bạn không có quyền ghi nhận hao hụt món ăn (403). Vui lòng liên hệ Bếp trưởng hoặc Quản lý.';
+  }
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  return fallback;
+}
 
 export default function KdsWastePage() {
   const staffUser = useAuthStore((s) => s.staffUser);
@@ -75,7 +90,7 @@ export default function KdsWastePage() {
         setQuantity(1);
       }
     } catch (err) {
-      setError((err as Error).message || 'Không thể tải dữ liệu');
+      setError(formatWasteError(err, 'Không thể tải dữ liệu'));
     } finally {
       setLoading(false);
     }
@@ -105,8 +120,19 @@ export default function KdsWastePage() {
 
   const handleGoToConfirm = () => {
     if (!currentDish || isOutOfStock) return;
-    if (reason === 'Lý do khác' && !note.trim()) {
-      setNoteError('Vui lòng ghi rõ lý do khi chọn "Lý do khác".');
+    const trimmedReason = reason.trim();
+    if (trimmedReason.length < 5 || trimmedReason.length > 200) {
+      setNoteError('Lý do ghi hủy phải từ 5 đến 200 ký tự.');
+      return;
+    }
+    const trimmedNote = note.trim();
+    if (reason === 'Lý do khác') {
+      if (trimmedNote.length < 5 || trimmedNote.length > 200) {
+        setNoteError('Vui lòng ghi rõ lý do từ 5 đến 200 ký tự khi chọn "Lý do khác".');
+        return;
+      }
+    } else if (trimmedNote.length > 200) {
+      setNoteError('Ghi chú không được vượt quá 200 ký tự.');
       return;
     }
     setNoteError(null);
@@ -116,7 +142,7 @@ export default function KdsWastePage() {
       dishName: currentDish.dishName,
       quantity,
       reason,
-      note: note.trim(),
+      note: trimmedNote,
       recorderName: staffUser?.fullName || 'Bếp trưởng Minh',
       recorderRole: 'Bếp trưởng',
       recordedAt: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
@@ -151,7 +177,7 @@ export default function KdsWastePage() {
 
       setView('success');
     } catch (err) {
-      setError((err as Error).message || 'Lỗi khi ghi hủy món');
+      setError(formatWasteError(err, 'Lỗi khi ghi hủy món'));
     } finally {
       setIsSubmitting(false);
     }

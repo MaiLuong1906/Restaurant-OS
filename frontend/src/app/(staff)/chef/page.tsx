@@ -162,7 +162,7 @@ export default function ChefHomePage() {
           </div>
         </div>
         <Link
-          href="/kds/stock"
+          href="/kds/stock?from=/chef"
           className="mt-4 w-full min-h-[48px] h-12 rounded-lg bg-[#151D24] hover:bg-[#1C2630] text-[#E6EDF3] font-bold text-sm flex items-center justify-center transition-colors border border-[#212C37]"
         >
           Xem tồn kho
