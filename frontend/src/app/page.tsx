@@ -7,7 +7,7 @@ import { Menu, X, MapPin, Clock, Car, Wifi } from 'lucide-react';
 import { HomeHero } from '@/components/guest/HomeHero';
 import { FeaturedDishes } from '@/components/guest/FeaturedDishes';
 import { AboutSection } from '@/components/guest/AboutSection';
-import { GuestFooter } from '@/components/guest/GuestFooter';
+import { GuestFooter, SocialIconRow } from '@/components/guest/GuestFooter';
 import { AiChatWidget } from '@/components/guest/AiChatWidget';
 
 const interTight = Inter_Tight({
@@ -75,8 +75,9 @@ export default function GuestHomePage() {
             ))}
           </nav>
 
-          {/* Right Actions (Desktop) */}
+          {/* Right Actions (Desktop): 5 Social Icons + Book Table Button */}
           <div className="hidden md:flex items-center gap-3">
+            <SocialIconRow className="gap-0.5" />
             <button
               type="button"
               onClick={handleBooking}
@@ -120,7 +121,8 @@ export default function GuestHomePage() {
                 {item.label}
               </Link>
             ))}
-            <div className="pt-2">
+            <div className="pt-2 space-y-2">
+              <SocialIconRow />
               <button
                 type="button"
                 onClick={handleBooking}
