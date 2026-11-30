@@ -10,6 +10,7 @@ import {
   CreateWasteLogRequest,
 } from '../../types';
 import { fetchApi } from '../../lib/api-client';
+import { generateIdempotencyKey } from '../../lib/utils';
 import { KdsService } from './KdsService';
 
 export class ApiKdsService implements KdsService {
@@ -149,6 +150,8 @@ export class ApiKdsService implements KdsService {
       throw new Error('Ghi chú không được vượt quá 200 ký tự');
     }
 
+    const idempotencyKey = req.idempotencyKey || generateIdempotencyKey();
+
     const res = await fetchApi<{
       id: string;
       dishId: string;
@@ -161,7 +164,9 @@ export class ApiKdsService implements KdsService {
       recordedAt?: string;
     }>('/kds/wastages', {
       method: 'POST',
-      headers: req.idempotencyKey ? { 'X-Idempotency-Key': req.idempotencyKey } : undefined,
+      headers: {
+        'X-Idempotency-Key': idempotencyKey,
+      },
       body: JSON.stringify({
         dishId: req.dishId,
         quantity: req.quantity,
@@ -181,7 +186,7 @@ export class ApiKdsService implements KdsService {
       recordedByName: req.recordedByName || res.recordedBy || '',
       recordedByRole: req.recordedByRole || 'CHEF',
       recordedAt: res.recordedAt || new Date().toISOString(),
-      idempotencyKey: res.idempotencyKey || req.idempotencyKey,
+      idempotencyKey: res.idempotencyKey || idempotencyKey,
     };
   }
 }

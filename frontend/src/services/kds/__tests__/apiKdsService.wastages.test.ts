@@ -87,6 +87,32 @@ describe('ApiKdsService Case 9 — Wastages', () => {
     expect(res.reason).toBe('Nấu hỏng');
   });
 
+  it('auto-generates non-empty X-Idempotency-Key when caller omits idempotencyKey', async () => {
+    mockedFetchApi.mockResolvedValueOnce({
+      id: 'waste-2',
+      dishId: 'dish-1',
+      dishName: 'Phở Bò',
+      quantity: 1,
+      reason: 'Rơi vỡ',
+      recordedAt: '2026-11-29T10:05:00Z',
+    });
+
+    const res = await service.createWasteLog({
+      dishId: 'dish-1',
+      quantity: 1,
+      reason: 'Rơi vỡ',
+      idempotencyKey: '',
+    });
+
+    const [url, opts] = mockedFetchApi.mock.calls[0];
+    expect(url).toBe('/kds/wastages');
+    expect(opts?.method).toBe('POST');
+    const sentKey = (opts?.headers as Record<string, string>)?.['X-Idempotency-Key'];
+    expect(sentKey).toBeTruthy();
+    expect(sentKey.length).toBeGreaterThan(0);
+    expect(res.idempotencyKey).toBe(sentKey);
+  });
+
   it('blocks invalid reason length (<5 or >200) and invalid "Lý do khác" note before calling API', async () => {
     await expect(
       service.createWasteLog({

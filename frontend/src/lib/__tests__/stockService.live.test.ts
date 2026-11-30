@@ -199,6 +199,9 @@ describe('StockService live mode (Cases 6, 7, 8)', () => {
       const [url, opts] = mockedFetchApi.mock.calls[0];
       expect(url).toBe('/kds/stock-counts');
       expect(opts?.method).toBe('POST');
+      const headers = opts?.headers as Record<string, string>;
+      expect(headers?.['X-Idempotency-Key']).toBeTruthy();
+      expect(headers?.['X-Idempotency-Key'].length).toBeGreaterThan(0);
       expect(JSON.parse(opts?.body as string)).toEqual({
         items: [
           { itemId: 'dish-1', actualPortions: 8, reason: 'Rơi đổ khi chia món' },

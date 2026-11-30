@@ -409,6 +409,9 @@ export class StockService {
 
       const session = await fetchApi<StockCountSession>('/kds/stock-counts', {
         method: 'POST',
+        headers: {
+          'X-Idempotency-Key': generateIdempotencyKey(),
+        },
         body: JSON.stringify({
           items: payloadItems,
           countedBy: countedBy?.trim() || 'KDS Staff',
