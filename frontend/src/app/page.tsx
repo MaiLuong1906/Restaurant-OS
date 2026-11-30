@@ -3,7 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { Inter_Tight } from 'next/font/google';
-import { Menu, X, MapPin, Clock, Car, Wifi } from 'lucide-react';
+import { Menu, X, MapPin, Clock, Car, Wifi, Quote, Newspaper } from 'lucide-react';
 import { HomeHero } from '@/components/guest/HomeHero';
 import { FeaturedDishes } from '@/components/guest/FeaturedDishes';
 import { AboutSection } from '@/components/guest/AboutSection';
@@ -26,6 +26,56 @@ const OPENING_HOURS = [
   { day: 'Chủ Nhật', hours: '10:00 – 22:30' },
 ];
 
+const EXPLORE_FEED_ITEMS = [
+  {
+    id: 'feed-1',
+    image: '/images/hero-vietnamese-feast.jpg',
+    caption: 'Mâm cỗ sum vầy đậm đà phong vị Hà Thành xưa giữa lòng phố cổ.',
+  },
+  {
+    id: 'feed-2',
+    image: '/images/dishes/d1.jpg',
+    caption: 'Nem rán Phố Cổ vỏ giòn rụm, nhân thịt mộc nhĩ nấm hương truyền thống.',
+  },
+  {
+    id: 'feed-3',
+    image: '/images/dishes/d2.jpg',
+    caption: 'Gỏi ngó sen tôm thịt thanh mát, điểm chút đậu phộng rang thơm bùi.',
+  },
+  {
+    id: 'feed-4',
+    image: '/images/dishes/d3.jpg',
+    caption: 'Nước dùng phở ninh xương suốt nhiều giờ giữ trọn vị ngọt thanh tự nhiên.',
+  },
+  {
+    id: 'feed-5',
+    image: '/images/dishes/d4.jpg',
+    caption: 'Hương khói than hoa quyện cùng gia vị ướp gia truyền dậy mùi thơm.',
+  },
+  {
+    id: 'feed-6',
+    image: '/images/dishes/d5.jpg',
+    caption: 'Nồi lẩu riêu cua đồng bắp bò ấm nồng cho những buổi tối quây quần.',
+  },
+  {
+    id: 'feed-7',
+    image: '/images/dishes/d6.jpg',
+    caption: 'Trà sen long nhãn thanh tao, dư vị ngọt dịu sau bữa ăn.',
+  },
+  {
+    id: 'feed-8',
+    image: '/images/dishes/d7.jpg',
+    caption: 'Tráng miệng chè truyền thống mát lành, khép lại trọn vẹn trải nghiệm ẩm thực.',
+  },
+];
+
+const MOCK_RECENT_PRESS = [
+  'The Times Feature',
+  'Curry Culture — British Curry Awards',
+  'The Telegraph Review',
+  'Forbes Feature',
+];
+
 export default function GuestHomePage() {
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
 
@@ -36,12 +86,12 @@ export default function GuestHomePage() {
     }
   };
 
-  // 1. Nav: Trang chủ | Thực đơn | Thư viện | Đánh giá | Liên hệ (+ nút "Đặt bàn" thật, ≥48px)
+  // 1. Nav: Trang chủ | Thực đơn | Khám phá | Đánh giá | Liên hệ (+ nút "Đặt bàn" thật, ≥48px)
   const navLinks = [
     { label: 'Trang chủ', href: '#top' },
     { label: 'Thực đơn', href: '/menu' },
-    { label: 'Thư viện', href: '#featured' },
-    { label: 'Đánh giá', href: '#about' },
+    { label: 'Khám phá', href: '#kham-pha' },
+    { label: 'Đánh giá', href: '#danh-gia' },
     { label: 'Liên hệ', href: '#contact' },
   ];
 
@@ -140,7 +190,7 @@ export default function GuestHomePage() {
         {/* 2. Hero: 1 ảnh món/quán full-bleed + tên "Phố Cổ" + nút "Đặt bàn" */}
         <HomeHero onBookTable={handleBooking} />
 
-        {/* 3. Link nhanh (1 hàng, 4 ô nút thật): Thực đơn | Đặt bàn | Giao hàng & Mang về | Thư viện ảnh */}
+        {/* 3. Link nhanh (1 hàng, 4 ô nút thật): Thực đơn | Đặt bàn | Giao hàng & Mang về | Khám phá */}
         <section
           aria-label="Liên kết nhanh"
           className="bg-white border-b border-[#E9E4DC] py-6 px-4 sm:px-6 lg:px-8"
@@ -169,10 +219,10 @@ export default function GuestHomePage() {
             </Link>
 
             <Link
-              href="#featured"
+              href="#kham-pha"
               className="min-h-[56px] px-5 py-3.5 rounded-lg border border-[#E9E4DC] bg-[#F5F2EA] hover:bg-[#8C1D2C] hover:border-[#8C1D2C] hover:text-white text-[#141210] font-bold text-sm tracking-wide flex items-center justify-center text-center transition-colors active:scale-[0.98]"
             >
-              Thư viện ảnh
+              Khám phá
             </Link>
           </div>
         </section>
@@ -181,7 +231,135 @@ export default function GuestHomePage() {
         <AboutSection />
         <FeaturedDishes />
 
-        {/* 5. Section #booking ("Đặt bàn nhanh qua Trợ lý AI Phố Cổ") */}
+        {/* 5. Section "Khám phá" (#kham-pha) — theo file Gallery mẫu */}
+        <section
+          id="kham-pha"
+          className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]"
+        >
+          <div className="text-center max-w-2xl mx-auto mb-10">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E9E4DC]/60 text-xs font-semibold text-[#8C1D2C] mb-3">
+              Khám Phá Không Gian &amp; Hương Vị
+            </div>
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
+              Theo chân Phố Cổ
+            </h2>
+            <p className="mt-2 text-sm text-[#7A6A58]">
+              Những khoảnh khắc ấm cúng và hương vị truyền thống được chăm chút mỗi ngày tại gian bếp Phố Cổ.
+            </p>
+          </div>
+
+          {/* Lưới ảnh dạng feed (2 cột mobile, 4 cột desktop) kèm caption ngắn tiếng Việt */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {EXPLORE_FEED_ITEMS.map((item) => (
+              <figure
+                key={item.id}
+                className="bg-white border border-[#E9E4DC] rounded-lg overflow-hidden flex flex-col shadow-xs transition-shadow hover:shadow-md"
+              >
+                <div className="relative aspect-square w-full bg-[#E9E4DC]/40 overflow-hidden">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={item.image}
+                    alt={item.caption}
+                    className="w-full h-full object-cover"
+                    loading="eager"
+                  />
+                </div>
+                <figcaption className="p-3.5 text-xs text-[#7A6A58] leading-relaxed">
+                  {item.caption}
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </section>
+
+        {/* 6. Section "Đánh giá" (#danh-gia) — theo file Reviews mẫu */}
+        <section
+          id="danh-gia"
+          className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]"
+        >
+          {/* 6.1. Tiêu đề "Câu chuyện ẩm thực" + 1 câu ngắn */}
+          <div className="text-center max-w-2xl mx-auto mb-12">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E9E4DC]/60 text-xs font-semibold text-[#8C1D2C] mb-3">
+              Đánh Giá &amp; Dấu Ấn
+            </div>
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
+              Câu chuyện ẩm thực
+            </h2>
+            <p className="mt-2 text-sm sm:text-base text-[#7A6A58]">
+              Gìn giữ và nâng tầm hương vị truyền thống Hà Thành cho thực khách bốn phương qua hơn ba thập kỷ.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 items-stretch">
+            {/* 6.2. Khối quote Bếp trưởng (MOCK) */}
+            {/* MOCK — thay bằng chia sẻ và tiểu sử thật của Bếp trưởng Phố Cổ */}
+            <div className="bg-white border border-[#E9E4DC] rounded-lg p-6 sm:p-8 flex flex-col justify-between space-y-6 shadow-xs">
+              <div className="space-y-4">
+                <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#8C1D2C]">
+                  <Quote className="w-4 h-4" />
+                  <span>Bếp trưởng Phố Cổ</span>
+                </div>
+                <blockquote className="text-sm sm:text-base text-[#141210] leading-relaxed font-medium">
+                  &ldquo;Phố Cổ tọa lạc giữa không gian ấm cúng, mộc mạc và hiếu khách. Điểm làm nên dấu ấn riêng của nhà hàng chính là những món ăn truyền thống được chế biến tỉ mỉ từ bếp than hoa và nồi nước dùng ninh chậm suốt nhiều giờ, mang đến trải nghiệm ẩm thực Bắc Bộ nguyên bản cho mọi thực khách.&rdquo;
+                </blockquote>
+                <p className="text-xs sm:text-sm text-[#7A6A58] leading-relaxed">
+                  Đội ngũ đầu bếp của chúng tôi đã đưa những thức quà phố cổ Hà Nội vào thực đơn chuẩn vị từ những ngày đầu thành lập.
+                </p>
+              </div>
+
+              <div className="pt-4 border-t border-[#E9E4DC]/60 space-y-1">
+                <h3 className="text-sm font-bold text-[#141210]">Bếp trưởng Phố Cổ</h3>
+                <p className="text-xs text-[#7A6A58] leading-relaxed">
+                  Gắn bó cùng gian bếp Phố Cổ với gần 30 năm kinh nghiệm gìn giữ và sáng tạo ẩm thực truyền thống Việt Nam.
+                </p>
+              </div>
+            </div>
+
+            {/* 6.3. Mục "Báo chí nói về chúng tôi" + 2 nút CTA */}
+            {/* MOCK — thay bằng báo/đánh giá thật của Phố Cổ */}
+            <div className="bg-white border border-[#E9E4DC] rounded-lg p-6 sm:p-8 flex flex-col justify-between space-y-6 shadow-xs">
+              <div className="space-y-4">
+                <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#8C1D2C]">
+                  <Newspaper className="w-4 h-4" />
+                  <span>Báo chí nói về chúng tôi</span>
+                </div>
+                <h3 className="text-lg sm:text-xl font-bold text-[#141210]">
+                  Góc nhìn từ báo chí &amp; thực khách
+                </h3>
+                <ul className="divide-y divide-[#E9E4DC]/60 border-t border-b border-[#E9E4DC]">
+                  {MOCK_RECENT_PRESS.map((pressItem) => (
+                    <li
+                      key={pressItem}
+                      className="py-3.5 flex items-center justify-between text-sm font-semibold text-[#141210]"
+                    >
+                      <span>{pressItem}</span>
+                      <span className="text-xs font-medium text-[#7A6A58]">Điểm tin ẩm thực</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* 6.4. 2 nút: "Để lại đánh giá" (link "#" mock) + "Đặt bàn" (mở widget AI) */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">
+                <a
+                  href="#"
+                  className="inline-flex items-center justify-center min-h-[48px] px-6 py-3 rounded-lg border-2 border-[#8C1D2C] bg-transparent text-[#8C1D2C] hover:bg-[#8C1D2C] hover:text-white text-sm font-semibold transition-colors active:scale-[0.98]"
+                >
+                  Để lại đánh giá
+                </a>
+                <button
+                  type="button"
+                  onClick={handleBooking}
+                  className="inline-flex items-center justify-center min-h-[48px] px-6 py-3 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-colors active:scale-[0.98] shadow-xs"
+                >
+                  Đặt bàn
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 7. Section #booking ("Đặt bàn nhanh qua Trợ lý AI Phố Cổ") */}
         <section id="booking" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]">
           <div className="rounded-lg bg-white border border-[#E9E4DC] p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 shadow-xs">
             <div className="space-y-3 max-w-2xl">
@@ -213,7 +391,7 @@ export default function GuestHomePage() {
           </div>
         </section>
 
-        {/* 6. Liên hệ + Bảng Giờ mở cửa (khớp doc/design/policy_faq.md, không bịa số) */}
+        {/* 8. Liên hệ + Bảng Giờ mở cửa (khớp doc/design/policy_faq.md, không bịa số) */}
         <section id="contact" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 items-start">
             {/* Cột Liên hệ & Tiện ích */}
@@ -325,7 +503,7 @@ export default function GuestHomePage() {
         </section>
       </main>
 
-      {/* 7. Guest Footer tối giản */}
+      {/* 9. Guest Footer 3 cột mock */}
       <GuestFooter />
 
       {/* AI Chat Widget (G1 Mock) */}

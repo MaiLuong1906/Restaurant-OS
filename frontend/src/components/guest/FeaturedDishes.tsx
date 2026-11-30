@@ -76,7 +76,7 @@ export function FeaturedDishes() {
     <section id="featured" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]">
       <div className="text-center max-w-2xl mx-auto mb-10">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E9E4DC]/60 text-xs font-semibold text-[#8C1D2C] mb-3">
-          Thực Đơn &amp; Thư Viện Món
+          Tinh Hoa Thực Đơn Phố Cổ
         </div>
         <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
           Món Nổi Bật
