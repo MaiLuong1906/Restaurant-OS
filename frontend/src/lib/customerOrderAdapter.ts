@@ -33,7 +33,7 @@ export function mapBackendStatusToItemStatus(backendStatus?: string | null): Ord
 /**
  * Trích xuất ETA Text thân thiện cho khách hàng
  */
-function getEtaText(status: OrderItemStatus): string {
+export function getEtaText(status: OrderItemStatus, slaDeadline?: string | null): string {
   switch (status) {
     case 'SERVED':
       return 'Đã phục vụ tại bàn';
@@ -42,8 +42,18 @@ function getEtaText(status: OrderItemStatus): string {
     case 'REJECTED':
       return 'Món đã hủy';
     case 'WAITING':
-    default:
-      return 'Bếp đang chế biến (~10-15 phút)';
+    default: {
+      if (slaDeadline) {
+        const deadlineMs = new Date(slaDeadline).getTime();
+        if (!isNaN(deadlineMs)) {
+          const remainingMinutes = Math.round((deadlineMs - Date.now()) / 60_000);
+          if (remainingMinutes > 0) {
+            return `Dự kiến: ~${remainingMinutes} phút`;
+          }
+        }
+      }
+      return 'Bếp đang chế biến';
+    }
   }
 }
 
@@ -80,14 +90,14 @@ export function syncOrderResponseToBatches(
     return timeA - timeB;
   });
 
-  // Gom các items thành từng mẻ (Batch) dựa trên ngưỡng thời gian (trong vòng 90 giây coi như cùng 1 mẻ)
+  // Gom các items thành từng mẻ (Batch) dựa trên lượt gửi (trong vòng 3 giây cùng 1 request coi như cùng 1 mẻ)
   const itemGroups: CustomerOrderItemResponse[][] = [];
   let currentGroup: CustomerOrderItemResponse[] = [];
   let lastGroupTime = 0;
 
   for (const item of sortedItems) {
     const itemTime = item.createdAt ? new Date(item.createdAt).getTime() : 0;
-    if (currentGroup.length === 0 || Math.abs(itemTime - lastGroupTime) <= 90_000) {
+    if (currentGroup.length === 0 || Math.abs(itemTime - lastGroupTime) <= 3_000) {
       currentGroup.push(item);
     } else {
       itemGroups.push(currentGroup);
@@ -142,7 +152,7 @@ export function syncOrderResponseToBatches(
         unitPrice: Math.round(item.unitPrice || 0), // VND integer
         status: frontendStatus,
         cookingNote: item.notes || undefined,
-        etaText: getEtaText(frontendStatus),
+        etaText: getEtaText(frontendStatus, item.slaDeadline),
         expedited: false,
       };
     });

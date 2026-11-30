@@ -7,7 +7,6 @@ import { customerMenuService } from '@/services/customerMenuService';
 import { formatVND } from '@/lib/utils';
 import {
   FALLBACK_DISH_IMAGE,
-  triggerHaptic,
 } from '@/lib/customer-menu-data';
 import { CustomerHeader } from '@/components/customer/CustomerHeader';
 import { CustomerBottomNav } from '@/components/customer/CustomerBottomNav';
@@ -19,7 +18,6 @@ import {
   Sparkles,
   Clock,
   Flame,
-  BellRing,
   CheckCircle2,
   PlusCircle,
   Headphones,
@@ -46,7 +44,6 @@ export default function CustomerOrdersTrackingPage() {
     syncOrder,
     registerDishImages,
     clearPlacedBatches,
-    expeditePlacedItem,
     getTotalItemCount,
     getPlacedSubtotal,
     getPlacedItemCount,
@@ -409,40 +406,14 @@ export default function CustomerOrdersTrackingPage() {
                         </div>
                       </div>
 
-                      {/* Expedite Row for Waiting/Ready Item */}
-                      {isWaitingOrReady && (
-                        <div className="flex items-center justify-between gap-2 rounded-lg bg-[#fbf2f0] px-3 py-1.5">
-                          <span className="flex min-w-0 items-center gap-1.5 text-xs text-[#56423c]">
-                            <Flame className="h-3.5 w-3.5 shrink-0 text-[#9a401c]" />
-                            <span className="truncate">
-                              {item.cookingNote ||
-                                'Bếp đang tiếp nhận & chế biến nóng'}
-                            </span>
+                      {/* Status / Cooking Note for Item */}
+                      {(item.cookingNote || isWaitingOrReady) && (
+                        <div className="flex items-center gap-1.5 rounded-lg bg-[#fbf2f0] px-3 py-1.5 text-xs text-[#56423c]">
+                          <Flame className="h-3.5 w-3.5 shrink-0 text-[#9a401c]" />
+                          <span className="truncate">
+                            {item.cookingNote ||
+                              'Bếp đang tiếp nhận & chế biến nóng'}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              triggerHaptic(15);
-                              expeditePlacedItem(item.id);
-                            }}
-                            className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold transition-all ${
-                              item.expedited
-                                ? 'bg-[#00873a] text-white'
-                                : 'bg-[#efe6e4] hover:bg-[#e9e1df] text-[#9a401c]'
-                            }`}
-                          >
-                            {item.expedited ? (
-                              <>
-                                <Check className="h-3 w-3" />
-                                <span>Đã nhắc bếp</span>
-                              </>
-                            ) : (
-                              <>
-                                <BellRing className="h-3 w-3" />
-                                <span>Giục món</span>
-                              </>
-                            )}
-                          </button>
                         </div>
                       )}
                     </div>

@@ -36,13 +36,72 @@ describe('useCartStore - Quản lý giỏ hàng & Tính tiền nguyên VND', () 
     expect(useCartStore.getState().getTotalAmount()).toBe(150000);
   });
 
-  it('phải tính phụ thu modifier chính xác', () => {
+  it('phải tính đúng tổng tiền món theo giá portion và không tính gộp extraPrice tách rời', () => {
     const store = useCartStore.getState();
     store.addItem(MOCK_DISH, [
       { name: 'Topping', selected: 'Thịt bò thêm', extraPrice: 20000 },
     ]);
 
-    expect(useCartStore.getState().getTotalAmount()).toBe(95000);
+    // Tổng tiền giỏ hàng tính theo giá món (portion), phụ thu hiển thị dạng ghi chú
+    expect(useCartStore.getState().getTotalAmount()).toBe(75000);
+  });
+
+  it('phải giữ nguyên idempotencyKey khi retry sau lỗi và chỉ sinh mới khi giỏ thay đổi', () => {
+    const store = useCartStore.getState();
+    store.addItem(MOCK_DISH);
+
+    const key1 = store.getOrGenerateIdempotencyKey();
+    expect(key1).toBeTruthy();
+    // Gọi lại lần 2 khi chưa đổi giỏ phải giữ nguyên key
+    const key2 = store.getOrGenerateIdempotencyKey();
+    expect(key2).toBe(key1);
+
+    // Khi thêm món hoặc thay đổi số lượng, key phải được reset để sinh key mới
+    store.updateQuantity(MOCK_DISH.id, 1);
+    const key3 = store.getOrGenerateIdempotencyKey();
+    expect(key3).toBeTruthy();
+    expect(key3).not.toBe(key1);
+  });
+
+  it('phải gửi kèm allergyNote khi khách khai báo dị ứng', async () => {
+    const store = useCartStore.getState();
+    store.addItem(MOCK_DISH);
+    store.setTableAllergyNote('Dị ứng lạc/đậu phộng');
+
+    const mockOrderResponse = {
+      id: '00000000-0000-0000-0000-000000000088',
+      tableId: '00000000-0000-0000-0000-000000000001',
+      orderCode: 'ORD-888',
+      status: 'PLACED',
+      totalAmount: 75000,
+      createdAt: new Date().toISOString(),
+      items: [
+        {
+          id: 'placed-item-allergy',
+          dishId: MOCK_DISH.id,
+          dishNameSnapshot: MOCK_DISH.name,
+          quantity: 1,
+          unitPrice: 75000,
+          status: 'WAITING',
+          allergyNote: 'Dị ứng lạc/đậu phộng',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    };
+
+    const spy = vi.spyOn(customerMenuService, 'createOrder').mockResolvedValueOnce(mockOrderResponse);
+
+    await store.submitOrderToKitchen();
+
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        items: [
+          expect.objectContaining({
+            allergyNote: 'Dị ứng lạc/đậu phộng',
+          }),
+        ],
+      })
+    );
   });
 
   it('phải xóa sạch giỏ khi gọi clearCart', () => {

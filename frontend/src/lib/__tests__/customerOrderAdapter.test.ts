@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   mapBackendStatusToItemStatus,
   syncOrderResponseToBatches,
+  getEtaText,
 } from '../customerOrderAdapter';
 import type { CustomerOrderResponse } from '../../services/customerMenuService';
 import type { PlacedBatch } from '../customer-menu-data';
@@ -17,6 +18,23 @@ describe('customerOrderAdapter Test Suite', () => {
       expect(mapBackendStatusToItemStatus('REJECTED')).toBe('REJECTED');
       expect(mapBackendStatusToItemStatus(null)).toBe('WAITING');
       expect(mapBackendStatusToItemStatus('')).toBe('WAITING');
+    });
+  });
+
+  describe('getEtaText', () => {
+    it('hiển thị thông báo không bịa số phút khi không có slaDeadline', () => {
+      expect(getEtaText('WAITING')).toBe('Bếp đang chế biến');
+      expect(getEtaText('WAITING', null)).toBe('Bếp đang chế biến');
+    });
+
+    it('tính thời gian dự kiến từ slaDeadline khi có dữ liệu', () => {
+      const futureDeadline = new Date(Date.now() + 10 * 60_000).toISOString();
+      expect(getEtaText('WAITING', futureDeadline)).toBe('Dự kiến: ~10 phút');
+    });
+
+    it('hiển thị đúng trạng thái READY và SERVED', () => {
+      expect(getEtaText('READY')).toBe('Bếp nấu xong · Đang mang ra');
+      expect(getEtaText('SERVED')).toBe('Đã phục vụ tại bàn');
     });
   });
 
@@ -77,7 +95,7 @@ describe('customerOrderAdapter Test Suite', () => {
       expect(item.etaText).toContain('chế biến');
     });
 
-    it('gom nhóm các món cách nhau > 90s thành các mẻ khác nhau và đưa mẻ mới nhất lên đầu', () => {
+    it('gom nhóm các món theo lượt gửi (cách nhau > 3s) thành các mẻ riêng biệt', () => {
       const mockOrder: CustomerOrderResponse = {
         id: 'ord-multi',
         tableId: 'tbl-multi',
@@ -102,7 +120,7 @@ describe('customerOrderAdapter Test Suite', () => {
             quantity: 1,
             unitPrice: 200000,
             status: 'WAITING',
-            createdAt: '2026-11-30T10:15:00.000Z', // 15 phút sau
+            createdAt: '2026-11-30T10:01:00.000Z', // 60s sau (đợt gọi món tiếp theo)
           },
         ],
       };

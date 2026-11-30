@@ -4,6 +4,7 @@ import { persist, createJSONStorage, type StateStorage } from 'zustand/middlewar
 import type { Dish, CartItem } from '../types';
 import type { PlacedBatch } from '../lib/customer-menu-data';
 import { syncOrderResponseToBatches } from '../lib/customerOrderAdapter';
+import { generateIdempotencyKey } from '../lib/utils';
 import {
   customerMenuService,
   type CustomerOrderResponse,
@@ -66,7 +67,9 @@ interface CartState {
   activeOrderTotal: number | null;
   items: CartItem[];
   customerNotes: string;
+  tableAllergyNote: string;
   placedBatches: PlacedBatch[];
+  currentIdempotencyKey: string | null;
   lastIdempotencyKey: string | null;
   hasMemberPromo: boolean;
   lastPaymentMethod: CustomerPaymentMethod;
@@ -91,11 +94,13 @@ interface CartState {
   updateQuantity: (lineIdOrDishId: string, delta: number) => void;
   updateItemNote: (lineIdOrDishId: string, note: string) => void;
   setNotes: (notes: string) => void;
+  setTableAllergyNote: (note: string) => void;
+  getOrGenerateIdempotencyKey: () => string;
   setHasMemberPromo: (enabled: boolean) => void;
   recordPayment: (method: CustomerPaymentMethod, total: number) => void;
   clearCart: () => void;
   clearPlacedBatches: () => void;
-  submitOrderToKitchen: (idempotencyKey: string) => Promise<CustomerOrderResponse | null>;
+  submitOrderToKitchen: (idempotencyKey?: string) => Promise<CustomerOrderResponse | null>;
   expeditePlacedItem: (itemId: string) => void;
   getTotalAmount: () => number; // VND integer
   getTotalItemCount: () => number;
@@ -123,7 +128,9 @@ export const useCartStore = create<CartState>()(
       activeOrderTotal: null,
       items: [],
       customerNotes: '',
+      tableAllergyNote: '',
       placedBatches: [],
+      currentIdempotencyKey: null,
       lastIdempotencyKey: null,
       hasMemberPromo: false,
       lastPaymentMethod: 'vietqr',
@@ -208,11 +215,12 @@ export const useCartStore = create<CartState>()(
               quantity: updated[existingIndex].quantity + quantity,
               note: note || updated[existingIndex].note,
             };
-            return { items: updated, dishImageMap: updatedImageMap };
+            return { items: updated, dishImageMap: updatedImageMap, currentIdempotencyKey: null };
           }
 
           return {
             dishImageMap: updatedImageMap,
+            currentIdempotencyKey: null,
             items: [
               ...state.items,
               { dish, quantity, selectedModifiers, note },
@@ -223,6 +231,7 @@ export const useCartStore = create<CartState>()(
 
       removeItem: (lineIdOrDishId) => {
         set((state) => ({
+          currentIdempotencyKey: null,
           items: state.items.filter(
             (item) => !matchesTargetLine(item, lineIdOrDishId)
           ),
@@ -260,12 +269,13 @@ export const useCartStore = create<CartState>()(
             })
             .filter(Boolean) as CartItem[];
 
-          return { items: updated };
+          return { items: updated, currentIdempotencyKey: null };
         });
       },
 
       updateItemNote: (lineIdOrDishId, note) => {
         set((state) => ({
+          currentIdempotencyKey: null,
           items: state.items.map((item) =>
             matchesTargetLine(item, lineIdOrDishId) ? { ...item, note } : item
           ),
@@ -274,12 +284,24 @@ export const useCartStore = create<CartState>()(
 
       setNotes: (notes) => set({ customerNotes: notes }),
 
+      setTableAllergyNote: (note) => set({ tableAllergyNote: note }),
+
+      getOrGenerateIdempotencyKey: () => {
+        const state = get();
+        if (state.currentIdempotencyKey) {
+          return state.currentIdempotencyKey;
+        }
+        const newKey = generateIdempotencyKey();
+        set({ currentIdempotencyKey: newKey });
+        return newKey;
+      },
+
       setHasMemberPromo: (enabled) => set({ hasMemberPromo: enabled }),
 
       recordPayment: (method, total) =>
         set({ lastPaymentMethod: method, lastPaidTotal: total }),
 
-      clearCart: () => set({ items: [], customerNotes: '' }),
+      clearCart: () => set({ items: [], customerNotes: '', tableAllergyNote: '', currentIdempotencyKey: null }),
 
       clearPlacedBatches: () =>
         set({
@@ -287,16 +309,23 @@ export const useCartStore = create<CartState>()(
           activeOrderId: null,
           activeOrderCode: null,
           activeOrderTotal: null,
+          currentIdempotencyKey: null,
           lastIdempotencyKey: null,
           hasMemberPromo: false,
           lastPaymentMethod: 'vietqr',
           lastPaidTotal: 0,
         }),
 
-      submitOrderToKitchen: async (idempotencyKey: string) => {
+      submitOrderToKitchen: async (idempotencyKey?: string) => {
         const state = get();
+        const keyToUse =
+          idempotencyKey || state.currentIdempotencyKey || generateIdempotencyKey();
+        if (!state.currentIdempotencyKey) {
+          set({ currentIdempotencyKey: keyToUse });
+        }
+
         if (state.items.length === 0) {
-          set({ lastIdempotencyKey: idempotencyKey });
+          set({ lastIdempotencyKey: keyToUse });
           return null;
         }
 
@@ -311,7 +340,7 @@ export const useCartStore = create<CartState>()(
             dishId: cartItem.dish.id,
             quantity: cartItem.quantity,
             notes: fullNotes || null,
-            allergyNote: null,
+            allergyNote: state.tableAllergyNote.trim() || null,
           };
         });
 
@@ -319,7 +348,7 @@ export const useCartStore = create<CartState>()(
           tableId: state.tableId || '',
           items: reqItems,
           customerNotes: state.customerNotes || null,
-          idempotencyKey,
+          idempotencyKey: keyToUse,
         };
 
         const order = await customerMenuService.createOrder(req);
@@ -335,9 +364,11 @@ export const useCartStore = create<CartState>()(
           activeOrderCode: order.orderCode,
           activeOrderTotal: order.totalAmount,
           placedBatches: updatedBatches,
-          lastIdempotencyKey: idempotencyKey,
+          lastIdempotencyKey: keyToUse,
+          currentIdempotencyKey: null,
           items: [],
           customerNotes: '',
+          tableAllergyNote: '',
         });
 
         return order;
@@ -356,13 +387,7 @@ export const useCartStore = create<CartState>()(
 
       getTotalAmount: () => {
         const { items } = get();
-        return items.reduce((sum, item) => {
-          const modifierExtra = item.selectedModifiers.reduce(
-            (acc, m) => acc + m.extraPrice,
-            0
-          );
-          return sum + (item.dish.price + modifierExtra) * item.quantity;
-        }, 0);
+        return items.reduce((sum, item) => sum + item.dish.price * item.quantity, 0);
       },
 
       getTotalItemCount: () => {
@@ -409,7 +434,9 @@ export const useCartStore = create<CartState>()(
         tableToken: state.tableToken,
         items: state.items,
         customerNotes: state.customerNotes,
+        tableAllergyNote: state.tableAllergyNote,
         placedBatches: state.placedBatches,
+        currentIdempotencyKey: state.currentIdempotencyKey,
         lastIdempotencyKey: state.lastIdempotencyKey,
         hasMemberPromo: state.hasMemberPromo,
         lastPaymentMethod: state.lastPaymentMethod,

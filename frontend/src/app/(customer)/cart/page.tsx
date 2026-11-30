@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCartStore, getCartLineId } from '@/stores/useCartStore';
-import { formatVND, generateIdempotencyKey } from '@/lib/utils';
+import { formatVND } from '@/lib/utils';
 import {
   FALLBACK_DISH_IMAGE,
   triggerHaptic,
@@ -58,10 +58,13 @@ export default function CustomerCartPage() {
     tableNumber,
     items,
     customerNotes,
+    tableAllergyNote,
     updateQuantity,
     removeItem,
     updateItemNote,
     setNotes,
+    setTableAllergyNote,
+    getOrGenerateIdempotencyKey,
     submitOrderToKitchen,
     getTotalAmount,
     getTotalItemCount,
@@ -87,7 +90,7 @@ export default function CustomerCartPage() {
     setIsSubmitting(true);
     setErrorMessage(null);
     setErrorType(null);
-    const idempotencyKey = generateIdempotencyKey();
+    const idempotencyKey = getOrGenerateIdempotencyKey();
 
     try {
       await submitOrderToKitchen(idempotencyKey);
@@ -101,23 +104,24 @@ export default function CustomerCartPage() {
       setIsSubmitting(false);
       const apiErr = err as { status?: number; message?: string; code?: string };
       const rawMessage = apiErr.message || '';
+      const errorCode = (apiErr.code || '').toUpperCase();
 
       if (
+        errorCode === 'DISH_SOLD_OUT' ||
+        errorCode === 'DISH_NO_PORTION' ||
+        errorCode === 'INVALID_PORTION' ||
         rawMessage.toLowerCase().includes('portion') ||
-        rawMessage.toLowerCase().includes('cài đặt menu')
+        rawMessage.toLowerCase().includes('hết')
       ) {
         // Chuyển ngữ thông báo kỹ thuật nội bộ sang thông điệp F&B lịch sự
         setErrorType('sold_out');
         setErrorMessage(
-          'Món ăn này hiện tại bếp tạm thời chưa thể tiếp nhận chế biến. Quý khách vui lòng đổi món khác hoặc liên hệ nhân viên phục vụ để được hỗ trợ.'
+          errorCode === 'DISH_SOLD_OUT'
+            ? rawMessage || 'Món ăn tạm thời hết hàng'
+            : 'Món ăn này hiện tại bếp tạm thời chưa thể tiếp nhận chế biến. Quý khách vui lòng đổi món khác hoặc liên hệ nhân viên phục vụ để được hỗ trợ.'
         );
       } else if (
-        (apiErr.status === 400 && rawMessage.toLowerCase().includes('hết')) ||
-        apiErr.code === 'DISH_SOLD_OUT'
-      ) {
-        setErrorType('sold_out');
-        setErrorMessage(rawMessage || 'Món ăn tạm thời hết hàng');
-      } else if (
+        errorCode === 'TABLE_LOCKED' ||
         apiErr.status === 403 ||
         apiErr.status === 409 ||
         rawMessage.toLowerCase().includes('dọn dẹp')
@@ -276,11 +280,7 @@ export default function CustomerCartPage() {
                 item.dish.id,
                 item.selectedModifiers
               );
-              const modifierExtra = item.selectedModifiers.reduce(
-                (acc, m) => acc + m.extraPrice,
-                0
-              );
-              const unitPrice = item.dish.price + modifierExtra;
+              const unitPrice = item.dish.price;
               const lineTotal = unitPrice * item.quantity;
               const isEditingThisNote = editingNoteLineId === lineId;
 
@@ -329,7 +329,11 @@ export default function CustomerCartPage() {
                       {item.selectedModifiers.length > 0 && (
                         <p className="mt-1 text-[11px] text-[#56423c]">
                           {item.selectedModifiers
-                            .map((m) => m.selected)
+                            .map((m) =>
+                              m.extraPrice > 0
+                                ? `${m.selected} (+${formatVND(m.extraPrice)})`
+                                : m.selected
+                            )
                             .join(' • ')}
                         </p>
                       )}
@@ -405,6 +409,28 @@ export default function CustomerCartPage() {
             })}
           </div>
         )}
+
+        {/* Food Allergy Alert Section (B2 KDS) */}
+        <div className="rounded-xl bg-white p-3.5 shadow-2xs border border-[#dcc1b8]/40 space-y-2">
+          <div className="flex items-center justify-between">
+            <label
+              htmlFor="table-allergy-note"
+              className="flex items-center gap-1.5 text-xs font-bold text-[#ba1a1a]"
+            >
+              <AlertCircle className="h-4 w-4 text-[#ba1a1a]" />
+              <span>Cảnh báo dị ứng thực phẩm (Bếp &amp; KDS chú ý)</span>
+            </label>
+            <span className="text-[11px] text-[#615e5b]">Tùy chọn</span>
+          </div>
+          <input
+            id="table-allergy-note"
+            type="text"
+            value={tableAllergyNote}
+            onChange={(e) => setTableAllergyNote(e.target.value)}
+            placeholder="VD: Dị ứng đậu phộng/lạc, hải sản, không ăn cay, kiêng mì chính..."
+            className="w-full rounded-lg bg-[#f5ecea] p-2.5 text-xs text-[#1e1b1a] placeholder:text-[#615e5b] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#ba1a1a]"
+          />
+        </div>
 
         {/* General Table Note Section */}
         <div className="rounded-xl bg-white p-3.5 shadow-2xs border border-[#dcc1b8]/40 space-y-2">
