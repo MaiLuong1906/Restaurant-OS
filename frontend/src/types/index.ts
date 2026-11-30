@@ -300,7 +300,7 @@ export interface CashierInvoiceItem {
   name: string;
   qty: number;
   unitPrice: number; // VND integer
-  status: 'WAITING' | 'READY' | 'SERVED';
+  status: 'WAITING' | 'READY' | 'SERVED' | 'REJECTED';
   note?: string;
 }
 
@@ -526,6 +526,14 @@ export interface YieldAndMax {
   maxPortions: number;
 }
 
+export interface PrepBatch {
+  id: string;
+  dishId: string;
+  dishName: string;
+  portions: number;
+  createdAt: string;
+}
+
 export interface StockCountSnapshot {
   dishId: string;
   dishName: string;
@@ -541,6 +549,27 @@ export interface RecordStockCountResult {
   totalDishes: number;
   discrepanciesCount: number;
   items: StockCountSnapshot[];
+}
+
+export interface StockCountItemInput {
+  itemId: string;
+  actualPortions: number;
+  reason?: string;
+}
+
+export interface StockCountSessionItem {
+  itemId: string;
+  theoreticalPortions: number;
+  actualPortions: number;
+  variance: number;
+  reason?: string | null;
+}
+
+export interface StockCountSession {
+  id: string;
+  countedAt: string;
+  countedBy: string;
+  items: StockCountSessionItem[];
 }
 
 export interface WasteLogEntry {

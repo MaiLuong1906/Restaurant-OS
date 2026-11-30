@@ -4,15 +4,23 @@ import React, { useEffect, useState, useMemo, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { stockService, calculateYieldAndMax } from '../../../../../lib/stockService';
-import { StockItemWithStatus } from '../../../../../types';
-import { validatePrepQuantity, getPortionDisplay, stockStatusLabel } from '../stock-helpers';
+import { PrepBatch, StockItemWithStatus } from '../../../../../types';
+import {
+  validatePrepQuantity,
+  getPortionDisplay,
+  stockStatusLabel,
+  buildStockHref,
+} from '../stock-helpers';
 
 function StockPrepContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialDishId = searchParams.get('dishId');
+  const fromParam = searchParams.get('from');
+  const stockBackHref = buildStockHref('/kds/stock', fromParam);
 
   const [items, setItems] = useState<StockItemWithStatus[]>([]);
+  const [prepBatches, setPrepBatches] = useState<PrepBatch[]>([]);
   const [selectedId, setSelectedId] = useState<string>('');
   const [loading, setLoading] = useState(true);
 
@@ -27,11 +35,14 @@ function StockPrepContent() {
 
   useEffect(() => {
     let active = true;
-    stockService
-      .getStockItems()
-      .then((data: StockItemWithStatus[]) => {
+    Promise.all([
+      stockService.getStockItems(),
+      stockService.getPrepBatches().catch(() => [] as PrepBatch[]),
+    ])
+      .then(([data, batches]) => {
         if (!active) return;
         setItems(data);
+        setPrepBatches(batches);
         if (data.length > 0) {
           const match = initialDishId && data.find((d: StockItemWithStatus) => d.id === initialDishId);
           const defaultItem = match || data[0];
@@ -115,7 +126,7 @@ function StockPrepContent() {
 
       setSuccessMsg(`Đã nhập thêm ${addQuantity} phần cho món "${selectedDish.name}" thành công!`);
       setTimeout(() => {
-        router.push('/kds/stock');
+        router.push(stockBackHref);
       }, 1000);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Lỗi khi nhập thêm phần';
@@ -135,7 +146,7 @@ function StockPrepContent() {
       {/* Header */}
       <div className="flex items-center gap-3 pb-4 mb-6 border-b border-[#E9E4DC]">
         <Link
-          href="/kds/stock"
+          href={stockBackHref}
           className="min-h-[48px] min-w-[48px] px-3.5 py-2 rounded-[8px] bg-[#FFFFFF] hover:bg-[#F6F4F0] active:scale-95 text-[#2B2118] transition-colors border border-[#E9E4DC] flex items-center justify-center font-bold text-sm shadow-[0_1px_3px_rgba(0,0,0,0.08)]"
           aria-label="Quay lại Tồn kho"
         >
@@ -456,6 +467,33 @@ function StockPrepContent() {
                 {submitting ? 'Đang lưu vào kho...' : 'Xác nhận nhập phần'}
               </button>
             </form>
+          )}
+
+          {/* Danh sách mẻ sơ chế trong ca */}
+          {prepBatches.length > 0 && (
+            <div className="bg-[#FFFFFF] border border-[#E9E4DC] rounded-[8px] p-4 md:p-5 shadow-[0_1px_3px_rgba(0,0,0,0.08)]">
+              <h2 className="text-base font-bold text-[#141210] mb-3">
+                Mẻ sơ chế trong ca ({prepBatches.length})
+              </h2>
+              <div className="divide-y divide-[#E9E4DC]">
+                {prepBatches.map((batch) => (
+                  <div key={batch.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
+                    <div>
+                      <p className="font-semibold text-[#141210]">{batch.dishName}</p>
+                      <p className="text-xs text-[#7A6A58]">
+                        {new Date(batch.createdAt).toLocaleTimeString('vi-VN', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </p>
+                    </div>
+                    <span className="font-extrabold text-[#5F7F5E] tabular-nums">
+                      +{batch.portions} phần
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       )}

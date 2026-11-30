@@ -1,30 +1,31 @@
 'use client';
 
-import React, { useEffect, useState, useMemo, useTransition } from 'react';
+import React, { useEffect, useState, useMemo, useTransition, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { stockService, calculateYieldAndMax } from '../../../../lib/stockService';
 import { StockItemWithStatus } from '../../../../types';
 import {
   groupStockItems,
   getPortionDisplay,
   stockStatusLabel,
-  resolveStockBackAction,
+  resolveStockBackTarget,
+  buildStockHref,
 } from './stock-helpers';
 
-export default function StockOverviewPage() {
+function StockOverviewContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const fromParam = searchParams.get('from');
   const [, startTransition] = useTransition();
 
   const handleBack = () => {
     const historyLength = typeof window !== 'undefined' ? window.history.length : 0;
-    const referrer = typeof document !== 'undefined' ? document.referrer : '';
-    const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-    const action = resolveStockBackAction({ historyLength, referrer, currentOrigin });
-    if (action === 'back') {
-      router.back();
+    const target = resolveStockBackTarget({ from: fromParam, historyLength });
+    if (target.type === 'push') {
+      router.push(target.href);
     } else {
-      router.push('/chef');
+      router.back();
     }
   };
 
@@ -174,7 +175,9 @@ export default function StockOverviewPage() {
           {isOut ? (
             <button
               type="button"
-              onClick={() => router.push(`/kds/stock/prep?dishId=${item.id}`)}
+              onClick={() =>
+                router.push(buildStockHref('/kds/stock/prep', fromParam, { dishId: item.id }))
+              }
               className="min-h-[48px] px-4 py-2.5 rounded-[8px] bg-[#8C1D2C] hover:bg-[#6F1623] active:scale-95 text-[#FFFFFF] font-bold text-sm transition-all shadow-sm"
             >
               Mở bán lại
@@ -183,7 +186,9 @@ export default function StockOverviewPage() {
             <>
               <button
                 type="button"
-                onClick={() => router.push(`/kds/stock/prep?dishId=${item.id}`)}
+                onClick={() =>
+                  router.push(buildStockHref('/kds/stock/prep', fromParam, { dishId: item.id }))
+                }
                 className="min-h-[48px] px-4 py-2.5 rounded-[8px] bg-[#8C1D2C] hover:bg-[#6F1623] active:scale-95 text-[#FFFFFF] font-bold text-sm transition-all shadow-sm"
               >
                 Nhập thêm phần
@@ -238,7 +243,7 @@ export default function StockOverviewPage() {
           type="button"
           onClick={() => {
             startTransition(() => {
-              router.push('/kds/stock/count');
+              router.push(buildStockHref('/kds/stock/count', fromParam));
             });
           }}
           className="hidden md:flex min-h-[48px] px-5 py-2.5 rounded-[8px] bg-[#8C1D2C] hover:bg-[#6F1623] active:scale-95 text-[#FFFFFF] font-bold text-sm transition-all items-center gap-2 shadow-sm"
@@ -253,7 +258,7 @@ export default function StockOverviewPage() {
           type="button"
           onClick={() => {
             startTransition(() => {
-              router.push('/kds/stock/count');
+              router.push(buildStockHref('/kds/stock/count', fromParam));
             });
           }}
           className="w-full min-h-[48px] py-3 px-4 rounded-[8px] bg-[#8C1D2C] hover:bg-[#6F1623] active:scale-95 text-[#FFFFFF] font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-sm"
@@ -364,5 +369,19 @@ export default function StockOverviewPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function StockOverviewPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#F6F4F0] text-[#7A6A58] p-6 flex items-center justify-center text-sm">
+          Đang tải dữ liệu kho bếp...
+        </div>
+      }
+    >
+      <StockOverviewContent />
+    </Suspense>
   );
 }
