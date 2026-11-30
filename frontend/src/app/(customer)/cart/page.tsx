@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCartStore, getCartLineId } from '@/stores/useCartStore';
-import { formatVND, generateIdempotencyKey } from '@/lib/utils';
+import { formatVND } from '@/lib/utils';
 import {
   FALLBACK_DISH_IMAGE,
   triggerHaptic,
@@ -24,10 +24,12 @@ import {
   RefreshCw,
   Coffee,
   Leaf,
+  AlertCircle,
 } from 'lucide-react';
 
 export default function CustomerCartPage() {
   const router = useRouter();
+  const [isMounted, setIsMounted] = useState(false);
   const [editingNoteLineId, setEditingNoteLineId] = useState<string | null>(
     null
   );
@@ -35,11 +37,16 @@ export default function CustomerCartPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmittedSuccess, setIsSubmittedSuccess] = useState(false);
   const [isCallStaffOpen, setIsCallStaffOpen] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorType, setErrorType] = useState<
+    'sold_out' | 'table_locked' | 'general' | null
+  >(null);
 
   const submitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    setIsMounted(true);
     return () => {
       if (submitTimerRef.current) clearTimeout(submitTimerRef.current);
       if (navTimerRef.current) clearTimeout(navTimerRef.current);
@@ -47,41 +54,112 @@ export default function CustomerCartPage() {
   }, []);
 
   const {
+    tableId,
     tableNumber,
     items,
     customerNotes,
+    tableAllergyNote,
     updateQuantity,
     removeItem,
     updateItemNote,
     setNotes,
+    setTableAllergyNote,
+    getOrGenerateIdempotencyKey,
     submitOrderToKitchen,
     getTotalAmount,
     getTotalItemCount,
     getPlacedItemCount,
   } = useCartStore();
 
-  const displayTable = tableNumber || 'Bàn 04';
+  const displayTable = tableNumber || 'Bàn chưa chọn';
   const cartCount = getTotalItemCount();
   const cartTotal = getTotalAmount();
   const placedCount = getPlacedItemCount();
 
-  const handleSubmitKitchen = () => {
+  const handleSubmitKitchen = async () => {
     if (items.length === 0 || isSubmitting) return;
+    if (!tableId) {
+      triggerHaptic(20);
+      setErrorType('table_locked');
+      setErrorMessage(
+        'Quý khách chưa quét mã QR bàn ăn. Vui lòng quét mã QR tại bàn để gửi đơn xuống bếp.'
+      );
+      return;
+    }
     triggerHaptic(25);
     setIsSubmitting(true);
-    const idempotencyKey = generateIdempotencyKey();
+    setErrorMessage(null);
+    setErrorType(null);
+    const idempotencyKey = getOrGenerateIdempotencyKey();
 
-    if (submitTimerRef.current) clearTimeout(submitTimerRef.current);
-    submitTimerRef.current = setTimeout(() => {
-      submitOrderToKitchen(idempotencyKey);
+    try {
+      await submitOrderToKitchen(idempotencyKey);
       setIsSubmitting(false);
       setIsSubmittedSuccess(true);
       if (navTimerRef.current) clearTimeout(navTimerRef.current);
       navTimerRef.current = setTimeout(() => {
         router.push('/orders');
       }, 850);
-    }, 700);
+    } catch (err: unknown) {
+      setIsSubmitting(false);
+      const apiErr = err as { status?: number; message?: string; code?: string };
+      const rawMessage = apiErr.message || '';
+      const errorCode = (apiErr.code || '').toUpperCase();
+
+      if (
+        errorCode === 'DISH_SOLD_OUT' ||
+        errorCode === 'DISH_NO_PORTION' ||
+        errorCode === 'INVALID_PORTION' ||
+        rawMessage.toLowerCase().includes('portion') ||
+        rawMessage.toLowerCase().includes('hết')
+      ) {
+        // Chuyển ngữ thông báo kỹ thuật nội bộ sang thông điệp F&B lịch sự
+        setErrorType('sold_out');
+        setErrorMessage(
+          errorCode === 'DISH_SOLD_OUT'
+            ? rawMessage || 'Món ăn tạm thời hết hàng'
+            : 'Món ăn này hiện tại bếp tạm thời chưa thể tiếp nhận chế biến. Quý khách vui lòng đổi món khác hoặc liên hệ nhân viên phục vụ để được hỗ trợ.'
+        );
+      } else if (
+        errorCode === 'TABLE_LOCKED' ||
+        apiErr.status === 403 ||
+        apiErr.status === 409 ||
+        rawMessage.toLowerCase().includes('dọn dẹp')
+      ) {
+        setErrorType('table_locked');
+        setErrorMessage(
+          rawMessage.toLowerCase().includes('dọn dẹp')
+            ? 'Bàn này đang được nhân viên chuẩn bị hoặc dọn dẹp. Quý khách vui lòng liên hệ nhân viên để được sắp xếp bàn.'
+            : rawMessage || 'Bàn hiện không thể nhận thêm đơn.'
+        );
+      } else {
+        setErrorType('general');
+        setErrorMessage(
+          rawMessage || 'Không thể gửi đơn xuống bếp. Vui lòng thử lại.'
+        );
+      }
+    }
   };
+
+  if (!isMounted) {
+    return (
+      <div className="min-h-screen bg-[#fff8f6] text-[#1e1b1a] pb-28">
+        <CustomerHeader
+          title="Giỏ Hàng"
+          subtitle="Đơn tạm tính tại bàn"
+          tableNumber="Bàn ăn"
+          showBack
+        />
+        <main className="mx-auto w-full max-w-md px-4 pt-4 space-y-4">
+          <div className="rounded-2xl bg-white p-8 text-center shadow-2xs border border-[#dcc1b8]/40 animate-pulse space-y-3">
+            <div className="mx-auto h-12 w-12 rounded-full bg-[#f5ecea]" />
+            <div className="h-4 w-40 mx-auto rounded bg-[#f5ecea]" />
+          </div>
+        </main>
+        <CustomerBottomNav activeTab="cart" cartCount={0} ordersCount={0} />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#fff8f6] text-[#1e1b1a] pb-28">
@@ -114,6 +192,57 @@ export default function CustomerCartPage() {
             {cartCount} món
           </span>
         </div>
+
+        {/* Error Alert UX: AC-07 */}
+        {errorMessage && (
+          <div
+            className={`rounded-xl p-3.5 shadow-2xs border space-y-1.5 transition-all ${
+              errorType === 'sold_out'
+                ? 'bg-[#fff0eb] border-[#ffb4a2] text-[#3e1308]'
+                : errorType === 'table_locked'
+                ? 'bg-[#fff5e6] border-[#ffd599] text-[#4d2c00]'
+                : 'bg-[#ffebee] border-[#ffcdd2] text-[#4c0505]'
+            }`}
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertCircle
+                className={`h-5 w-5 shrink-0 mt-0.5 ${
+                  errorType === 'sold_out'
+                    ? 'text-[#ba5831]'
+                    : errorType === 'table_locked'
+                    ? 'text-[#d97706]'
+                    : 'text-[#d32f2f]'
+                }`}
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold">
+                  {errorType === 'sold_out'
+                    ? 'Món Ăn Tạm Hết Hàng'
+                    : errorType === 'table_locked'
+                    ? 'Bàn Không Thể Nhận Đơn'
+                    : 'Gửi Bếp Chưa Thành Công'}
+                </p>
+                <p className="text-xs leading-relaxed mt-0.5">
+                  {errorMessage}
+                </p>
+                {errorType === 'sold_out' && (
+                  <p className="mt-1 text-[11px] text-[#89442a]">
+                    Các món còn lại trong giỏ hàng vẫn được giữ nguyên. Quý khách vui lòng xóa món bị hết để tiếp tục gửi bếp.
+                  </p>
+                )}
+                {errorType === 'table_locked' && (
+                  <button
+                    type="button"
+                    onClick={() => setIsCallStaffOpen(true)}
+                    className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-[#d97706] px-3 py-1 text-[11px] font-bold text-white shadow-xs active:scale-95 transition-transform"
+                  >
+                    Gọi Nhân Viên Hỗ Trợ
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Cart Items List */}
         {items.length === 0 ? (
@@ -151,11 +280,7 @@ export default function CustomerCartPage() {
                 item.dish.id,
                 item.selectedModifiers
               );
-              const modifierExtra = item.selectedModifiers.reduce(
-                (acc, m) => acc + m.extraPrice,
-                0
-              );
-              const unitPrice = item.dish.price + modifierExtra;
+              const unitPrice = item.dish.price;
               const lineTotal = unitPrice * item.quantity;
               const isEditingThisNote = editingNoteLineId === lineId;
 
@@ -204,7 +329,11 @@ export default function CustomerCartPage() {
                       {item.selectedModifiers.length > 0 && (
                         <p className="mt-1 text-[11px] text-[#56423c]">
                           {item.selectedModifiers
-                            .map((m) => m.selected)
+                            .map((m) =>
+                              m.extraPrice > 0
+                                ? `${m.selected} (+${formatVND(m.extraPrice)})`
+                                : m.selected
+                            )
                             .join(' • ')}
                         </p>
                       )}
@@ -280,6 +409,28 @@ export default function CustomerCartPage() {
             })}
           </div>
         )}
+
+        {/* Food Allergy Alert Section (B2 KDS) */}
+        <div className="rounded-xl bg-white p-3.5 shadow-2xs border border-[#dcc1b8]/40 space-y-2">
+          <div className="flex items-center justify-between">
+            <label
+              htmlFor="table-allergy-note"
+              className="flex items-center gap-1.5 text-xs font-bold text-[#ba1a1a]"
+            >
+              <AlertCircle className="h-4 w-4 text-[#ba1a1a]" />
+              <span>Cảnh báo dị ứng thực phẩm (Bếp &amp; KDS chú ý)</span>
+            </label>
+            <span className="text-[11px] text-[#615e5b]">Tùy chọn</span>
+          </div>
+          <input
+            id="table-allergy-note"
+            type="text"
+            value={tableAllergyNote}
+            onChange={(e) => setTableAllergyNote(e.target.value)}
+            placeholder="VD: Dị ứng đậu phộng/lạc, hải sản, không ăn cay, kiêng mì chính..."
+            className="w-full rounded-lg bg-[#f5ecea] p-2.5 text-xs text-[#1e1b1a] placeholder:text-[#615e5b] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#ba1a1a]"
+          />
+        </div>
 
         {/* General Table Note Section */}
         <div className="rounded-xl bg-white p-3.5 shadow-2xs border border-[#dcc1b8]/40 space-y-2">

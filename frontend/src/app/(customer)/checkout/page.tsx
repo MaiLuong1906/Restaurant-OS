@@ -47,6 +47,8 @@ export default function CustomerCheckoutPage() {
 
   const {
     tableNumber,
+    activeOrderCode,
+    activeOrderTotal,
     placedBatches,
     hasMemberPromo,
     setHasMemberPromo,
@@ -55,8 +57,8 @@ export default function CustomerCheckoutPage() {
     getPlacedItemCount,
   } = useCartStore();
 
-  const displayTable = tableNumber || 'Bàn 04';
-  const rawSubtotal = getPlacedSubtotal();
+  const displayTable = tableNumber || 'Bàn chưa chọn';
+  const rawSubtotal = activeOrderTotal ?? getPlacedSubtotal();
   const totalPortions = getPlacedItemCount();
 
   const allPlacedItems = placedBatches.flatMap((b) => b.items);
@@ -120,15 +122,15 @@ export default function CustomerCheckoutPage() {
                 </span>
               </div>
               <h2 className="font-display text-xl font-bold text-[#1e1b1a]">
-                {displayTable} • Tầng 1
+                {displayTable}
               </h2>
               <p className="text-xs text-[#56423c]">
-                Tầng 1 (Khu Tràng Tiền)
+                Khu vực phục vụ ẩm thực Phố Cổ
               </p>
             </div>
             <div className="flex flex-col items-end shrink-0">
               <span className="rounded bg-[#e7e1dd] px-2 py-0.5 text-[11px] font-bold text-[#676461]">
-                #HD-202410-04
+                {activeOrderCode ? `#${activeOrderCode}` : '#HD-TẠM-TÍNH'}
               </span>
               <span className="mt-1 flex items-center gap-1 text-xs text-[#56423c]">
                 <Clock className="h-3.5 w-3.5" />

@@ -30,8 +30,13 @@ public final class OrderDtos {
             String dishId,           // UUID của món
             int quantity,            // >= 1
             String notes,            // nullable – ghi chú riêng cho món
-            String allergyNote       // nullable
-    ) {}
+            String allergyNote,      // nullable
+            String portionId         // nullable – kích cỡ phần ăn (nếu có)
+    ) {
+        public OrderItemRequest(String dishId, int quantity, String notes, String allergyNote) {
+            this(dishId, quantity, notes, allergyNote, null);
+        }
+    }
 
     // ─── Response ────────────────────────────────────────────────────────────
 
@@ -60,8 +65,27 @@ public final class OrderDtos {
             String allergyNote,
             Instant createdAt,
             Instant slaDeadline,
-            Instant updatedAt
-    ) {}
+            Instant updatedAt,
+            String imageUrl
+    ) {
+        public OrderItemResponse(
+                UUID id,
+                UUID dishId,
+                String dishNameSnapshot,
+                UUID portionId,
+                String portionNameSnapshot,
+                int quantity,
+                Long unitPrice,
+                String status,
+                String notes,
+                String allergyNote,
+                Instant createdAt,
+                Instant slaDeadline,
+                Instant updatedAt
+        ) {
+            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, null);
+        }
+    }
 
     // ─── Table Request / Response ─────────────────────────────────────────────
 
