@@ -129,6 +129,9 @@ public class SecurityConfig {
                         // 12. Kho nguyên vật liệu: chỉ xem tồn kho
                         .requestMatchers(HttpMethod.GET, "/api/v1/inventory/**").hasAuthority("INVENTORY:STOCK:VIEW")
 
+                        // 13. Nghiệp vụ Thu ngân POS (Gộp bàn / Tách bàn, Thanh toán & Ca thu ngân - kết hợp @PreAuthorize chi tiết theo từng method)
+                        .requestMatchers("/api/v1/pos/**").authenticated()
+
                         // Mọi endpoint nghiệp vụ còn lại bắt buộc phải xác thực Token
                         .anyRequest().authenticated());
 

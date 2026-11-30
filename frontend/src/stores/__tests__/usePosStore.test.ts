@@ -504,5 +504,108 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
 
     spy.mockRestore();
   });
+
+  it('UC_CASH_03: syncWithBackend phải đồng bộ nhóm bàn gộp từ Backend và mergeTables/splitMergedTables phải hoàn tác khi API lỗi', async () => {
+    const masterUuid = '44444444-4444-4444-8444-444444444444';
+    const memberUuid = '66666666-6666-4666-8666-666666666666';
+
+    const spy = vi.spyOn(apiClient, 'fetchApi').mockImplementation(async (endpoint: string) => {
+      if (endpoint === '/tables') {
+        return [
+          {
+            id: masterUuid,
+            tableNumber: 'Bàn 04',
+            capacity: 6,
+            status: 'SERVING',
+            currentOrderId: 'ord-04',
+            zoneName: 'Tầng 1 - Sảnh Chính',
+            mergedIntoTableId: null,
+            mergedIntoTableNumber: null,
+            mergedMemberTables: [
+              {
+                tableId: memberUuid,
+                tableNumber: 'Bàn 06',
+                capacity: 4,
+                originalStatus: 'SERVING',
+              },
+            ],
+          },
+          {
+            id: memberUuid,
+            tableNumber: 'Bàn 06',
+            capacity: 4,
+            status: 'SERVING',
+            currentOrderId: 'ord-06',
+            zoneName: 'Tầng 1 - Sảnh Chính',
+            mergedIntoTableId: masterUuid,
+            mergedIntoTableNumber: 'Bàn 04',
+            mergedMemberTables: null,
+          },
+        ];
+      }
+      if (endpoint === '/orders/active') {
+        return [
+          {
+            id: 'ord-04',
+            tableId: masterUuid,
+            status: 'PLACED',
+            totalAmount: 100000,
+            items: [
+              {
+                id: 'it-4',
+                dishId: 'd-1',
+                dishNameSnapshot: 'Phở Bò',
+                quantity: 1,
+                unitPrice: 100000,
+                status: 'SERVED',
+              },
+            ],
+          },
+          {
+            id: 'ord-06',
+            tableId: memberUuid,
+            status: 'PLACED',
+            totalAmount: 90000,
+            items: [
+              {
+                id: 'it-6',
+                dishId: 'd-2',
+                dishNameSnapshot: 'Bún Chả',
+                quantity: 1,
+                unitPrice: 90000,
+                status: 'SERVED',
+              },
+            ],
+          },
+        ];
+      }
+      return [];
+    });
+
+    await usePosStore.getState().syncWithBackend();
+
+    const master = usePosStore.getState().tables.find((t) => t.id === masterUuid)!;
+    const member = usePosStore.getState().tables.find((t) => t.id === memberUuid)!;
+
+    expect(master.mergedMemberTables).toHaveLength(1);
+    expect(master.mergedMemberTables?.[0].tableId).toBe(memberUuid);
+    expect(computeTableSubtotal(master)).toBe(190000);
+    expect(member.mergedIntoTableId).toBe(masterUuid);
+    expect(member.mergedIntoTableLabel).toBe('Bàn 04');
+    expect(member.items).toHaveLength(0);
+
+    // Giả lập tách bàn bị lỗi API -> phải rollback về trạng thái đang gộp
+    spy.mockRejectedValueOnce(new Error('500 Server Error'));
+    usePosStore.getState().splitMergedTables(masterUuid, [memberUuid]);
+    await new Promise((r) => setTimeout(r, 15));
+
+    const masterAfterFailedSplit = usePosStore.getState().tables.find((t) => t.id === masterUuid)!;
+    const memberAfterFailedSplit = usePosStore.getState().tables.find((t) => t.id === memberUuid)!;
+    expect(masterAfterFailedSplit.mergedMemberTables).toHaveLength(1);
+    expect(memberAfterFailedSplit.mergedIntoTableId).toBe(masterUuid);
+    expect(usePosStore.getState().lastActionToast).toContain('Không thể tách bàn');
+
+    spy.mockRestore();
+  });
 });
 
