@@ -41,6 +41,9 @@ public class InventoryTransactionEntity {
 
     private String notes;
 
+    @Column(name = "idempotency_key", unique = true, length = 100)
+    private String idempotencyKey;
+
     @Column(name = "performed_by", nullable = false)
     private UUID performedBy;
 

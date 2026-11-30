@@ -2,10 +2,14 @@ package com.restaurantos.service;
 
 import com.restaurantos.dto.InventoryItemDetailResponse;
 import com.restaurantos.dto.InventoryItemStockResponse;
+import com.restaurantos.dto.InventoryStockInRequest;
+import com.restaurantos.dto.InventoryStockInResponse;
 import com.restaurantos.entity.DishEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
+import com.restaurantos.entity.InventoryTransactionEntity;
 import com.restaurantos.entity.SupplierEntity;
+import com.restaurantos.entity.UserEntity;
 import com.restaurantos.exception.ResourceNotFoundException;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
@@ -14,15 +18,23 @@ import com.restaurantos.repository.InventoryTransactionRepository;
 import com.restaurantos.repository.SupplierRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -30,6 +42,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class InventoryService {
+
+    private static final ZoneId VIETNAM_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     private final InventoryItemRepository inventoryItemRepository;
     private final SupplierRepository supplierRepository;
@@ -123,6 +137,118 @@ public class InventoryService {
                 .recentTransactions(recentTransactions)
                 .usedInDishes(usedInDishes)
                 .build();
+    }
+
+    @Transactional
+    public InventoryStockInResponse stockIn(InventoryStockInRequest req) {
+        if (req == null || req.getItemId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "itemId không được để trống");
+        }
+        if (req.getQuantity() == null || req.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số lượng nhập phải lớn hơn 0");
+        }
+        if (req.getUnitCost() == null || req.getUnitCost() < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Đơn giá nhập không được âm");
+        }
+        if (req.getIdempotencyKey() == null || req.getIdempotencyKey().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "idempotencyKey không được để trống");
+        }
+
+        String idemKey = req.getIdempotencyKey().trim();
+        Optional<InventoryTransactionEntity> existingTx = inventoryTransactionRepository.findByIdempotencyKey(idemKey);
+        if (existingTx.isPresent()) {
+            InventoryTransactionEntity tx = existingTx.get();
+            InventoryItemEntity currentItem = inventoryItemRepository.findById(tx.getInventoryItemId()).orElse(null);
+            BigDecimal currentStock = currentItem != null ? currentItem.getCurrentStock() : tx.getBalanceAfter();
+            Long currentCost = currentItem != null ? currentItem.getCostPerUnit() : tx.getCostPrice();
+            return InventoryStockInResponse.builder()
+                    .itemId(tx.getInventoryItemId())
+                    .newStock(currentStock)
+                    .newCostPerUnit(currentCost)
+                    .balanceAfter(tx.getBalanceAfter())
+                    .transactionId(tx.getId())
+                    .build();
+        }
+
+        UUID performedBy = getCurrentUserId();
+
+        InventoryItemEntity item = inventoryItemRepository.findById(req.getItemId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy nguyên liệu với ID: " + req.getItemId()));
+
+        String supplierName = null;
+        if (req.getSupplierId() != null) {
+            SupplierEntity supplier = supplierRepository.findById(req.getSupplierId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "Không tìm thấy nhà cung cấp với ID: " + req.getSupplierId()));
+            supplierName = supplier.getName();
+        }
+
+        BigDecimal oldStock = item.getCurrentStock() != null ? item.getCurrentStock() : BigDecimal.ZERO;
+        BigDecimal effectiveOldStock = oldStock.max(BigDecimal.ZERO);
+        long oldCost = item.getCostPerUnit() != null ? item.getCostPerUnit() : 0L;
+
+        BigDecimal inQty = req.getQuantity().setScale(3, RoundingMode.HALF_UP);
+        BigDecimal newStock = oldStock.add(inQty).setScale(3, RoundingMode.HALF_UP);
+
+        BigDecimal oldTotalValue = effectiveOldStock.multiply(BigDecimal.valueOf(oldCost));
+        BigDecimal inTotalValue = req.getQuantity().multiply(BigDecimal.valueOf(req.getUnitCost()));
+        BigDecimal denominator = effectiveOldStock.add(req.getQuantity());
+        long newCostPerUnit = oldTotalValue.add(inTotalValue)
+                .divide(denominator, 0, RoundingMode.HALF_UP)
+                .longValueExact();
+
+        Instant now = ZonedDateTime.now(VIETNAM_ZONE).toInstant();
+
+        item.setCurrentStock(newStock);
+        item.setCostPerUnit(newCostPerUnit);
+        item.setUpdatedAt(now);
+        inventoryItemRepository.save(item);
+
+        String combinedNotes = buildStockInNotes(supplierName, req.getNotes());
+        UUID txId = UUID.randomUUID();
+        InventoryTransactionEntity tx = InventoryTransactionEntity.builder()
+                .id(txId)
+                .inventoryItemId(item.getId())
+                .transactionType("PURCHASE_IN")
+                .quantityChange(inQty)
+                .balanceAfter(newStock)
+                .costPrice(req.getUnitCost())
+                .referenceId(null)
+                .notes(combinedNotes)
+                .idempotencyKey(idemKey)
+                .performedBy(performedBy)
+                .createdAt(now)
+                .build();
+        inventoryTransactionRepository.save(tx);
+
+        return InventoryStockInResponse.builder()
+                .itemId(item.getId())
+                .newStock(newStock)
+                .newCostPerUnit(newCostPerUnit)
+                .balanceAfter(newStock)
+                .transactionId(txId)
+                .build();
+    }
+
+    private String buildStockInNotes(String supplierName, String rawNotes) {
+        String trimmedNotes = rawNotes != null && !rawNotes.isBlank() ? rawNotes.trim() : null;
+        if (supplierName != null && !supplierName.isBlank() && trimmedNotes != null) {
+            return "NCC: " + supplierName + " - " + trimmedNotes;
+        }
+        if (supplierName != null && !supplierName.isBlank()) {
+            return "NCC: " + supplierName;
+        }
+        return trimmedNotes;
+    }
+
+    private UUID getCurrentUserId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof UserEntity currentUser
+                && currentUser.getId() != null) {
+            return currentUser.getId();
+        }
+        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Không xác định được người dùng hiện tại");
     }
 
     private InventoryItemStockResponse toStockResponse(InventoryItemEntity item, String supplierName) {

@@ -2,6 +2,7 @@ package com.restaurantos.controller;
 
 import com.restaurantos.config.SecurityConfig;
 import com.restaurantos.dto.InventoryItemStockResponse;
+import com.restaurantos.dto.InventoryStockInResponse;
 import com.restaurantos.exception.ResourceNotFoundException;
 import com.restaurantos.repository.UserRepository;
 import com.restaurantos.security.JwtTokenProvider;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -18,8 +20,10 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -106,6 +110,135 @@ class InventoryControllerTest {
     void getInventoryItems_withoutInventoryPermission_returns403() throws Exception {
         mockMvc.perform(get("/api/v1/inventory/items"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void stockIn_withoutToken_returns401() throws Exception {
+        String body = """
+                {
+                  "itemId": "%s",
+                  "quantity": 5,
+                  "unitCost": 200000,
+                  "idempotencyKey": "idem-unauth"
+                }
+                """.formatted(UUID.randomUUID());
+
+        mockMvc.perform(post("/api/v1/inventory/stock-in")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @WithMockUser(authorities = {
+            "INVENTORY:STOCK:VIEW",
+            "INVENTORY:PREP_PRODUCTION:EXECUTE",
+            "INVENTORY:STOCK_AUDIT:EXECUTE",
+            "KDS:QUEUE:VIEW",
+            "KDS:COOKING_STATUS:UPDATE"
+    })
+    void stockIn_asChefRole_returns403() throws Exception {
+        String body = """
+                {
+                  "itemId": "%s",
+                  "quantity": 5,
+                  "unitCost": 200000,
+                  "idempotencyKey": "idem-chef-403"
+                }
+                """.formatted(UUID.randomUUID());
+
+        mockMvc.perform(post("/api/v1/inventory/stock-in")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(authorities = "INVENTORY:PO_INBOUND:APPROVE")
+    void stockIn_withInboundApprovePermission_returns200() throws Exception {
+        UUID itemId = UUID.randomUUID();
+        UUID txId = UUID.randomUUID();
+        when(inventoryService.stockIn(any())).thenReturn(InventoryStockInResponse.builder()
+                .itemId(itemId)
+                .newStock(new BigDecimal("25.000"))
+                .newCostPerUnit(264_000L)
+                .balanceAfter(new BigDecimal("25.000"))
+                .transactionId(txId)
+                .build());
+
+        String body = """
+                {
+                  "itemId": "%s",
+                  "quantity": 5.0,
+                  "unitCost": 200000,
+                  "idempotencyKey": "idem-ok-1"
+                }
+                """.formatted(itemId);
+
+        mockMvc.perform(post("/api/v1/inventory/stock-in")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.itemId").value(itemId.toString()))
+                .andExpect(jsonPath("$.data.newStock").value(25.0))
+                .andExpect(jsonPath("$.data.newCostPerUnit").value(264000))
+                .andExpect(jsonPath("$.data.balanceAfter").value(25.0))
+                .andExpect(jsonPath("$.data.transactionId").value(txId.toString()));
+    }
+
+    @Test
+    @WithMockUser(authorities = "INVENTORY:PO_INBOUND:APPROVE")
+    void stockIn_invalidPayload_returns400() throws Exception {
+        String zeroQtyBody = """
+                {
+                  "itemId": "%s",
+                  "quantity": 0,
+                  "unitCost": 200000,
+                  "idempotencyKey": "idem-bad-qty"
+                }
+                """.formatted(UUID.randomUUID());
+
+        mockMvc.perform(post("/api/v1/inventory/stock-in")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(zeroQtyBody))
+                .andExpect(status().isBadRequest());
+
+        String negCostBody = """
+                {
+                  "itemId": "%s",
+                  "quantity": 5,
+                  "unitCost": -1,
+                  "idempotencyKey": "idem-bad-cost"
+                }
+                """.formatted(UUID.randomUUID());
+
+        mockMvc.perform(post("/api/v1/inventory/stock-in")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(negCostBody))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @WithMockUser(authorities = "INVENTORY:PO_INBOUND:APPROVE")
+    void stockIn_missingItem_returns404() throws Exception {
+        UUID missingId = UUID.randomUUID();
+        when(inventoryService.stockIn(any()))
+                .thenThrow(new ResourceNotFoundException("Không tìm thấy nguyên liệu với ID: " + missingId));
+
+        String body = """
+                {
+                  "itemId": "%s",
+                  "quantity": 5,
+                  "unitCost": 200000,
+                  "idempotencyKey": "idem-missing"
+                }
+                """.formatted(missingId);
+
+        mockMvc.perform(post("/api/v1/inventory/stock-in")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isNotFound());
     }
 
     private InventoryItemStockResponse item(
