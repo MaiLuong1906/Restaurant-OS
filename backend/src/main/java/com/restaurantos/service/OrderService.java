@@ -3,6 +3,7 @@ package com.restaurantos.service;
 import com.restaurantos.dto.OrderDtos;
 import com.restaurantos.entity.*;
 import com.restaurantos.enums.TableStatus;
+import com.restaurantos.exception.BusinessException;
 import com.restaurantos.repository.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -22,6 +23,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -58,8 +61,8 @@ public class OrderService {
 
         // Chặn mở đơn trên bàn đang dọn dẹp (CLEANING)
         if ("CLEANING".equalsIgnoreCase(table.getStatus())) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, "Bàn '" + table.getTableNumber() + "' đang dọn dẹp, chưa thể tạo đơn mới.");
+            throw BusinessException.conflict(
+                    "TABLE_LOCKED", "Bàn '" + table.getTableNumber() + "' đang dọn dẹp, chưa thể tạo đơn mới.");
         }
 
         // Cập nhật trạng thái bàn sang SERVING nếu đang VACANT hoặc RESERVED
@@ -100,31 +103,47 @@ public class OrderService {
                     .orElseThrow(() -> new IllegalArgumentException("Món không tồn tại: " + itemReq.dishId()));
 
             if (Boolean.FALSE.equals(dish.getIsAvailable())) {
-                throw new IllegalArgumentException("Món tạm hết: " + dish.getName());
+                throw BusinessException.badRequest("DISH_SOLD_OUT", "Món tạm hết: " + dish.getName());
             }
 
-            // Lookup portion (default portion)
-            var portion = dishPortionRepository.findByDishIdAndIsDefaultTrue(dishUuid);
+            // Determine portion and unit price
             UUID portionId;
             Long unitPrice;
             String portionName;
 
-            if (portion.isPresent()) {
-                portionId = portion.get().getId();
-                unitPrice = portion.get().getPrice();
-                portionName = portion.get().getPortionName();
-            } else {
-                // Fallback: tìm bất kỳ portion nào, hoặc dùng giá dish
-                var anyPortion = dishPortionRepository.findByDishId(dishUuid)
-                        .stream().findFirst();
-                if (anyPortion.isPresent()) {
-                    portionId = anyPortion.get().getId();
-                    unitPrice = anyPortion.get().getPrice();
-                    portionName = anyPortion.get().getPortionName();
-                } else {
-                    throw new IllegalArgumentException(
-                            "Món '" + dish.getName() + "' chưa có portion. Vui lòng cài đặt menu trước.");
+            // 1. Nếu khách có chỉ định portionId cụ thể
+            if (itemReq.portionId() != null && !itemReq.portionId().isBlank()) {
+                UUID reqPortionUuid = parseUuid(itemReq.portionId(), "portionId");
+                DishPortionEntity specifiedPortion = dishPortionRepository.findById(reqPortionUuid)
+                        .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy phần ăn với ID: " + itemReq.portionId()));
+                if (!dishUuid.equals(specifiedPortion.getDishId())) {
+                    throw BusinessException.badRequest("INVALID_PORTION", "Phần ăn '" + specifiedPortion.getPortionName() + "' không thuộc món '" + dish.getName() + "'");
                 }
+                portionId = specifiedPortion.getId();
+                unitPrice = specifiedPortion.getPrice();
+                portionName = specifiedPortion.getPortionName();
+            } else {
+                // 2. Tìm portion mặc định của món
+                var defaultPortion = dishPortionRepository.findByDishIdAndIsDefaultTrue(dishUuid);
+                var anyPortion = defaultPortion.isPresent()
+                        ? defaultPortion
+                        : dishPortionRepository.findByDishId(dishUuid).stream().findFirst();
+
+                if (anyPortion.isEmpty()) {
+                    throw BusinessException.badRequest("DISH_NO_PORTION", "Món '" + dish.getName() + "' chưa có portion. Vui lòng cài đặt menu trước.");
+                }
+
+                portionId = anyPortion.get().getId();
+                portionName = anyPortion.get().getPortionName();
+                unitPrice = anyPortion.get().getPrice();
+            }
+
+            // 3. Nếu là món Combo, ưu tiên giá Combo (dish.price) cho đơn hàng hiện tại (không sửa menu)
+            if (Boolean.TRUE.equals(dish.getIsCombo())) {
+                if (dish.getPrice() != null && dish.getPrice() > 0) {
+                    unitPrice = dish.getPrice();
+                }
+                portionName = "Combo";
             }
 
             totalAmount += unitPrice * itemReq.quantity();
@@ -330,7 +349,10 @@ public class OrderService {
         servedEvent.put("servedAt", now);
         publishRealtimeEventAfterCommit(TableService.POS_TABLES_TOPIC, servedEvent);
 
-        return toOrderItemResponse(item);
+        String imageUrl = dishRepository.findById(item.getDishId())
+                .map(DishEntity::getImageUrl)
+                .orElse(null);
+        return toOrderItemResponse(item, imageUrl);
     }
 
     // ─── Helpers ──────────────────────────────────────────────────────────────
@@ -369,7 +391,7 @@ public class OrderService {
         }
     }
 
-    private OrderDtos.OrderItemResponse toOrderItemResponse(OrderItemEntity item) {
+    private OrderDtos.OrderItemResponse toOrderItemResponse(OrderItemEntity item, String imageUrl) {
         return new OrderDtos.OrderItemResponse(
                 item.getId(),
                 item.getDishId(),
@@ -383,13 +405,20 @@ public class OrderService {
                 item.getAllergyNote(),
                 item.getCreatedAt(),
                 item.getSlaDeadline(),
-                item.getUpdatedAt()
+                item.getUpdatedAt(),
+                imageUrl
         );
     }
 
     private OrderDtos.OrderResponse toOrderResponse(OrderEntity order, List<OrderItemEntity> items) {
+        // Nạp trước ảnh của tất cả các món trong 1 truy vấn duy nhất (khắc phục N+1 query)
+        List<UUID> dishIds = items.stream().map(OrderItemEntity::getDishId).distinct().toList();
+        Map<UUID, String> imageByDishId = dishRepository.findAllById(dishIds).stream()
+                .filter(d -> d.getImageUrl() != null && !d.getImageUrl().isBlank())
+                .collect(java.util.stream.Collectors.toMap(DishEntity::getId, DishEntity::getImageUrl, (a, b) -> a));
+
         List<OrderDtos.OrderItemResponse> itemResponses = items.stream()
-                .map(this::toOrderItemResponse)
+                .map(item -> toOrderItemResponse(item, imageByDishId.get(item.getDishId())))
                 .toList();
 
         return new OrderDtos.OrderResponse(

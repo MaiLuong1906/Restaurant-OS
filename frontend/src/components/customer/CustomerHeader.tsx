@@ -61,7 +61,10 @@ export function CustomerHeader({
             ) : null}
           </div>
 
-          <span className="inline-flex shrink-0 items-center rounded-full bg-[#ffdbcf] px-2.5 py-0.5 text-xs font-bold text-[#380d00] shadow-xs">
+          <span
+            suppressHydrationWarning
+            className="inline-flex shrink-0 items-center rounded-full bg-[#ffdbcf] px-2.5 py-0.5 text-xs font-bold text-[#380d00] shadow-xs"
+          >
             {tableNumber}
           </span>
         </div>

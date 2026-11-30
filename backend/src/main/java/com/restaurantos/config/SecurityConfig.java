@@ -126,6 +126,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/tables/*/status").hasAuthority("TABLE:STATE:UPDATE")
                         .requestMatchers(HttpMethod.GET, "/api/v1/tables/*").permitAll()
 
+                        // 12. Kho nguyên vật liệu: chỉ xem tồn kho
+                        .requestMatchers(HttpMethod.GET, "/api/v1/inventory/**").hasAuthority("INVENTORY:STOCK:VIEW")
+
                         // Mọi endpoint nghiệp vụ còn lại bắt buộc phải xác thực Token
                         .anyRequest().authenticated());
 

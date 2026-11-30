@@ -1,4 +1,8 @@
 import {
+  DishBom,
+  PrepBatch,
+  StockCountItemInput,
+  StockCountSession,
   StockItem,
   StockItemStatus,
   StockItemWithStatus,
@@ -12,6 +16,66 @@ import {
   createNotFoundError,
   createValidationError,
 } from '../services/mock';
+import { fetchApi } from './api-client';
+import { generateIdempotencyKey } from './utils';
+
+interface ApiStockItemDto {
+  id: string;
+  name: string;
+  portions?: number | null;
+  manualOut?: boolean | null;
+  autoOut?: boolean | null;
+  bom?: DishBom | number | null;
+  status?: string | null;
+  meta?: StockItem['meta'];
+}
+
+function isDishBom(value: unknown): value is DishBom {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'rawKg' in value &&
+    'preppedKg' in value &&
+    'grams' in value &&
+    typeof (value as DishBom).rawKg === 'number' &&
+    typeof (value as DishBom).preppedKg === 'number' &&
+    typeof (value as DishBom).grams === 'number'
+  );
+}
+
+export function normalizeApiStockStatus(
+  rawStatus: string | null | undefined,
+  item: StockItem
+): StockItemStatus {
+  const normalized = (rawStatus || '').trim().toLowerCase();
+  if (normalized === 'out' || normalized === 'hết') {
+    return 'out';
+  }
+  if (normalized === 'low' || normalized === 'sắp hết') {
+    return 'low';
+  }
+  if (normalized === 'ok' || normalized === 'đủ') {
+    return 'ok';
+  }
+  return deriveStockStatus(item);
+}
+
+export function normalizeApiStockItem(raw: ApiStockItemDto): StockItemWithStatus {
+  const baseItem: StockItem = {
+    id: String(raw.id),
+    name: raw.name,
+    portions: typeof raw.portions === 'number' ? raw.portions : 0,
+    manualOut: Boolean(raw.manualOut),
+    autoOut: Boolean(raw.autoOut),
+    bom: isDishBom(raw.bom) ? raw.bom : null,
+    ...(raw.meta ? { meta: raw.meta } : {}),
+  };
+
+  return {
+    ...baseItem,
+    status: normalizeApiStockStatus(raw.status, baseItem),
+  };
+}
 
 export function calculateYieldAndMax(
   rawKg: number,
@@ -50,12 +114,23 @@ export function deriveStockStatus(item: StockItem): StockItemStatus {
   return 'ok';
 }
 
+export interface StockServiceOptions {
+  live?: boolean;
+}
+
 export class StockService {
   private items: StockItem[];
+  private prepBatches: PrepBatch[] = [];
   private countHistory: RecordStockCountResult[] = [];
+  private readonly liveOverride?: boolean;
 
-  constructor() {
+  constructor(options?: StockServiceOptions) {
     this.items = deepClone(MOCK_STOCK_ITEMS as StockItem[]);
+    this.liveOverride = options?.live;
+  }
+
+  private isLiveMode(): boolean {
+    return this.liveOverride ?? process.env.NEXT_PUBLIC_KDS_MODE === 'live';
   }
 
   /**
@@ -63,6 +138,7 @@ export class StockService {
    */
   reset(): void {
     this.items = deepClone(MOCK_STOCK_ITEMS as StockItem[]);
+    this.prepBatches = [];
     this.countHistory = [];
   }
 
@@ -70,6 +146,11 @@ export class StockService {
    * Danh sách tồn kho theo món kèm trạng thái phái sinh
    */
   async getStockItems(): Promise<StockItemWithStatus[]> {
+    if (this.isLiveMode()) {
+      const data = await fetchApi<ApiStockItemDto[]>('/kds/stock');
+      return (data || []).map(normalizeApiStockItem);
+    }
+
     return this.items.map((item) => ({
       ...deepClone(item),
       status: deriveStockStatus(item),
@@ -77,6 +158,13 @@ export class StockService {
   }
 
   async getStockItemById(dishId: string): Promise<StockItemWithStatus> {
+    if (this.isLiveMode()) {
+      const data = await fetchApi<ApiStockItemDto>(
+        `/kds/stock/${encodeURIComponent(dishId)}`
+      );
+      return normalizeApiStockItem(data);
+    }
+
     const item = this.items.find((i) => i.id === dishId);
     if (!item) {
       throw createNotFoundError('StockItem', dishId);
@@ -88,16 +176,59 @@ export class StockService {
   }
 
   /**
+   * Danh sách mẻ sơ chế trong ca hiện tại
+   */
+  async getPrepBatches(): Promise<PrepBatch[]> {
+    if (this.isLiveMode()) {
+      const data = await fetchApi<PrepBatch[]>('/kds/prep-batches');
+      return data || [];
+    }
+
+    return deepClone(this.prepBatches);
+  }
+
+  /**
    * Nhập thêm số phần sau sơ chế (đầu ca hoặc giữa ca)
    */
   async addPortions(
     dishId: string,
     quantity: number,
     preppedKg?: number,
-    rawKg?: number
+    rawKg?: number,
+    idempotencyKey?: string
   ): Promise<StockItemWithStatus> {
     if (!Number.isInteger(quantity) || quantity <= 0) {
       throw createValidationError('Số phần nhập thêm phải là số nguyên dương lớn hơn 0');
+    }
+
+    if (this.isLiveMode()) {
+      const batch = await fetchApi<PrepBatch>('/kds/prep-batches', {
+        method: 'POST',
+        headers: {
+          'X-Idempotency-Key': idempotencyKey || generateIdempotencyKey(),
+        },
+        body: JSON.stringify({
+          dishId,
+          portions: quantity,
+        }),
+      });
+
+      try {
+        return await this.getStockItemById(dishId);
+      } catch {
+        const fallbackItem: StockItem = {
+          id: batch.dishId || dishId,
+          name: batch.dishName || '',
+          portions: batch.portions,
+          manualOut: false,
+          autoOut: false,
+          bom: null,
+        };
+        return {
+          ...fallbackItem,
+          status: deriveStockStatus(fallbackItem),
+        };
+      }
     }
 
     const item = this.items.find((i) => i.id === dishId);
@@ -130,6 +261,14 @@ export class StockService {
     }
 
     item.portions += quantity;
+
+    this.prepBatches.unshift({
+      id: `prep-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      dishId: item.id,
+      dishName: item.name,
+      portions: quantity,
+      createdAt: new Date().toISOString(),
+    });
 
     // Tự động gỡ cờ hết món nếu có
     const wasOut = item.manualOut || item.autoOut;
@@ -236,8 +375,66 @@ export class StockService {
    */
   async recordStockCount(
     counts: Record<string, number>,
-    reasons: Record<string, string>
+    reasons: Record<string, string>,
+    countedBy?: string
   ): Promise<RecordStockCountResult> {
+    if (this.isLiveMode()) {
+      const payloadItems: StockCountItemInput[] = [];
+
+      for (const [itemId, actualPortions] of Object.entries(counts)) {
+        if (!Number.isInteger(actualPortions) || actualPortions < 0) {
+          throw createValidationError('Số lượng đếm thực tế phải là số nguyên không âm');
+        }
+
+        const rawReason = reasons[itemId];
+        const trimmedReason = rawReason !== undefined ? rawReason.trim() : '';
+        if (rawReason !== undefined && trimmedReason.length > 0) {
+          if (trimmedReason.length < 5 || trimmedReason.length > 200) {
+            throw createValidationError('Lý do chênh lệch phải từ 5 đến 200 ký tự');
+          }
+        } else if (rawReason !== undefined && rawReason !== '') {
+          throw createValidationError('Lý do chênh lệch phải từ 5 đến 200 ký tự');
+        }
+
+        payloadItems.push({
+          itemId,
+          actualPortions,
+          ...(trimmedReason ? { reason: trimmedReason } : {}),
+        });
+      }
+
+      if (payloadItems.length === 0) {
+        throw createValidationError('Danh sách kiểm kho không được để trống');
+      }
+
+      const session = await fetchApi<StockCountSession>('/kds/stock-counts', {
+        method: 'POST',
+        headers: {
+          'X-Idempotency-Key': generateIdempotencyKey(),
+        },
+        body: JSON.stringify({
+          items: payloadItems,
+          countedBy: countedBy?.trim() || 'KDS Staff',
+        }),
+      });
+
+      const sessionItems = session.items || [];
+      return {
+        countedAt: session.countedAt,
+        totalDishes: sessionItems.length,
+        discrepanciesCount: sessionItems.filter((i) => i.variance !== 0).length,
+        items: sessionItems.map((i) => ({
+          dishId: String(i.itemId),
+          dishName: String(i.itemId),
+          systemPortions: i.theoreticalPortions,
+          countedPortions: i.actualPortions,
+          difference: i.variance,
+          reason: i.reason || undefined,
+          countedAt: session.countedAt,
+        })),
+      };
+    }
+
     const snapshots: {
       dishId: string;
       dishName: string;
@@ -248,6 +445,7 @@ export class StockService {
     }[] = [];
 
     const unexplainedDishes: string[] = [];
+    const invalidLengthDishes: string[] = [];
 
     for (const [dishId, countVal] of Object.entries(counts)) {
       const item = this.items.find((i) => i.id === dishId);
@@ -263,8 +461,12 @@ export class StockService {
       const diff = countVal - item.portions;
       const reason = reasons[dishId]?.trim();
 
-      if (diff !== 0 && !reason) {
-        unexplainedDishes.push(item.name);
+      if (diff !== 0) {
+        if (!reason) {
+          unexplainedDishes.push(item.name);
+        } else if (reason.length < 5 || reason.length > 200) {
+          invalidLengthDishes.push(item.name);
+        }
       }
 
       snapshots.push({
@@ -280,6 +482,12 @@ export class StockService {
     if (unexplainedDishes.length > 0) {
       throw createValidationError(
         `Chưa ghi lý do chênh lệch cho các món: ${unexplainedDishes.join(', ')}. Bắt buộc phải có lý do khi phát sinh thừa/thiếu.`
+      );
+    }
+
+    if (invalidLengthDishes.length > 0) {
+      throw createValidationError(
+        `Lý do chênh lệch phải từ 5 đến 200 ký tự cho các món: ${invalidLengthDishes.join(', ')}.`
       );
     }
 
@@ -302,6 +510,29 @@ export class StockService {
 
     this.countHistory.push(deepClone(result));
     return deepClone(result);
+  }
+
+  /**
+   * Lịch sử phiên kiểm kho trong ca
+   */
+  async getStockCounts(): Promise<StockCountSession[]> {
+    if (this.isLiveMode()) {
+      const data = await fetchApi<StockCountSession[]>('/kds/stock-counts');
+      return data || [];
+    }
+
+    return this.countHistory.map((entry, idx) => ({
+      id: `mock-count-${idx + 1}`,
+      countedAt: entry.countedAt,
+      countedBy: 'KDS Staff',
+      items: entry.items.map((item) => ({
+        itemId: item.dishId,
+        theoreticalPortions: item.systemPortions,
+        actualPortions: item.countedPortions,
+        variance: item.difference,
+        reason: item.reason ?? null,
+      })),
+    }));
   }
 
   getCountHistory(): RecordStockCountResult[] {

@@ -1,11 +1,16 @@
+
 import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import type { Dish, CartItem } from '../types';
+import type { PlacedBatch } from '../lib/customer-menu-data';
+import { syncOrderResponseToBatches } from '../lib/customerOrderAdapter';
+import { generateIdempotencyKey } from '../lib/utils';
 import {
-  FALLBACK_DISH_IMAGE,
-  type PlacedBatch,
-  type PlacedBatchItem,
-} from '../lib/customer-menu-data';
+  customerMenuService,
+  type CustomerOrderResponse,
+  type CreateCustomerOrderRequest,
+  type CreateCustomerOrderItemRequest,
+} from '../services/customerMenuService';
 
 export type CustomerPaymentMethod = 'vietqr' | 'cash' | 'pos';
 
@@ -57,14 +62,28 @@ interface CartState {
   tableId: string | null;
   tableNumber: string | null;
   tableToken?: string | null;
+  activeOrderId: string | null;
+  activeOrderCode: string | null;
+  activeOrderTotal: number | null;
   items: CartItem[];
   customerNotes: string;
+  tableAllergyNote: string;
   placedBatches: PlacedBatch[];
+  currentIdempotencyKey: string | null;
   lastIdempotencyKey: string | null;
   hasMemberPromo: boolean;
   lastPaymentMethod: CustomerPaymentMethod;
   lastPaidTotal: number;
-  setTable: (tableId: string, tableNumber: string, tableToken?: string | null) => void;
+  dishImageMap: Record<string, string>;
+  registerDishImages: (dishes: { id: string; imageUrl?: string | null }[]) => void;
+  setTable: (
+    tableId: string,
+    tableNumber: string,
+    tableToken?: string | null,
+    activeOrderId?: string | null
+  ) => void;
+  setActiveOrderId: (orderId: string | null) => void;
+  syncOrder: (order: CustomerOrderResponse) => void;
   addItem: (
     dish: Dish,
     selectedModifiers?: { name: string; selected: string; extraPrice: number }[],
@@ -75,11 +94,13 @@ interface CartState {
   updateQuantity: (lineIdOrDishId: string, delta: number) => void;
   updateItemNote: (lineIdOrDishId: string, note: string) => void;
   setNotes: (notes: string) => void;
+  setTableAllergyNote: (note: string) => void;
+  getOrGenerateIdempotencyKey: () => string;
   setHasMemberPromo: (enabled: boolean) => void;
   recordPayment: (method: CustomerPaymentMethod, total: number) => void;
   clearCart: () => void;
   clearPlacedBatches: () => void;
-  submitOrderToKitchen: (idempotencyKey: string) => void;
+  submitOrderToKitchen: (idempotencyKey?: string) => Promise<CustomerOrderResponse | null>;
   expeditePlacedItem: (itemId: string) => void;
   getTotalAmount: () => number; // VND integer
   getTotalItemCount: () => number;
@@ -99,26 +120,87 @@ function matchesTargetLine(item: CartItem, lineIdOrDishId: string): boolean {
 export const useCartStore = create<CartState>()(
   persist(
     (set, get) => ({
-      tableId: 'ban-04',
-      tableNumber: 'Bàn 04',
+      tableId: null,
+      tableNumber: null,
       tableToken: null,
+      activeOrderId: null,
+      activeOrderCode: null,
+      activeOrderTotal: null,
       items: [],
       customerNotes: '',
+      tableAllergyNote: '',
       placedBatches: [],
+      currentIdempotencyKey: null,
       lastIdempotencyKey: null,
       hasMemberPromo: false,
       lastPaymentMethod: 'vietqr',
       lastPaidTotal: 0,
+      dishImageMap: {},
 
-      setTable: (tableId, tableNumber, tableToken) =>
-        set((state) => ({
-          tableId,
-          tableNumber,
-          tableToken: tableToken !== undefined ? tableToken : state.tableToken,
-        })),
+      registerDishImages: (dishes) => {
+        set((state) => {
+          const updated = { ...state.dishImageMap };
+          let changed = false;
+          for (const d of dishes) {
+            if (d.id && d.imageUrl && d.imageUrl.trim() && updated[d.id] !== d.imageUrl) {
+              updated[d.id] = d.imageUrl;
+              changed = true;
+            }
+          }
+          if (!changed) return state;
+          const refreshedBatches = state.placedBatches.map((batch) => ({
+            ...batch,
+            items: batch.items.map((it) => {
+              const newImg = updated[it.dishId];
+              return newImg && (!it.imageUrl || it.imageUrl.startsWith('data:image/svg+xml'))
+                ? { ...it, imageUrl: newImg }
+                : it;
+            }),
+          }));
+          return { dishImageMap: updated, placedBatches: refreshedBatches };
+        });
+      },
+
+      setTable: (tableId, tableNumber, tableToken, activeOrderId) =>
+        set((state) => {
+          const isDifferentTable = state.tableId && state.tableId !== tableId;
+          return {
+            tableId,
+            tableNumber,
+            tableToken: tableToken !== undefined ? tableToken : state.tableToken,
+            activeOrderId: activeOrderId !== undefined ? activeOrderId : (isDifferentTable ? null : state.activeOrderId),
+            activeOrderCode: isDifferentTable ? null : state.activeOrderCode,
+            activeOrderTotal: isDifferentTable ? null : state.activeOrderTotal,
+            // Xóa sạch batch giả lập cũ nếu đổi sang bàn mới
+            placedBatches: isDifferentTable ? [] : state.placedBatches,
+            items: isDifferentTable ? [] : state.items,
+          };
+        }),
+
+      setActiveOrderId: (activeOrderId) => set({ activeOrderId }),
+
+      syncOrder: (order) => {
+        set((state) => {
+          const updatedBatches = syncOrderResponseToBatches(
+            order,
+            state.placedBatches,
+            state.dishImageMap
+          );
+          return {
+            activeOrderId: order.id,
+            activeOrderCode: order.orderCode,
+            activeOrderTotal: order.totalAmount,
+            placedBatches: updatedBatches,
+          };
+        });
+      },
 
       addItem: (dish, selectedModifiers = [], note = '', quantity = 1) => {
         set((state) => {
+          const updatedImageMap = (dish.id && dish.imageUrl)
+            ? { ...state.dishImageMap, [dish.id]: dish.imageUrl }
+            : state.dishImageMap;
+
           const targetLineId = getCartLineId(dish.id, selectedModifiers);
           const existingIndex = state.items.findIndex(
             (item) =>
@@ -133,10 +215,12 @@ export const useCartStore = create<CartState>()(
               quantity: updated[existingIndex].quantity + quantity,
               note: note || updated[existingIndex].note,
             };
-            return { items: updated };
+            return { items: updated, dishImageMap: updatedImageMap, currentIdempotencyKey: null };
           }
 
           return {
+            dishImageMap: updatedImageMap,
+            currentIdempotencyKey: null,
             items: [
               ...state.items,
               { dish, quantity, selectedModifiers, note },
@@ -147,6 +231,7 @@ export const useCartStore = create<CartState>()(
 
       removeItem: (lineIdOrDishId) => {
         set((state) => ({
+          currentIdempotencyKey: null,
           items: state.items.filter(
             (item) => !matchesTargetLine(item, lineIdOrDishId)
           ),
@@ -184,12 +269,13 @@ export const useCartStore = create<CartState>()(
             })
             .filter(Boolean) as CartItem[];
 
-          return { items: updated };
+          return { items: updated, currentIdempotencyKey: null };
         });
       },
 
       updateItemNote: (lineIdOrDishId, note) => {
         set((state) => ({
+          currentIdempotencyKey: null,
           items: state.items.map((item) =>
             matchesTargetLine(item, lineIdOrDishId) ? { ...item, note } : item
           ),
@@ -198,84 +284,94 @@ export const useCartStore = create<CartState>()(
 
       setNotes: (notes) => set({ customerNotes: notes }),
 
+      setTableAllergyNote: (note) => set({ tableAllergyNote: note }),
+
+      getOrGenerateIdempotencyKey: () => {
+        const state = get();
+        if (state.currentIdempotencyKey) {
+          return state.currentIdempotencyKey;
+        }
+        const newKey = generateIdempotencyKey();
+        set({ currentIdempotencyKey: newKey });
+        return newKey;
+      },
+
       setHasMemberPromo: (enabled) => set({ hasMemberPromo: enabled }),
 
       recordPayment: (method, total) =>
         set({ lastPaymentMethod: method, lastPaidTotal: total }),
 
-      clearCart: () => set({ items: [], customerNotes: '' }),
+      clearCart: () => set({ items: [], customerNotes: '', tableAllergyNote: '', currentIdempotencyKey: null }),
 
       clearPlacedBatches: () =>
         set({
           placedBatches: [],
+          activeOrderId: null,
+          activeOrderCode: null,
+          activeOrderTotal: null,
+          currentIdempotencyKey: null,
           lastIdempotencyKey: null,
           hasMemberPromo: false,
           lastPaymentMethod: 'vietqr',
           lastPaidTotal: 0,
         }),
 
-      submitOrderToKitchen: (idempotencyKey) => {
-        set((state) => {
-          if (state.items.length === 0) {
-            return { lastIdempotencyKey: idempotencyKey };
-          }
+      submitOrderToKitchen: async (idempotencyKey?: string) => {
+        const state = get();
+        const keyToUse =
+          idempotencyKey || state.currentIdempotencyKey || generateIdempotencyKey();
+        if (!state.currentIdempotencyKey) {
+          set({ currentIdempotencyKey: keyToUse });
+        }
 
-          const now = new Date();
-          const timeStr = now.toLocaleTimeString('vi-VN', {
-            hour: '2-digit',
-            minute: '2-digit',
-          });
-          const nextBatchNum = state.placedBatches.length + 1;
+        if (state.items.length === 0) {
+          set({ lastIdempotencyKey: keyToUse });
+          return null;
+        }
 
-          const newBatchItems: PlacedBatchItem[] = state.items.map(
-            (cartItem, idx) => {
-              const modifierExtra = cartItem.selectedModifiers.reduce(
-                (acc, m) => acc + m.extraPrice,
-                0
-              );
-              const modifierText = cartItem.selectedModifiers
-                .map((m) => m.selected)
-                .join(', ');
-              return {
-                id: `placed-${idempotencyKey}-${idx}`,
-                dishId: cartItem.dish.id,
-                dishName: cartItem.dish.name,
-                description:
-                  cartItem.note ||
-                  modifierText ||
-                  cartItem.dish.description ||
-                  'Chế biến chuẩn vị Phố Cổ',
-                imageUrl: cartItem.dish.imageUrl || FALLBACK_DISH_IMAGE,
-                unitLabel: `${cartItem.quantity} phần`,
-                quantity: cartItem.quantity,
-                unitPrice: cartItem.dish.price + modifierExtra,
-                status: 'WAITING',
-                cookingNote:
-                  cartItem.note ||
-                  state.customerNotes ||
-                  'Bếp đang tiếp nhận & chế biến nóng',
-                etaText: 'Chờ bếp (~5-8p)',
-                expedited: false,
-              };
-            }
-          );
-
-          const newBatch: PlacedBatch = {
-            id: `batch-${nextBatchNum}-${idempotencyKey.slice(0, 6)}`,
-            batchNumber: nextBatchNum,
-            title: `Đợt ${nextBatchNum} · Gửi lúc ${timeStr}`,
-            submittedAt: timeStr,
-            isCompleted: false,
-            items: newBatchItems,
-          };
+        // Chuyển đổi giỏ hàng sang payload API theo chuẩn OrderDtos
+        const reqItems: CreateCustomerOrderItemRequest[] = state.items.map((cartItem) => {
+          const modifierText = cartItem.selectedModifiers
+            .map((m) => `${m.name}: ${m.selected}${m.extraPrice > 0 ? ` (+${m.extraPrice}đ)` : ''}`)
+            .join(', ');
+          const fullNotes = [modifierText, cartItem.note].filter(Boolean).join(' | ');
 
           return {
-            placedBatches: [newBatch, ...state.placedBatches],
-            items: [],
-            customerNotes: '',
-            lastIdempotencyKey: idempotencyKey,
+            dishId: cartItem.dish.id,
+            quantity: cartItem.quantity,
+            notes: fullNotes || null,
+            allergyNote: state.tableAllergyNote.trim() || null,
           };
         });
+
+        const req: CreateCustomerOrderRequest = {
+          tableId: state.tableId || '',
+          items: reqItems,
+          customerNotes: state.customerNotes || null,
+          idempotencyKey: keyToUse,
+        };
+
+        const order = await customerMenuService.createOrder(req);
+
+        // Đồng bộ kết quả tạo đơn thật từ DB vào placedBatches & activeOrderId
+        const updatedBatches = syncOrderResponseToBatches(
+          order,
+          state.placedBatches,
+          state.dishImageMap
+        );
+        set({
+          activeOrderId: order.id,
+          activeOrderCode: order.orderCode,
+          activeOrderTotal: order.totalAmount,
+          placedBatches: updatedBatches,
+          lastIdempotencyKey: keyToUse,
+          currentIdempotencyKey: null,
+          items: [],
+          customerNotes: '',
+          tableAllergyNote: '',
+        });
+
+        return order;
       },
 
       expeditePlacedItem: (itemId) => {
@@ -291,13 +387,7 @@ export const useCartStore = create<CartState>()(
 
       getTotalAmount: () => {
         const { items } = get();
-        return items.reduce((sum, item) => {
-          const modifierExtra = item.selectedModifiers.reduce(
-            (acc, m) => acc + m.extraPrice,
-            0
-          );
-          return sum + (item.dish.price + modifierExtra) * item.quantity;
-        }, 0);
+        return items.reduce((sum, item) => sum + item.dish.price * item.quantity, 0);
       },
 
       getTotalItemCount: () => {
@@ -344,11 +434,14 @@ export const useCartStore = create<CartState>()(
         tableToken: state.tableToken,
         items: state.items,
         customerNotes: state.customerNotes,
+        tableAllergyNote: state.tableAllergyNote,
         placedBatches: state.placedBatches,
+        currentIdempotencyKey: state.currentIdempotencyKey,
         lastIdempotencyKey: state.lastIdempotencyKey,
         hasMemberPromo: state.hasMemberPromo,
         lastPaymentMethod: state.lastPaymentMethod,
         lastPaidTotal: state.lastPaidTotal,
+        dishImageMap: state.dishImageMap,
       }),
     }
   )

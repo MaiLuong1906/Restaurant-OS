@@ -234,4 +234,85 @@ describe('customerMenuService & Mapper Test Suite', () => {
       await expect(customerMenuService.getPublicDishes()).rejects.toThrow('Server Error');
     });
   });
+
+  describe('createOrder & getOrderDetails (UC03 & UC04)', () => {
+    it('bắn lỗi khi tableId không đúng UUID hoặc items rỗng', async () => {
+      await expect(
+        customerMenuService.createOrder({
+          tableId: 'ban-04',
+          items: [{ dishId: '00000000-0000-0000-0000-000000000001', quantity: 1 }],
+        })
+      ).rejects.toThrow('Mã bàn không đúng định dạng UUID');
+
+      await expect(
+        customerMenuService.createOrder({
+          tableId: '00000000-0000-0000-0000-000000000001',
+          items: [],
+        })
+      ).rejects.toThrow('Đơn hàng phải có ít nhất 1 món');
+    });
+
+    it('gọi POST /orders với đúng payload khi hợp lệ', async () => {
+      const mockResponse = {
+        id: '00000000-0000-0000-0000-000000000099',
+        tableId: '00000000-0000-0000-0000-000000000001',
+        orderCode: 'ORD-1234',
+        status: 'PLACED',
+        totalAmount: 120000,
+        createdAt: new Date().toISOString(),
+        items: [],
+      };
+
+      const spy = vi
+        .spyOn(apiClient, 'fetchApi')
+        .mockResolvedValueOnce(mockResponse);
+
+      const payload = {
+        tableId: '00000000-0000-0000-0000-000000000001',
+        items: [
+          {
+            dishId: '00000000-0000-0000-0000-000000000010',
+            quantity: 2,
+            notes: 'Không hành',
+          },
+        ],
+        customerNotes: 'Cho thêm nước chấm',
+        idempotencyKey: 'idem-test-123',
+      };
+
+      const result = await customerMenuService.createOrder(payload);
+      expect(result).toEqual(mockResponse);
+      expect(spy).toHaveBeenCalledWith('/orders', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    });
+
+    it('getOrderDetails bắn lỗi nếu orderId không đúng UUID', async () => {
+      await expect(
+        customerMenuService.getOrderDetails('invalid-id')
+      ).rejects.toThrow('Mã đơn hàng không hợp lệ');
+    });
+
+    it('getOrderDetails gọi GET /orders/{orderId} khi hợp lệ', async () => {
+      const validOrderId = '00000000-0000-0000-0000-000000000099';
+      const mockOrder = {
+        id: validOrderId,
+        tableId: '00000000-0000-0000-0000-000000000001',
+        orderCode: 'ORD-1234',
+        status: 'PLACED',
+        totalAmount: 120000,
+        createdAt: new Date().toISOString(),
+        items: [],
+      };
+
+      const spy = vi
+        .spyOn(apiClient, 'fetchApi')
+        .mockResolvedValueOnce(mockOrder);
+
+      const result = await customerMenuService.getOrderDetails(validOrderId);
+      expect(result).toEqual(mockOrder);
+      expect(spy).toHaveBeenCalledWith(`/orders/${validOrderId}`);
+    });
+  });
 });

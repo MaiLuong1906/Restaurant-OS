@@ -73,12 +73,14 @@ function PaymentSuccessContent() {
 
   const {
     tableNumber,
+    activeOrderCode,
+    activeOrderTotal,
     hasMemberPromo,
     lastPaymentMethod,
     lastPaidTotal,
     getPlacedSubtotal,
   } = useCartStore();
-  const displayTable = tableNumber || 'Bàn 04';
+  const displayTable = tableNumber || 'Bàn chưa chọn';
 
   const urlMethod = searchParams.get('method') as CustomerPaymentMethod | null;
   const activeMethod: CustomerPaymentMethod =
@@ -89,7 +91,7 @@ function PaymentSuccessContent() {
   const methodLabel = PAYMENT_METHOD_META[activeMethod].label;
 
   const urlTotal = Number(searchParams.get('total'));
-  const rawSubtotal = getPlacedSubtotal();
+  const rawSubtotal = activeOrderTotal ?? getPlacedSubtotal();
   const memberDiscount = hasMemberPromo ? Math.round(rawSubtotal * 0.1) : 0;
   const afterDiscount = rawSubtotal - memberDiscount;
   const vatAmount = Math.round(afterDiscount * 0.08);
@@ -165,7 +167,9 @@ function PaymentSuccessContent() {
           <div className="space-y-1.5 text-xs">
             <div className="flex items-center justify-between text-[#56423c]">
               <span>Mã hóa đơn:</span>
-              <span className="font-bold text-[#1e1b1a]">#HD-202410-04</span>
+              <span className="font-bold text-[#1e1b1a]">
+                {activeOrderCode ? `#${activeOrderCode}` : '#HD-HOÀN-TẤT'}
+              </span>
             </div>
             <div className="flex items-center justify-between text-[#56423c]">
               <span>Phương thức:</span>
