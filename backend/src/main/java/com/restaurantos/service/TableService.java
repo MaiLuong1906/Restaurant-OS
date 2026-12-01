@@ -235,9 +235,9 @@ public class TableService {
             TableSessionService sessionService = tableSessionServiceProvider.getIfAvailable();
             if (sessionService != null) {
                 try {
-                    sessionService.closeSessionAndRotateQr(tableId);
+                    sessionService.closeSession(tableId);
                 } catch (Exception ex) {
-                    log.warn("Không thể đóng phiên hoặc xoay QR cho bàn {}: {}", tableId, ex.getMessage());
+                    log.warn("Không thể đóng phiên bàn {}: {}", tableId, ex.getMessage());
                 }
             }
         }

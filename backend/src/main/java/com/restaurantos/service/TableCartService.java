@@ -1,6 +1,10 @@
 package com.restaurantos.service;
 
 import com.restaurantos.dto.CartDtos;
+import com.restaurantos.entity.DishEntity;
+import com.restaurantos.entity.DishPortionEntity;
+import com.restaurantos.repository.DishPortionRepository;
+import com.restaurantos.repository.DishRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -13,22 +17,31 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * Quản lý trạng thái Giỏ hàng nhóm thời gian thực (Collaborative Shared Cart) theo từng bàn.
+ * Lưu ý kiến trúc (SF-10): Giỏ hàng nháp trước khi đặt đơn (cartCache) và danh sách idempotencyKey gần nhất
+ * (processedIdempotencyKeys, tối đa 1000 keys/bàn) được giữ trong bộ nhớ của tiến trình hiện tại (single-instance).
+ * Khi tạo đơn chính thức (OrderService.createOrder), toàn bộ món và giá tiền được đối chiếu và lưu bền vững xuống PostgreSQL.
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class TableCartService {
 
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
+    private final DishRepository dishRepository;
+    private final DishPortionRepository dishPortionRepository;
 
     // Cache giỏ hàng nhóm trong bộ nhớ thread-safe: key = tableId
     private final Map<UUID, CartDtos.TableCartDto> cartCache = new ConcurrentHashMap<>();
     // Khóa đồng bộ per-table để tránh race condition khi nhiều khách cùng thao tác
     private final Map<UUID, Object> tableLocks = new ConcurrentHashMap<>();
-    // Lưu vết idempotencyKey gần nhất theo từng bàn (giới hạn 200 keys/bàn) để chống nhân đôi thao tác
+    // Lưu vết idempotencyKey gần nhất theo từng bàn (giới hạn 1000 keys/bàn) để chống nhân đôi thao tác
     private final Map<UUID, Set<String>> processedIdempotencyKeys = new ConcurrentHashMap<>();
 
     private static final int SUBMIT_LOCK_TTL_SECONDS = 10;
-    private static final int MAX_IDEMPOTENCY_KEYS_PER_TABLE = 200;
+    private static final int MAX_ITEM_QUANTITY = 99;
+    private static final int MAX_IDEMPOTENCY_KEYS_PER_TABLE = 1000;
 
     /**
      * Lấy snapshot giỏ hàng nhóm hiện tại (hỗ trợ Reconnect REST Sync - AC-06).
@@ -62,11 +75,12 @@ public class TableCartService {
     }
 
     /**
-     * Thực hiện thao tác trên giỏ hàng nhóm (ADD_ITEM, UPDATE_QTY, REMOVE_ITEM, LOCK_SUBMIT, UNLOCK_SUBMIT, CLEAR)
+     * Thực hiện thao tác trên giỏ hàng nhóm (ADD_ITEM, UPDATE_QTY, UPDATE_NOTE, UPDATE_CUSTOMER_NOTES,
+     * UPDATE_ALLERGY_NOTE, REMOVE_ITEM, LOCK_SUBMIT, UNLOCK_SUBMIT, CLEAR)
      * và broadcast tới Topic STOMP: /topic/table/{tableId}/cart.
      */
     public CartDtos.TableCartDto applyAction(UUID tableId, CartDtos.CartActionRequest request) {
-        if (request == null || request.action() == null) {
+        if (request == null || request.action() == null || request.action().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thao tác giỏ hàng không hợp lệ");
         }
 
@@ -76,7 +90,7 @@ public class TableCartService {
         synchronized (lock) {
             CartDtos.TableCartDto current = getCart(tableId);
 
-            // Kiểm tra Idempotency Key (tránh cộng dồn món khi client retry mạng)
+            // Kiểm tra Idempotency Key (tránh cộng dồn món hoặc kéo dài TTL khóa khi client retry mạng)
             String idempotencyKey = request.idempotencyKey();
             if (idempotencyKey != null && !idempotencyKey.isBlank()) {
                 Set<String> tableKeys = processedIdempotencyKeys.computeIfAbsent(
@@ -86,10 +100,10 @@ public class TableCartService {
                 }
             }
 
-            String action = request.action().toUpperCase(Locale.ROOT);
+            String action = request.action().trim().toUpperCase(Locale.ROOT);
             Instant now = Instant.now();
 
-            // 1. Thao tác Khóa gửi bếp (Distributed Submit Lock - AC-05)
+            // 1. Thao tác Khóa gửi bếp (Distributed Submit Lock - AC-05 & SF-4)
             if ("LOCK_SUBMIT".equals(action)) {
                 if (current.isSubmitLocked() && current.submitLockExpiresAt() != null && now.isBefore(current.submitLockExpiresAt())) {
                     if (!Objects.equals(current.submitLockedBy(), request.actorName())) {
@@ -112,11 +126,12 @@ public class TableCartService {
                         current.lastSubmittedOrderId()
                 );
                 cartCache.put(tableId, updatedCart);
+                recordIdempotencyKey(tableId, idempotencyKey);
                 broadcastCart(tableId, updatedCart);
                 return updatedCart;
             }
 
-            // 2. Thao tác Mở khóa gửi bếp
+            // 2. Thao tác Mở khóa gửi bếp (SF-4)
             if ("UNLOCK_SUBMIT".equals(action)) {
                 updatedCart = new CartDtos.TableCartDto(
                         tableId,
@@ -131,6 +146,7 @@ public class TableCartService {
                         current.lastSubmittedOrderId()
                 );
                 cartCache.put(tableId, updatedCart);
+                recordIdempotencyKey(tableId, idempotencyKey);
                 broadcastCart(tableId, updatedCart);
                 return updatedCart;
             }
@@ -154,7 +170,21 @@ public class TableCartService {
                         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu thông tin món cần thêm");
                     }
                     CartDtos.CartItemDto itemToAdd = request.item();
-                    String key = itemToAdd.itemKey();
+
+                    // MF-5: Chặn số lượng âm, bằng 0 hoặc vượt ngưỡng cho phép
+                    if (itemToAdd.quantity() < 1 || itemToAdd.quantity() > MAX_ITEM_QUANTITY) {
+                        throw new ResponseStatusException(
+                                HttpStatus.BAD_REQUEST,
+                                "Số lượng món thêm vào giỏ phải từ 1 đến " + MAX_ITEM_QUANTITY);
+                    }
+                    if (itemToAdd.dishId() == null) {
+                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "dishId không được để trống");
+                    }
+
+                    // SF-1: Đối chiếu món và phần ăn trực tiếp từ DB, lấy unitPrice chuẩn từ server thay vì tin client
+                    CartDtos.CartItemDto verifiedItem = verifyAndNormalizeCartItem(itemToAdd, now);
+
+                    String key = verifiedItem.itemKey();
                     int existingIndex = -1;
                     for (int i = 0; i < newItems.size(); i++) {
                         if (Objects.equals(newItems.get(i).itemKey(), key)) {
@@ -165,23 +195,29 @@ public class TableCartService {
 
                     if (existingIndex >= 0) {
                         CartDtos.CartItemDto old = newItems.get(existingIndex);
+                        int mergedQty = old.quantity() + verifiedItem.quantity();
+                        if (mergedQty > MAX_ITEM_QUANTITY) {
+                            throw new ResponseStatusException(
+                                    HttpStatus.BAD_REQUEST,
+                                    "Tổng số lượng cho một dòng món không được vượt quá " + MAX_ITEM_QUANTITY);
+                        }
                         CartDtos.CartItemDto merged = new CartDtos.CartItemDto(
                                 old.itemKey(),
-                                old.dishId(),
-                                old.dishName(),
-                                old.portionId(),
-                                old.portionName(),
-                                old.unitPrice(),
-                                old.quantity() + itemToAdd.quantity(),
-                                itemToAdd.notes() != null ? itemToAdd.notes() : old.notes(),
-                                itemToAdd.modifiers() != null ? itemToAdd.modifiers() : old.modifiers(),
-                                itemToAdd.addedByDeviceId() != null ? itemToAdd.addedByDeviceId() : old.addedByDeviceId(),
-                                itemToAdd.addedByName() != null ? itemToAdd.addedByName() : old.addedByName(),
+                                verifiedItem.dishId(),
+                                verifiedItem.dishName(),
+                                verifiedItem.portionId(),
+                                verifiedItem.portionName(),
+                                verifiedItem.unitPrice(),
+                                mergedQty,
+                                verifiedItem.notes() != null ? verifiedItem.notes() : old.notes(),
+                                verifiedItem.modifiers() != null ? verifiedItem.modifiers() : old.modifiers(),
+                                verifiedItem.addedByDeviceId() != null ? verifiedItem.addedByDeviceId() : old.addedByDeviceId(),
+                                verifiedItem.addedByName() != null ? verifiedItem.addedByName() : old.addedByName(),
                                 now
                         );
                         newItems.set(existingIndex, merged);
                     } else {
-                        newItems.add(itemToAdd);
+                        newItems.add(verifiedItem);
                     }
                 }
 
@@ -195,6 +231,11 @@ public class TableCartService {
                             if (newQty <= 0) {
                                 newItems.remove(i);
                             } else {
+                                if (newQty > MAX_ITEM_QUANTITY) {
+                                    throw new ResponseStatusException(
+                                            HttpStatus.BAD_REQUEST,
+                                            "Tổng số lượng cho một dòng món không được vượt quá " + MAX_ITEM_QUANTITY);
+                                }
                                 CartDtos.CartItemDto updated = new CartDtos.CartItemDto(
                                         it.itemKey(),
                                         it.dishId(),
@@ -268,7 +309,7 @@ public class TableCartService {
                 default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Hành động không hỗ trợ: " + action);
             }
 
-            // Tính toán lại tổng tiền số nguyên VND
+            // Tính toán lại tổng tiền số nguyên VND dựa trên unitPrice chuẩn từ DB
             long total = 0L;
             for (CartDtos.CartItemDto it : newItems) {
                 total += (it.unitPrice() != null ? it.unitPrice() : 0L) * it.quantity();
@@ -294,6 +335,81 @@ public class TableCartService {
         return updatedCart;
     }
 
+    /**
+     * SF-1: Tra cứu món & khẩu phần từ DB để chống client giả mạo unitPrice hoặc thêm món không tồn tại / hết hàng.
+     */
+    private CartDtos.CartItemDto verifyAndNormalizeCartItem(CartDtos.CartItemDto rawItem, Instant now) {
+        DishEntity dish = dishRepository.findById(rawItem.dishId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST, "Món ăn không tồn tại: " + rawItem.dishId()));
+
+        if (Boolean.FALSE.equals(dish.getIsAvailable())) {
+            String reason = (dish.getSoldOutReason() != null && !dish.getSoldOutReason().isBlank())
+                    ? dish.getSoldOutReason()
+                    : "Tạm hết hàng";
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Món '" + dish.getName() + "' hiện không thể gọi (" + reason + ")");
+        }
+
+        DishPortionEntity resolvedPortion;
+        if (rawItem.portionId() != null) {
+            resolvedPortion = dishPortionRepository.findById(rawItem.portionId())
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST, "Phần ăn không tồn tại: " + rawItem.portionId()));
+            if (!dish.getId().equals(resolvedPortion.getDishId())) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Phần ăn '" + resolvedPortion.getPortionName() + "' không thuộc món '" + dish.getName() + "'");
+            }
+        } else {
+            Optional<DishPortionEntity> defaultPortion = dishPortionRepository.findByDishIdAndIsDefaultTrue(dish.getId());
+            resolvedPortion = defaultPortion
+                    .or(() -> dishPortionRepository.findByDishId(dish.getId()).stream().findFirst())
+                    .orElse(null);
+
+            if (resolvedPortion == null && !Boolean.TRUE.equals(dish.getIsCombo())) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Món '" + dish.getName() + "' hiện chưa có định lượng phục vụ");
+            }
+        }
+
+        UUID portionId = resolvedPortion != null ? resolvedPortion.getId() : null;
+        String portionName = resolvedPortion != null ? resolvedPortion.getPortionName() : "Mặc định";
+        Long serverUnitPrice = resolvedPortion != null ? resolvedPortion.getPrice() : dish.getPrice();
+
+        if (Boolean.TRUE.equals(dish.getIsCombo())) {
+            if (dish.getPrice() != null && dish.getPrice() > 0) {
+                serverUnitPrice = dish.getPrice();
+            }
+            portionName = "Combo";
+        }
+
+        if (serverUnitPrice == null || serverUnitPrice < 0L) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Giá món '" + dish.getName() + "' trên hệ thống chưa hợp lệ");
+        }
+
+        String resolvedItemKey = (rawItem.itemKey() != null && !rawItem.itemKey().isBlank())
+                ? rawItem.itemKey().trim()
+                : dish.getId() + "::" + (portionId != null ? portionId : "default");
+
+        return new CartDtos.CartItemDto(
+                resolvedItemKey,
+                dish.getId(),
+                dish.getName(),
+                portionId,
+                portionName,
+                serverUnitPrice,
+                rawItem.quantity(),
+                rawItem.notes(),
+                rawItem.modifiers(),
+                rawItem.addedByDeviceId(),
+                rawItem.addedByName(),
+                rawItem.addedAt() != null ? rawItem.addedAt() : now
+        );
+    }
+
     private void recordIdempotencyKey(UUID tableId, String idempotencyKey) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             return;
@@ -302,8 +418,10 @@ public class TableCartService {
         if (tableKeys.size() >= MAX_IDEMPOTENCY_KEYS_PER_TABLE) {
             Iterator<String> it = tableKeys.iterator();
             if (it.hasNext()) {
-                it.next();
+                String evicted = it.next();
                 it.remove();
+                log.warn("Đã xóa idempotencyKey cũ nhất ({}) của giỏ bàn {} do đạt ngưỡng {} keys",
+                        evicted, tableId, MAX_IDEMPOTENCY_KEYS_PER_TABLE);
             }
         }
         tableKeys.add(idempotencyKey.trim());
@@ -321,7 +439,7 @@ public class TableCartService {
     }
 
     /**
-     * Xóa giỏ hàng khi đơn đã tạo thành công và broadcast tới bàn để chuyển hướng sang /orders (AC-05).
+     * Xóa giỏ hàng khi đơn từ giỏ nhóm đã tạo thành công và broadcast tới bàn để chuyển hướng sang /orders (AC-05).
      */
     public void clearCartOnOrderPlaced(UUID tableId, UUID orderId) {
         Object lock = tableLocks.computeIfAbsent(tableId, k -> new Object());

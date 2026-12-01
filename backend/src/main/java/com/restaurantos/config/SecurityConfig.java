@@ -120,7 +120,6 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/orders/items/*/serve").hasAuthority("ORDER:ITEM_SERVE_EXPEDITE:UPDATE")
                         .requestMatchers(HttpMethod.POST, "/api/v1/orders").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/orders/*").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/orders/items/*/nudge").permitAll()
 
                         // 10b. Customer Portal APIs (Xác thực qua X-Table-Token hoặc Table PIN)
                         .requestMatchers("/api/v1/customer/**").permitAll()

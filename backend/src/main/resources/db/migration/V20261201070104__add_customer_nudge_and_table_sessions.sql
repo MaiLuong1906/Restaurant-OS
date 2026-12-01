@@ -27,5 +27,8 @@ CREATE TABLE IF NOT EXISTS table_sessions (
     closed_at TIMESTAMPTZ
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_table_sessions_one_active
+    ON table_sessions(table_id)
+    WHERE is_active;
+
 CREATE INDEX IF NOT EXISTS idx_table_sessions_table_active ON table_sessions(table_id, is_active);
-CREATE INDEX IF NOT EXISTS idx_table_sessions_table_id ON table_sessions(table_id);

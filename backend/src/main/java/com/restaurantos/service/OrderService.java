@@ -1,5 +1,6 @@
 package com.restaurantos.service;
 
+import com.restaurantos.common.enums.DishCategory;
 import com.restaurantos.dto.OrderDtos;
 import com.restaurantos.entity.*;
 import com.restaurantos.enums.TableStatus;
@@ -9,6 +10,7 @@ import com.restaurantos.security.CustomerTableAuthService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
@@ -48,19 +50,43 @@ public class OrderService {
     @Transactional
     public OrderDtos.OrderResponse createOrder(OrderDtos.CreateOrderRequest req) {
 
-        // 1. Idempotency check
-        if (req.idempotencyKey() != null && !req.idempotencyKey().isBlank()) {
-            var existing = orderRepository.findByIdempotencyKey(req.idempotencyKey());
-            if (existing.isPresent()) {
-                return toOrderResponse(existing.get(),
-                        orderItemRepository.findByOrderId(existing.get().getId()));
+        UUID tableUuid = parseUuid(req.tableId(), "tableId");
+        String normalizedIdempotencyKey = (req.idempotencyKey() != null && !req.idempotencyKey().isBlank())
+                ? req.idempotencyKey().trim()
+                : null;
+
+        // 1. Idempotency check sơ bộ (SF-2: đối chiếu tableId để chặn dùng lại key của bàn khác)
+        if (normalizedIdempotencyKey != null) {
+            var existingOpt = orderRepository.findByIdempotencyKey(normalizedIdempotencyKey);
+            if (existingOpt.isPresent()) {
+                OrderEntity existing = existingOpt.get();
+                if (!tableUuid.equals(existing.getTableId())) {
+                    throw BusinessException.conflict(
+                            "IDEMPOTENCY_KEY_REUSED",
+                            "Idempotency key này đã được sử dụng cho một bàn khác.");
+                }
+                return toOrderResponse(existing, orderItemRepository.findByOrderId(existing.getId()));
             }
         }
 
-        // 2. Validate table
-        UUID tableUuid = parseUuid(req.tableId(), "tableId");
-        TableEntity table = tableRepository.findById(tableUuid)
+        // 2. Validate & khóa dòng bàn để tuần tự hóa các lượt submit đồng thời trên cùng bàn (SF-3)
+        TableEntity table = tableRepository.findByIdForUpdate(tableUuid)
+                .or(() -> tableRepository.findById(tableUuid))
                 .orElseThrow(() -> new IllegalArgumentException("Bàn không tồn tại: " + req.tableId()));
+
+        // Kiểm tra lại idempotency sau khi giữ khóa bàn (nếu máy bạn cùng bàn vừa commit xong trước đó)
+        if (normalizedIdempotencyKey != null) {
+            var existingAfterLock = orderRepository.findByIdempotencyKey(normalizedIdempotencyKey);
+            if (existingAfterLock.isPresent()) {
+                OrderEntity existing = existingAfterLock.get();
+                if (!tableUuid.equals(existing.getTableId())) {
+                    throw BusinessException.conflict(
+                            "IDEMPOTENCY_KEY_REUSED",
+                            "Idempotency key này đã được sử dụng cho một bàn khác.");
+                }
+                return toOrderResponse(existing, orderItemRepository.findByOrderId(existing.getId()));
+            }
+        }
 
         // Chặn mở đơn trên bàn đang dọn dẹp (CLEANING)
         if ("CLEANING".equalsIgnoreCase(table.getStatus())) {
@@ -218,46 +244,56 @@ public class OrderService {
                 tableUuid, List.of("PLACED", "CONFIRMED", "SERVED"));
 
         OrderEntity order;
-        if (!activeOrdersForTable.isEmpty()) {
-            // Trường hợp: Bàn đang phục vụ gọi thêm món mới
-            order = activeOrdersForTable.get(0);
+        try {
+            if (!activeOrdersForTable.isEmpty()) {
+                // Trường hợp: Bàn đang phục vụ gọi thêm món mới
+                order = activeOrdersForTable.get(0);
 
-            // Kiểm tra Idempotency cho lượt gọi thêm món: nếu trùng key lượt trước -> trả về luôn tránh nhân đôi món
-            if (req.idempotencyKey() != null && !req.idempotencyKey().isBlank()
-                    && req.idempotencyKey().equals(order.getIdempotencyKey())) {
-                List<OrderItemEntity> existingItems = orderItemRepository.findByOrderId(order.getId());
-                return toOrderResponse(order, existingItems);
-            }
+                // Kiểm tra Idempotency cho lượt gọi thêm món: nếu trùng key lượt trước -> trả về luôn tránh nhân đôi món
+                if (normalizedIdempotencyKey != null
+                        && normalizedIdempotencyKey.equals(order.getIdempotencyKey())) {
+                    List<OrderItemEntity> existingItems = orderItemRepository.findByOrderId(order.getId());
+                    return toOrderResponse(order, existingItems);
+                }
 
-            order.setTotalAmount(order.getTotalAmount() + totalAmount);
-            if ("SERVED".equalsIgnoreCase(order.getStatus())) {
-                order.setStatus("PLACED"); // Có món mới WAITING nên không còn ở trạng thái đã phục vụ hết
+                order.setTotalAmount(order.getTotalAmount() + totalAmount);
+                if ("SERVED".equalsIgnoreCase(order.getStatus())) {
+                    order.setStatus("PLACED"); // Có món mới WAITING nên không còn ở trạng thái đã phục vụ hết
+                }
+                if (normalizedIdempotencyKey != null) {
+                    order.setIdempotencyKey(normalizedIdempotencyKey); // Lưu idempotency key của lượt gọi thêm này
+                }
+                order.setUpdatedAt(now);
+                if (req.customerNotes() != null && !req.customerNotes().isBlank()) {
+                    String existingNotes = order.getCustomerNotes() != null ? order.getCustomerNotes() + " | " : "";
+                    order.setCustomerNotes(existingNotes + req.customerNotes());
+                }
+                order = orderRepository.save(order);
+                orderRepository.flush();
+            } else {
+                // Trường hợp: Bàn mới mở đơn
+                String orderCode = "ORD-" + System.currentTimeMillis();
+                order = OrderEntity.builder()
+                        .id(UUID.randomUUID())
+                        .tableId(tableUuid)
+                        .status("PLACED")
+                        .totalAmount(totalAmount)
+                        .idempotencyKey(normalizedIdempotencyKey)
+                        .customerNotes(req.customerNotes())
+                        .orderCode(orderCode)
+                        .openedAt(now)
+                        .createdAt(now)
+                        .updatedAt(now)
+                        .build();
+                order = orderRepository.save(order);
+                orderRepository.flush();
             }
-            if (req.idempotencyKey() != null && !req.idempotencyKey().isBlank()) {
-                order.setIdempotencyKey(req.idempotencyKey()); // Lưu idempotency key của lượt gọi thêm này
-            }
-            order.setUpdatedAt(now);
-            if (req.customerNotes() != null && !req.customerNotes().isBlank()) {
-                String existingNotes = order.getCustomerNotes() != null ? order.getCustomerNotes() + " | " : "";
-                order.setCustomerNotes(existingNotes + req.customerNotes());
-            }
-            order = orderRepository.save(order);
-        } else {
-            // Trường hợp: Bàn mới mở đơn
-            String orderCode = "ORD-" + System.currentTimeMillis();
-            order = OrderEntity.builder()
-                    .id(UUID.randomUUID())
-                    .tableId(tableUuid)
-                    .status("PLACED")
-                    .totalAmount(totalAmount)
-                    .idempotencyKey(req.idempotencyKey())
-                    .customerNotes(req.customerNotes())
-                    .orderCode(orderCode)
-                    .openedAt(now)
-                    .createdAt(now)
-                    .updatedAt(now)
-                    .build();
-            order = orderRepository.save(order);
+        } catch (DataIntegrityViolationException ex) {
+            log.warn("Xung đột ràng buộc duy nhất khi lưu đơn cho bàn {} (idempotencyKey={}): {}",
+                    tableUuid, normalizedIdempotencyKey, ex.getMessage());
+            throw BusinessException.conflict(
+                    "ORDER_IDEMPOTENCY_CONFLICT",
+                    "Đơn hàng đang được xử lý hoặc idempotencyKey đã được sử dụng. Vui lòng tải lại đơn của bàn.");
         }
 
         // 6. Lưu Order Items (gắn orderId)
@@ -290,8 +326,9 @@ public class OrderService {
         orderUpdatedEvent.put("timestamp", now);
         publishRealtimeEventAfterCommit(TableService.POS_TABLES_TOPIC, orderUpdatedEvent);
 
-        // 7. Đồng bộ giỏ hàng nhóm sau khi transaction commit: Xóa cart và broadcast ORDER_SUBMITTED để các máy cùng bàn chuyển trang
-        if (tableCartServiceProvider != null) {
+        // 7. SF-5: Chỉ xóa giỏ hàng nhóm & broadcast ORDER_SUBMITTED khi đơn được gửi từ giỏ nhóm của khách (fromSharedCart = true),
+        // tránh việc nhân viên/POS tạo đơn làm xóa mất giỏ hàng khách đang chọn trên điện thoại.
+        if (Boolean.TRUE.equals(req.fromSharedCart()) && tableCartServiceProvider != null) {
             TableCartService cartService = tableCartServiceProvider.getIfAvailable();
             if (cartService != null) {
                 Runnable clearAction = () -> {
@@ -426,15 +463,16 @@ public class OrderService {
     /**
      * POST /api/v1/customer/orders/items/{itemId}/nudge
      * Khách giục bếp cho món ăn đang chờ:
+     * - Khóa bi quan dòng món (SELECT ... FOR UPDATE) để chống lost update khi khách bấm đúp (MF-4).
      * - Yêu cầu xác thực X-Table-Token khớp bàn của đơn hàng.
      * - Trạng thái món phải là WAITING.
-     * - SLA Gatekeeper: Thời gian chờ >= 15 phút (900 giây) từ khi tạo món.
+     * - SLA Gatekeeper: Thời gian chờ đã vượt slaDeadline của món (mặc định 15 phút nếu món không gán slaDeadline).
      * - Cooldown Gatekeeper: Cách lần giục gần nhất >= 5 phút (300 giây).
      * - Broadcast tới KDS (/topic/kds/orders, /topic/kitchen-orders) và Waiter (/topic/waiter/alerts).
      */
     @Transactional
     public OrderDtos.CustomerNudgeResponse nudgeOrderItem(UUID itemId, String tableToken) {
-        OrderItemEntity item = orderItemRepository.findById(itemId)
+        OrderItemEntity item = orderItemRepository.findByIdForUpdate(itemId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Không tìm thấy món với ID: " + itemId));
 
@@ -556,17 +594,23 @@ public class OrderService {
         }
     }
 
+    /**
+     * SF-6: Định mức thời gian chế biến dự kiến (SLA) căn khớp với từ vựng DishCategory chuẩn của hệ thống:
+     * - DRINK / DESSERT: 5 phút
+     * - APPETIZER / SIDE_DISH: 10 phút
+     * - MAIN / COMBO (và mặc định): 15 phút
+     */
     private long resolvePrepMinutes(DishEntity dish) {
         if (dish == null || dish.getCategory() == null) {
             return 15L;
         }
-        String category = dish.getCategory().trim().toUpperCase(Locale.ROOT);
-        return switch (category) {
-            case "DRINK", "DO_UONG", "DESSERT", "TRANG_MIENG" -> 5L;
-            case "APPETIZER", "KHAI_VI" -> 10L;
-            case "SOUP", "MON_NUOC", "LAU" -> 20L;
-            default -> 15L;
-        };
+        return DishCategory.fromCode(dish.getCategory())
+                .map(category -> switch (category) {
+                    case DRINK, DESSERT -> 5L;
+                    case APPETIZER, SIDE_DISH -> 10L;
+                    case MAIN, COMBO -> 15L;
+                })
+                .orElse(15L);
     }
 
     private UUID parseUuid(String value, String field) {

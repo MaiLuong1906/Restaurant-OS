@@ -5,8 +5,10 @@ import com.restaurantos.entity.TableEntity;
 import com.restaurantos.entity.TableSessionEntity;
 import com.restaurantos.repository.TableRepository;
 import com.restaurantos.repository.TableSessionRepository;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,38 +20,62 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
+/**
+ * Quản lý phiên bàn & mã PIN 4 số của Chủ bàn (Table Host) cho Giỏ hàng nhóm.
+ * Lưu ý kiến trúc (SF-10): Bộ đếm chống brute-force PIN (pinAttemptsCache) và thứ tự khách (memberSequenceByTable)
+ * được lưu trong bộ nhớ của tiến trình hiện tại (single-instance); phiên bàn chính thức lưu bền vững trong bảng
+ * table_sessions kèm ràng buộc uq_table_sessions_one_active đảm bảo tối đa 1 phiên active mỗi bàn.
+ */
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class TableSessionService {
 
     private final TableRepository tableRepository;
     private final TableSessionRepository tableSessionRepository;
+    private final ObjectProvider<TableCartService> tableCartServiceProvider;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    // Lưu vết số lần nhập sai PIN theo tableId:deviceId: value = [count, lastFailedEpochMs]
+    // Lưu vết số lần nhập sai PIN: key = "{tableId}:{deviceId}" hoặc "TABLE:{tableId}", value = [count, lastFailedEpochMs]
     private final Map<String, long[]> pinAttemptsCache = new ConcurrentHashMap<>();
     // Đếm thứ tự khách gia nhập theo bàn để gán tên ngắn gọn ("Khách 2", "Khách 3"...) khi khách không nhập tên
-    private final Map<UUID, java.util.concurrent.atomic.AtomicInteger> memberSequenceByTable = new ConcurrentHashMap<>();
+    private final Map<UUID, AtomicInteger> memberSequenceByTable = new ConcurrentHashMap<>();
 
-    private static final int MAX_FAILED_ATTEMPTS = 3;
-    private static final long LOCKOUT_DURATION_MS = 30_000L; // 30s lockout
+    private static final int MAX_DEVICE_FAILED_ATTEMPTS = 3;
+    private static final int MAX_TABLE_FAILED_ATTEMPTS = 10;
+    private static final long LOCKOUT_DURATION_MS = 30_000L;       // Khóa 30s khi vượt ngưỡng
+    private static final long ATTEMPT_WINDOW_TTL_MS = 5 * 60_000L; // Reset các lần sai lẻ sau 5 phút không hoạt động
+
+    public TableSessionService(
+            TableRepository tableRepository,
+            TableSessionRepository tableSessionRepository) {
+        this(tableRepository, tableSessionRepository, null);
+    }
+
+    @Autowired
+    public TableSessionService(
+            TableRepository tableRepository,
+            TableSessionRepository tableSessionRepository,
+            ObjectProvider<TableCartService> tableCartServiceProvider) {
+        this.tableRepository = tableRepository;
+        this.tableSessionRepository = tableSessionRepository;
+        this.tableCartServiceProvider = tableCartServiceProvider;
+    }
 
     /**
-     * Lấy trạng thái phiên bàn:
-     * - Nếu chưa có session -> Tự động sinh session mới, người gọi là Host (kèm PIN 4 số).
-     * - Nếu đã có session và deviceId trùng host -> Trả về isHost = true (kèm PIN 4 số).
-     * - Nếu đã có session và deviceId khác -> Trả về isHost = false, requiresPin = true (giấu PIN).
+     * Lấy trạng thái phiên bàn (MF-1 & MF-2):
+     * - Khóa bi quan dòng bàn (SELECT ... FOR UPDATE) + partial unique index uq_table_sessions_one_active
+     *   để chống race condition tạo trùng 2 phiên active khi 2 khách quét QR đầu tiên cùng lúc.
+     * - Không bao giờ ghi plaintext PIN ra application log.
      */
     @Transactional
     public TableSessionDtos.TableSessionStatusResponse getSessionStatus(UUID tableId, String deviceId, String tableToken) {
-        TableEntity table = verifyTable(tableId, tableToken);
+        TableEntity table = verifyTableForUpdate(tableId, tableToken);
 
         Optional<TableSessionEntity> activeSessionOpt = tableSessionRepository.findByTableIdAndIsActiveTrue(tableId);
 
         if (activeSessionOpt.isEmpty()) {
-            // Khởi tạo phiên bàn mới cho Host
             String newPin = String.format("%04d", secureRandom.nextInt(10000));
             Instant now = Instant.now();
 
@@ -62,24 +88,33 @@ public class TableSessionService {
                     .updatedAt(now)
                     .build();
 
-            tableSessionRepository.save(session);
-            log.info("Khởi tạo phiên bàn mới thành công: Table={}, HostDevice={}, PIN={}", table.getTableNumber(), deviceId, newPin);
+            try {
+                tableSessionRepository.saveAndFlush(session);
+                log.info("Khởi tạo phiên bàn mới thành công: Table={}, HostDevice={}", table.getTableNumber(), deviceId);
 
-            return new TableSessionDtos.TableSessionStatusResponse(
-                    tableId,
-                    table.getTableNumber(),
-                    table.getStatus(),
-                    true,
-                    true,
-                    newPin,
-                    false
-            );
+                return new TableSessionDtos.TableSessionStatusResponse(
+                        tableId,
+                        table.getTableNumber(),
+                        table.getStatus(),
+                        true,
+                        true,
+                        newPin,
+                        false,
+                        0L
+                );
+            } catch (DataIntegrityViolationException ex) {
+                log.info("Phát hiện tạo đồng thời phiên bàn Table={}, đọc lại phiên active hiện hữu", table.getTableNumber());
+                activeSessionOpt = tableSessionRepository.findByTableIdAndIsActiveTrue(tableId);
+                if (activeSessionOpt.isEmpty()) {
+                    throw ex;
+                }
+            }
         }
 
         TableSessionEntity session = activeSessionOpt.get();
         boolean isHost = deviceId != null && deviceId.equals(session.getHostDeviceId());
-        String resolvedDeviceId = deviceId != null ? deviceId.trim() : "anonymous";
-        long lockoutSecondsLeft = isHost ? 0L : getLockoutSecondsLeft(tableId + ":" + resolvedDeviceId);
+        String resolvedDeviceId = (deviceId != null && !deviceId.isBlank()) ? deviceId.trim() : "anonymous";
+        long lockoutSecondsLeft = isHost ? 0L : getLockoutSecondsLeft(tableId, resolvedDeviceId);
 
         return new TableSessionDtos.TableSessionStatusResponse(
                 tableId,
@@ -94,9 +129,11 @@ public class TableSessionService {
     }
 
     /**
-     * Khách thứ 2 trở đi nhập mã PIN 4 số để gia nhập phiên bàn:
-     * - Rate-limiting: Nhập sai > 3 lần bị khóa 30s.
-     * - Nhập đúng -> Cấp sessionToken cho khách.
+     * Khách thứ 2 trở đi nhập mã PIN 4 số để gia nhập phiên bàn (MF-3):
+     * - Rate-limiting 2 tầng:
+     *   1) Theo thiết bị (tableId:deviceId): sai 3 lần khóa 30s.
+     *   2) Tổng toàn bàn (TABLE:tableId): sai cộng dồn 10 lần trong 5 phút khóa 30s bất kể đổi deviceId.
+     * - Các lần sai dưới ngưỡng tự hết hạn sau 5 phút.
      */
     @Transactional(readOnly = true)
     public TableSessionDtos.JoinTableSessionResponse joinSession(
@@ -104,12 +141,15 @@ public class TableSessionService {
             TableSessionDtos.JoinTableSessionRequest request,
             String tableToken) {
 
-        TableEntity table = verifyTable(tableId, tableToken);
-        String deviceId = request.deviceId() != null ? request.deviceId().trim() : "anonymous";
-        String rateLimitKey = tableId + ":" + deviceId;
+        TableEntity table = verifyTableReadOnly(tableId, tableToken);
+        String deviceId = (request.deviceId() != null && !request.deviceId().isBlank())
+                ? request.deviceId().trim()
+                : "anonymous";
+        String deviceKey = deviceRateLimitKey(tableId, deviceId);
+        String tableKey = tableRateLimitKey(tableId);
 
-        // 1. Kiểm tra Rate-limiting chống brute-force
-        checkPinRateLimit(rateLimitKey);
+        // 1. Kiểm tra Rate-limiting chống brute-force ở cả cấp bàn lẫn cấp thiết bị
+        checkPinRateLimit(tableId, deviceId);
 
         // 2. Kiểm tra phiên hoạt động của bàn
         TableSessionEntity session = tableSessionRepository.findByTableIdAndIsActiveTrue(tableId)
@@ -118,11 +158,16 @@ public class TableSessionService {
 
         // 3. Đối chiếu PIN 4 số
         if (!session.getSessionPin().equals(request.pin().trim())) {
-            recordFailedAttempt(rateLimitKey);
-            long[] attemptData = pinAttemptsCache.get(rateLimitKey);
-            int failedCount = attemptData != null ? (int) attemptData[0] : 1;
-            int remaining = Math.max(0, MAX_FAILED_ATTEMPTS - failedCount);
+            int deviceFailures = recordFailedAttempt(deviceKey);
+            int tableFailures = recordFailedAttempt(tableKey);
 
+            if (tableFailures >= MAX_TABLE_FAILED_ATTEMPTS) {
+                throw new ResponseStatusException(
+                        HttpStatus.TOO_MANY_REQUESTS,
+                        "Bàn này đã nhập sai mã PIN quá nhiều lần. Tạm khóa nhập PIN trong 30 giây để bảo vệ phiên bàn.");
+            }
+
+            int remaining = Math.max(0, MAX_DEVICE_FAILED_ATTEMPTS - deviceFailures);
             if (remaining == 0) {
                 throw new ResponseStatusException(
                         HttpStatus.TOO_MANY_REQUESTS,
@@ -133,15 +178,15 @@ public class TableSessionService {
                     "Mã PIN không chính xác. Bạn còn " + remaining + " lần thử.");
         }
 
-        // 4. Nhập đúng -> Xóa bộ đếm lỗi, gán tên hiển thị (hoặc "Khách 2", "Khách 3"...) và trả về thành công
-        pinAttemptsCache.remove(rateLimitKey);
+        // 4. Nhập đúng -> Xóa bộ đếm lỗi của thiết bị (giữ bộ đếm tổng bàn chống dò mã song song)
+        pinAttemptsCache.remove(deviceKey);
         String rawName = request.customerName() != null ? request.customerName().trim() : "";
         String assignedName;
         if (!rawName.isEmpty()) {
             assignedName = rawName;
         } else {
             int memberNo = memberSequenceByTable
-                    .computeIfAbsent(tableId, k -> new java.util.concurrent.atomic.AtomicInteger(1))
+                    .computeIfAbsent(tableId, k -> new AtomicInteger(1))
                     .incrementAndGet();
             assignedName = "Khách " + memberNo;
         }
@@ -159,84 +204,131 @@ public class TableSessionService {
     }
 
     /**
-     * Đóng phiên bàn khi thanh toán hoàn tất hoặc bàn chuyển sang VACANT:
-     * - Vô hiệu hóa active session.
-     * - Đổi mới qr_code_token của bàn để hủy liên kết các mã QR cũ.
+     * Đóng phiên bàn khi bàn chuyển về VACANT (MF-6):
+     * - Vô hiệu hóa active session và dọn sạch giỏ hàng nhóm + cache rate-limit của phiên cũ.
+     * - KHÔNG xoay qr_code_token để giữ nguyên hiệu lực cho mã QR in cố định trên bàn và link đặt bàn trước
+     *   (bí mật theo từng lượt khách đã có mã PIN 4 số của phiên bàn bảo vệ).
      */
     @Transactional
-    public void closeSessionAndRotateQr(UUID tableId) {
+    public void closeSession(UUID tableId) {
         TableEntity table = tableRepository.findById(tableId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Bàn không tồn tại"));
 
+        Instant now = Instant.now();
         tableSessionRepository.findByTableIdAndIsActiveTrue(tableId).ifPresent(session -> {
             session.setIsActive(false);
-            session.setClosedAt(Instant.now());
-            session.setUpdatedAt(Instant.now());
+            session.setClosedAt(now);
+            session.setUpdatedAt(now);
             tableSessionRepository.save(session);
             log.info("Đã đóng phiên bàn Table={}", table.getTableNumber());
         });
 
-        // Xoay mã QR mới & reset bộ đếm khách của phiên cũ
+        // Dọn dẹp bộ đếm thành viên, rate-limit PIN và giỏ hàng nháp của phiên cũ
         memberSequenceByTable.remove(tableId);
-        String newQrToken = UUID.randomUUID().toString();
-        table.setQrCodeToken(newQrToken);
-        table.setUpdatedAt(Instant.now());
-        tableRepository.save(table);
-        log.info("Đã làm mới mã QR token cho Table={}", table.getTableNumber());
+        String prefix = tableId + ":";
+        pinAttemptsCache.remove(tableRateLimitKey(tableId));
+        pinAttemptsCache.keySet().removeIf(k -> k.startsWith(prefix));
+
+        if (tableCartServiceProvider != null) {
+            TableCartService cartService = tableCartServiceProvider.getIfAvailable();
+            if (cartService != null) {
+                cartService.clearCartForClosedSession(tableId);
+            }
+        }
     }
 
-    private long getLockoutSecondsLeft(String rateLimitKey) {
-        long[] attemptData = pinAttemptsCache.get(rateLimitKey);
+    private String deviceRateLimitKey(UUID tableId, String deviceId) {
+        return tableId + ":" + deviceId;
+    }
+
+    private String tableRateLimitKey(UUID tableId) {
+        return "TABLE:" + tableId;
+    }
+
+    private long getLockoutSecondsLeft(UUID tableId, String deviceId) {
+        long deviceLockout = getKeyLockoutSeconds(deviceRateLimitKey(tableId, deviceId), MAX_DEVICE_FAILED_ATTEMPTS);
+        long tableLockout = getKeyLockoutSeconds(tableRateLimitKey(tableId), MAX_TABLE_FAILED_ATTEMPTS);
+        return Math.max(deviceLockout, tableLockout);
+    }
+
+    private long getKeyLockoutSeconds(String key, int maxAttempts) {
+        long[] attemptData = pinAttemptsCache.get(key);
         if (attemptData == null) {
             return 0L;
         }
         int count = (int) attemptData[0];
         long lastFailedAt = attemptData[1];
         long now = System.currentTimeMillis();
+        long elapsed = now - lastFailedAt;
 
-        if (count >= MAX_FAILED_ATTEMPTS) {
-            long elapsed = now - lastFailedAt;
+        if (count >= maxAttempts) {
             if (elapsed < LOCKOUT_DURATION_MS) {
                 return (LOCKOUT_DURATION_MS - elapsed + 999) / 1000;
             }
-            pinAttemptsCache.remove(rateLimitKey);
+            pinAttemptsCache.remove(key);
+            return 0L;
+        }
+
+        // Hết hạn các lần sai lẻ dưới ngưỡng sau 5 phút
+        if (elapsed >= ATTEMPT_WINDOW_TTL_MS) {
+            pinAttemptsCache.remove(key);
         }
         return 0L;
     }
 
-    private void checkPinRateLimit(String rateLimitKey) {
-        long secondsLeft = getLockoutSecondsLeft(rateLimitKey);
-        if (secondsLeft > 0) {
+    private void checkPinRateLimit(UUID tableId, String deviceId) {
+        long tableSecondsLeft = getKeyLockoutSeconds(tableRateLimitKey(tableId), MAX_TABLE_FAILED_ATTEMPTS);
+        if (tableSecondsLeft > 0) {
             throw new ResponseStatusException(
                     HttpStatus.TOO_MANY_REQUESTS,
-                    "Bạn đã nhập sai mã PIN quá 3 lần. Vui lòng thử lại sau " + secondsLeft + " giây.");
+                    "Bàn này đang tạm khóa nhập mã PIN để chống dò mã. Vui lòng thử lại sau " + tableSecondsLeft + " giây.");
+        }
+        long deviceSecondsLeft = getKeyLockoutSeconds(deviceRateLimitKey(tableId, deviceId), MAX_DEVICE_FAILED_ATTEMPTS);
+        if (deviceSecondsLeft > 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "Bạn đã nhập sai mã PIN quá 3 lần. Vui lòng thử lại sau " + deviceSecondsLeft + " giây.");
         }
     }
 
-    private void recordFailedAttempt(String deviceId) {
+    private int recordFailedAttempt(String key) {
         long now = System.currentTimeMillis();
-        pinAttemptsCache.compute(deviceId, (k, v) -> {
-            if (v == null) {
+        long[] updated = pinAttemptsCache.compute(key, (k, v) -> {
+            if (v == null || (now - v[1]) >= ATTEMPT_WINDOW_TTL_MS) {
                 return new long[]{1, now};
             }
-            int currentCount = (int) v[0];
-            return new long[]{currentCount + 1, now};
+            return new long[]{v[0] + 1, now};
         });
+        return (int) updated[0];
     }
 
-    private TableEntity verifyTable(UUID tableId, String tableToken) {
+    private TableEntity verifyTableForUpdate(UUID tableId, String tableToken) {
+        validateTokenHeaderPresent(tableToken);
+        TableEntity table = tableRepository.findByIdForUpdate(tableId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Bàn không tồn tại"));
+        validateQrTokenMatches(table, tableToken);
+        return table;
+    }
+
+    private TableEntity verifyTableReadOnly(UUID tableId, String tableToken) {
+        validateTokenHeaderPresent(tableToken);
+        TableEntity table = tableRepository.findById(tableId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Bàn không tồn tại"));
+        validateQrTokenMatches(table, tableToken);
+        return table;
+    }
+
+    private void validateTokenHeaderPresent(String tableToken) {
         if (tableToken == null || tableToken.isBlank()) {
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,
                     "Yêu cầu mã QR bàn hợp lệ (X-Table-Token) để truy cập phiên bàn");
         }
+    }
 
-        TableEntity table = tableRepository.findById(tableId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Bàn không tồn tại"));
-
+    private void validateQrTokenMatches(TableEntity table, String tableToken) {
         if (table.getQrCodeToken() == null || !table.getQrCodeToken().equals(tableToken.trim())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Mã QR bàn không khớp với bàn này");
         }
-        return table;
     }
 }

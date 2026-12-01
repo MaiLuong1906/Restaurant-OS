@@ -31,7 +31,7 @@ public class CustomerPortalController {
 
     /**
      * POST /api/v1/customer/orders/items/{itemId}/nudge
-     * Khách giục bếp cho món ăn đang chờ (WAITING) sau 15 phút, cooldown 5 phút.
+     * Khách giục bếp cho món ăn đang chờ (WAITING) khi đã quá thời hạn chế biến dự kiến (SLA) của món, cooldown 5 phút.
      */
     @PostMapping("/orders/items/{itemId}/nudge")
     public ResponseEntity<ApiResponse<OrderDtos.CustomerNudgeResponse>> nudgeOrderItem(
@@ -100,7 +100,7 @@ public class CustomerPortalController {
     @PostMapping("/tables/{tableId}/cart/action")
     public ResponseEntity<ApiResponse<CartDtos.TableCartDto>> applyCartAction(
             @PathVariable String tableId,
-            @RequestBody CartDtos.CartActionRequest request,
+            @Valid @RequestBody CartDtos.CartActionRequest request,
             @RequestHeader(value = "X-Table-Token", required = false) String tableToken) {
         UUID uuid = parseUuid(tableId, "tableId");
         customerTableAuthService.verifyCanCreateOrder(tableId, tableToken, null);
