@@ -195,38 +195,70 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     expect(table1Occupied?.items).toHaveLength(0);
   });
 
-  it('UC3: phải gộp nhiều bàn (giữ trạng thái Đang phục vụ) và tách các bàn đã gộp chuẩn số nguyên VND', () => {
+  it('UC3: phải gộp nhiều bàn qua API /pos/invoices/merge (giữ trạng thái Đang phục vụ) và tách qua /pos/tables/split chuẩn số nguyên VND', async () => {
+    const t4Uuid = '44444444-4444-4444-8444-444444444444';
+    const t6Uuid = '66666666-6666-4666-8666-666666666666';
+    const t8Uuid = '88888888-8888-4888-8888-888888888888';
+
+    usePosStore.setState({
+      tables: [
+        { ...TEST_SEED_TABLES.find((t) => t.id === 't4')!, id: t4Uuid, items: TEST_SEED_TABLES.find((t) => t.id === 't4')!.items.map((it) => ({ ...it })) },
+        { ...TEST_SEED_TABLES.find((t) => t.id === 't6')!, id: t6Uuid, items: TEST_SEED_TABLES.find((t) => t.id === 't6')!.items.map((it) => ({ ...it })) },
+        { ...TEST_SEED_TABLES.find((t) => t.id === 't8')!, id: t8Uuid, items: [] },
+      ],
+    });
+
+    const spy = vi.spyOn(apiClient, 'fetchApi').mockResolvedValue([]);
+
     const store = usePosStore.getState();
-    const t4Before = store.tables.find((t) => t.id === 't4')!;
-    const t6Before = store.tables.find((t) => t.id === 't6')!;
-    const t8Before = store.tables.find((t) => t.id === 't8')!;
+    const t4Before = store.tables.find((t) => t.id === t4Uuid)!;
+    const t6Before = store.tables.find((t) => t.id === t6Uuid)!;
+    const t8Before = store.tables.find((t) => t.id === t8Uuid)!;
     const t4TotalBefore = computeTableSubtotal(t4Before);
     const t6TotalBefore = computeTableSubtotal(t6Before);
     const t4GuestsBefore = t4Before.guests;
     const t6GuestsBefore = t6Before.guests;
 
     // Gộp 3 bàn: t6 (OCCUPIED) + t8 (IDLE) vào t4 (OVERDUE)
-    store.mergeTables(['t6', 't8'], 't4');
+    store.mergeTables([t6Uuid, t8Uuid], t4Uuid);
+    await new Promise((r) => setTimeout(r, 15));
 
-    const t4AfterMerge = usePosStore.getState().tables.find((t) => t.id === 't4')!;
-    const t6AfterMerge = usePosStore.getState().tables.find((t) => t.id === 't6')!;
-    const t8AfterMerge = usePosStore.getState().tables.find((t) => t.id === 't8')!;
+    expect(spy).toHaveBeenCalledWith(
+      '/pos/invoices/merge',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'X-Idempotency-Key': expect.any(String) }),
+      })
+    );
+
+    const t4AfterMerge = usePosStore.getState().tables.find((t) => t.id === t4Uuid)!;
+    const t6AfterMerge = usePosStore.getState().tables.find((t) => t.id === t6Uuid)!;
+    const t8AfterMerge = usePosStore.getState().tables.find((t) => t.id === t8Uuid)!;
 
     // Các bàn được gộp vẫn giữ trạng thái Đang phục vụ (OCCUPIED)
     expect(t6AfterMerge.status).toBe('OCCUPIED');
-    expect(t6AfterMerge.mergedIntoTableId).toBe('t4');
+    expect(t6AfterMerge.mergedIntoTableId).toBe(t4Uuid);
     expect(t8AfterMerge.status).toBe('OCCUPIED');
-    expect(t8AfterMerge.mergedIntoTableId).toBe('t4');
+    expect(t8AfterMerge.mergedIntoTableId).toBe(t4Uuid);
     expect(t4AfterMerge.guests).toBe(t4GuestsBefore + t6GuestsBefore + t8Before.guests);
     expect(t4AfterMerge.mergedMemberTables).toHaveLength(2);
     expect(computeTableSubtotal(t4AfterMerge)).toBe(t4TotalBefore + t6TotalBefore);
 
     // Tách bàn t6 bị gộp nhầm ra khỏi nhóm t4
-    usePosStore.getState().splitMergedTables('t4', ['t6']);
+    usePosStore.getState().splitMergedTables(t4Uuid, [t6Uuid]);
+    await new Promise((r) => setTimeout(r, 15));
 
-    const t4AfterSplitOne = usePosStore.getState().tables.find((t) => t.id === 't4')!;
-    const t6AfterSplit = usePosStore.getState().tables.find((t) => t.id === 't6')!;
-    const t8StillMerged = usePosStore.getState().tables.find((t) => t.id === 't8')!;
+    expect(spy).toHaveBeenCalledWith(
+      '/pos/tables/split',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'X-Idempotency-Key': expect.any(String) }),
+      })
+    );
+
+    const t4AfterSplitOne = usePosStore.getState().tables.find((t) => t.id === t4Uuid)!;
+    const t6AfterSplit = usePosStore.getState().tables.find((t) => t.id === t6Uuid)!;
+    const t8StillMerged = usePosStore.getState().tables.find((t) => t.id === t8Uuid)!;
 
     expect(t6AfterSplit.status).toBe('OCCUPIED');
     expect(t6AfterSplit.guests).toBe(t6GuestsBefore);
@@ -237,13 +269,43 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     expect(t8StillMerged.status).toBe('OCCUPIED');
 
     // Tách nốt t8 ra khỏi nhóm (gọi từ id của chính t8)
-    usePosStore.getState().splitMergedTables('t8', ['t8']);
-    const t4AfterSplitAll = usePosStore.getState().tables.find((t) => t.id === 't4')!;
-    const t8AfterSplit = usePosStore.getState().tables.find((t) => t.id === 't8')!;
+    usePosStore.getState().splitMergedTables(t8Uuid, [t8Uuid]);
+    await new Promise((r) => setTimeout(r, 15));
+
+    const t4AfterSplitAll = usePosStore.getState().tables.find((t) => t.id === t4Uuid)!;
+    const t8AfterSplit = usePosStore.getState().tables.find((t) => t.id === t8Uuid)!;
     expect(t8AfterSplit.status).toBe('IDLE');
     expect(t8AfterSplit.mergedIntoTableId).toBeUndefined();
     expect(t4AfterSplitAll.mergedMemberTables).toBeUndefined();
     expect(computeTableSubtotal(t4AfterSplitAll)).toBe(t4TotalBefore);
+
+    spy.mockRestore();
+  });
+
+  it('UC_CASH_03: phải từ chối gộp/tách khi ID không phải UUID (không lặng lẽ bỏ qua API) và chặn gộp 2 bàn trống', () => {
+    const spy = vi.spyOn(apiClient, 'fetchApi').mockResolvedValue([]);
+
+    // 1. Non-UUID IDs -> từ chối với toast lỗi, không đột biến state local, không gọi API
+    usePosStore.getState().mergeTables(['t6'], 't4');
+    expect(spy).not.toHaveBeenCalled();
+    expect(usePosStore.getState().tables.find((t) => t.id === 't4')?.mergedMemberTables).toBeUndefined();
+    expect(usePosStore.getState().lastActionToast).toContain('chưa được đồng bộ UUID');
+
+    // 2. Hai bàn trống đều có UUID hợp lệ nhưng 0 món -> chặn gộp (chống tạo order ma 0đ)
+    const empty1 = '11111111-1111-4111-8111-111111111111';
+    const empty2 = '22222222-2222-4222-8222-222222222222';
+    usePosStore.setState({
+      tables: [
+        { ...TEST_SEED_TABLES[0], id: empty1, status: 'IDLE', items: [] },
+        { ...TEST_SEED_TABLES[3], id: empty2, status: 'IDLE', items: [] },
+      ],
+    });
+    usePosStore.getState().mergeTables([empty2], empty1);
+    expect(spy).not.toHaveBeenCalled();
+    expect(usePosStore.getState().tables.find((t) => t.id === empty1)?.mergedMemberTables).toBeUndefined();
+    expect(usePosStore.getState().lastActionToast).toContain('Không thể gộp các bàn trống');
+
+    spy.mockRestore();
   });
 
   it('UC4 & UC5: phải khóa bàn, áp dụng giảm giá, mở két và đối soát kết ca chuẩn xác', () => {
@@ -505,7 +567,7 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     spy.mockRestore();
   });
 
-  it('UC_CASH_03: syncWithBackend phải đồng bộ nhóm bàn gộp từ Backend và mergeTables/splitMergedTables phải hoàn tác khi API lỗi', async () => {
+  it('UC_CASH_03: syncWithBackend phải đồng bộ món đã gộp thật từ Backend (có sourceTableId, không cộng trùng) và rollback + giữ nguyên idempotencyKey khi retry lỗi', async () => {
     const masterUuid = '44444444-4444-4444-8444-444444444444';
     const memberUuid = '66666666-6666-4666-8666-666666666666';
 
@@ -535,7 +597,7 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
             tableNumber: 'Bàn 06',
             capacity: 4,
             status: 'SERVING',
-            currentOrderId: 'ord-06',
+            currentOrderId: null,
             zoneName: 'Tầng 1 - Sảnh Chính',
             mergedIntoTableId: masterUuid,
             mergedIntoTableNumber: 'Bàn 04',
@@ -549,7 +611,7 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
             id: 'ord-04',
             tableId: masterUuid,
             status: 'PLACED',
-            totalAmount: 100000,
+            totalAmount: 190000,
             items: [
               {
                 id: 'it-4',
@@ -558,15 +620,8 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
                 quantity: 1,
                 unitPrice: 100000,
                 status: 'SERVED',
+                sourceTableId: null,
               },
-            ],
-          },
-          {
-            id: 'ord-06',
-            tableId: memberUuid,
-            status: 'PLACED',
-            totalAmount: 90000,
-            items: [
               {
                 id: 'it-6',
                 dishId: 'd-2',
@@ -574,6 +629,7 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
                 quantity: 1,
                 unitPrice: 90000,
                 status: 'SERVED',
+                sourceTableId: memberUuid,
               },
             ],
           },
@@ -589,21 +645,58 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
 
     expect(master.mergedMemberTables).toHaveLength(1);
     expect(master.mergedMemberTables?.[0].tableId).toBe(memberUuid);
+    expect(master.mergedMemberTables?.[0].items).toHaveLength(1);
+    expect(master.mergedMemberTables?.[0].items[0].name).toBe('Bún Chả');
     expect(computeTableSubtotal(master)).toBe(190000);
     expect(member.mergedIntoTableId).toBe(masterUuid);
     expect(member.mergedIntoTableLabel).toBe('Bàn 04');
     expect(member.items).toHaveLength(0);
 
-    // Giả lập tách bàn bị lỗi API -> phải rollback về trạng thái đang gộp
+    // 1. Giả lập tách bàn lỗi lần đầu -> rollback về trạng thái đang gộp
     spy.mockRejectedValueOnce(new Error('500 Server Error'));
     usePosStore.getState().splitMergedTables(masterUuid, [memberUuid]);
     await new Promise((r) => setTimeout(r, 15));
+
+    const firstSplitCall = spy.mock.calls.find(([ep]) => ep === '/pos/tables/split');
+    const firstSplitKey = (firstSplitCall?.[1]?.headers as Record<string, string>)?.['X-Idempotency-Key'];
+    expect(firstSplitKey).toBeTruthy();
 
     const masterAfterFailedSplit = usePosStore.getState().tables.find((t) => t.id === masterUuid)!;
     const memberAfterFailedSplit = usePosStore.getState().tables.find((t) => t.id === memberUuid)!;
     expect(masterAfterFailedSplit.mergedMemberTables).toHaveLength(1);
     expect(memberAfterFailedSplit.mergedIntoTableId).toBe(masterUuid);
     expect(usePosStore.getState().lastActionToast).toContain('Không thể tách bàn');
+
+    // 2. Retry tách bàn cùng nhóm -> phải gửi lại ĐÚNG idempotencyKey cũ và tách thành công
+    spy.mockResolvedValueOnce([]);
+    usePosStore.getState().splitMergedTables(masterUuid, [memberUuid]);
+    await new Promise((r) => setTimeout(r, 15));
+
+    const splitCalls = spy.mock.calls.filter(([ep]) => ep === '/pos/tables/split');
+    expect(splitCalls).toHaveLength(2);
+    const secondSplitKey = (splitCalls[1]?.[1]?.headers as Record<string, string>)?.['X-Idempotency-Key'];
+    expect(secondSplitKey).toBe(firstSplitKey);
+    expect(usePosStore.getState().tables.find((t) => t.id === masterUuid)?.mergedMemberTables).toBeUndefined();
+
+    // 3. Giả lập gộp bàn lỗi lần đầu -> rollback và retry gửi ĐÚNG idempotencyKey cũ
+    spy.mockRejectedValueOnce(new Error('409 Conflict'));
+    usePosStore.getState().mergeTables([memberUuid], masterUuid);
+    await new Promise((r) => setTimeout(r, 15));
+
+    expect(usePosStore.getState().tables.find((t) => t.id === masterUuid)?.mergedMemberTables).toBeUndefined();
+    expect(usePosStore.getState().lastActionToast).toContain('Không thể gộp bàn');
+
+    spy.mockResolvedValueOnce([]);
+    usePosStore.getState().mergeTables([memberUuid], masterUuid);
+    await new Promise((r) => setTimeout(r, 15));
+
+    const mergeCalls = spy.mock.calls.filter(([ep]) => ep === '/pos/invoices/merge');
+    expect(mergeCalls).toHaveLength(2);
+    const firstMergeKey = (mergeCalls[0]?.[1]?.headers as Record<string, string>)?.['X-Idempotency-Key'];
+    const secondMergeKey = (mergeCalls[1]?.[1]?.headers as Record<string, string>)?.['X-Idempotency-Key'];
+    expect(firstMergeKey).toBeTruthy();
+    expect(secondMergeKey).toBe(firstMergeKey);
+    expect(usePosStore.getState().tables.find((t) => t.id === masterUuid)?.mergedMemberTables).toHaveLength(1);
 
     spy.mockRestore();
   });
