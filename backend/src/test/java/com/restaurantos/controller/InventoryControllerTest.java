@@ -217,6 +217,57 @@ class InventoryControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(negCostBody))
                 .andExpect(status().isBadRequest());
+
+        String tinyQtyBody = """
+                {
+                  "itemId": "%s",
+                  "quantity": 0.0004,
+                  "unitCost": 200000,
+                  "idempotencyKey": "idem-tiny-qty"
+                }
+                """.formatted(UUID.randomUUID());
+
+        mockMvc.perform(post("/api/v1/inventory/stock-in")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(tinyQtyBody))
+                .andExpect(status().isBadRequest());
+
+        String hugeQtyBody = """
+                {
+                  "itemId": "%s",
+                  "quantity": 1000000000,
+                  "unitCost": 200000,
+                  "idempotencyKey": "idem-huge-qty"
+                }
+                """.formatted(UUID.randomUUID());
+
+        mockMvc.perform(post("/api/v1/inventory/stock-in")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(hugeQtyBody))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @WithMockUser(authorities = "INVENTORY:PO_INBOUND:APPROVE")
+    void stockIn_idempotencyKeyConflict_returns409() throws Exception {
+        when(inventoryService.stockIn(any()))
+                .thenThrow(new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.CONFLICT,
+                        "idempotencyKey đã được sử dụng cho nguyên liệu khác"));
+
+        String body = """
+                {
+                  "itemId": "%s",
+                  "quantity": 5,
+                  "unitCost": 200000,
+                  "idempotencyKey": "idem-conflict"
+                }
+                """.formatted(UUID.randomUUID());
+
+        mockMvc.perform(post("/api/v1/inventory/stock-in")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isConflict());
     }
 
     @Test

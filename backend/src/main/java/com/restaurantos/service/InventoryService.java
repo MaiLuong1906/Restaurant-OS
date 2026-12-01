@@ -154,10 +154,16 @@ public class InventoryService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "idempotencyKey không được để trống");
         }
 
+        UUID performedBy = getCurrentUserId();
+
         String idemKey = req.getIdempotencyKey().trim();
         Optional<InventoryTransactionEntity> existingTx = inventoryTransactionRepository.findByIdempotencyKey(idemKey);
         if (existingTx.isPresent()) {
             InventoryTransactionEntity tx = existingTx.get();
+            if (!tx.getInventoryItemId().equals(req.getItemId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "idempotencyKey đã được sử dụng cho nguyên liệu khác");
+            }
             InventoryItemEntity currentItem = inventoryItemRepository.findById(tx.getInventoryItemId()).orElse(null);
             BigDecimal currentStock = currentItem != null ? currentItem.getCurrentStock() : tx.getBalanceAfter();
             Long currentCost = currentItem != null ? currentItem.getCostPerUnit() : tx.getCostPrice();
@@ -170,9 +176,7 @@ public class InventoryService {
                     .build();
         }
 
-        UUID performedBy = getCurrentUserId();
-
-        InventoryItemEntity item = inventoryItemRepository.findById(req.getItemId())
+        InventoryItemEntity item = inventoryItemRepository.findByIdForUpdate(req.getItemId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Không tìm thấy nguyên liệu với ID: " + req.getItemId()));
 
@@ -189,11 +193,14 @@ public class InventoryService {
         long oldCost = item.getCostPerUnit() != null ? item.getCostPerUnit() : 0L;
 
         BigDecimal inQty = req.getQuantity().setScale(3, RoundingMode.HALF_UP);
+        if (inQty.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số lượng nhập phải lớn hơn 0");
+        }
         BigDecimal newStock = oldStock.add(inQty).setScale(3, RoundingMode.HALF_UP);
 
         BigDecimal oldTotalValue = effectiveOldStock.multiply(BigDecimal.valueOf(oldCost));
-        BigDecimal inTotalValue = req.getQuantity().multiply(BigDecimal.valueOf(req.getUnitCost()));
-        BigDecimal denominator = effectiveOldStock.add(req.getQuantity());
+        BigDecimal inTotalValue = inQty.multiply(BigDecimal.valueOf(req.getUnitCost()));
+        BigDecimal denominator = effectiveOldStock.add(inQty);
         long newCostPerUnit = oldTotalValue.add(inTotalValue)
                 .divide(denominator, 0, RoundingMode.HALF_UP)
                 .longValueExact();

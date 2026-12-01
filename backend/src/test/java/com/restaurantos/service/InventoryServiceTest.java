@@ -103,7 +103,7 @@ class InventoryServiceTest {
                 .build();
 
         when(inventoryTransactionRepository.findByIdempotencyKey("idem-stockin-1")).thenReturn(Optional.empty());
-        when(inventoryItemRepository.findById(itemId)).thenReturn(Optional.of(item));
+        when(inventoryItemRepository.findByIdForUpdate(itemId)).thenReturn(Optional.of(item));
         when(supplierRepository.findById(supplierId)).thenReturn(Optional.of(supplier));
 
         InventoryStockInRequest req = InventoryStockInRequest.builder()
@@ -125,6 +125,9 @@ class InventoryServiceTest {
 
         assertThat(item.getCurrentStock()).isEqualByComparingTo("15.000");
         assertThat(item.getCostPerUnit()).isEqualTo(220_000L);
+
+        verify(inventoryItemRepository, times(1)).findByIdForUpdate(itemId);
+        verify(inventoryItemRepository, never()).findById(any());
 
         ArgumentCaptor<InventoryTransactionEntity> txCaptor = ArgumentCaptor.forClass(InventoryTransactionEntity.class);
         verify(inventoryTransactionRepository, times(1)).save(txCaptor.capture());
@@ -157,7 +160,7 @@ class InventoryServiceTest {
                 .build();
 
         when(inventoryTransactionRepository.findByIdempotencyKey("idem-round")).thenReturn(Optional.empty());
-        when(inventoryItemRepository.findById(itemId)).thenReturn(Optional.of(item));
+        when(inventoryItemRepository.findByIdForUpdate(itemId)).thenReturn(Optional.of(item));
 
         InventoryStockInResponse res = inventoryService.stockIn(InventoryStockInRequest.builder()
                 .itemId(itemId)
@@ -190,6 +193,7 @@ class InventoryServiceTest {
                 .build();
 
         when(inventoryTransactionRepository.findByIdempotencyKey("idem-dup-1")).thenReturn(Optional.empty());
+        when(inventoryItemRepository.findByIdForUpdate(itemId)).thenReturn(Optional.of(item));
         when(inventoryItemRepository.findById(itemId)).thenReturn(Optional.of(item));
 
         InventoryStockInResponse first = inventoryService.stockIn(req);
@@ -275,7 +279,7 @@ class InventoryServiceTest {
     void stockIn_itemNotFound_throws404() {
         UUID missingId = UUID.randomUUID();
         when(inventoryTransactionRepository.findByIdempotencyKey("idem-404")).thenReturn(Optional.empty());
-        when(inventoryItemRepository.findById(missingId)).thenReturn(Optional.empty());
+        when(inventoryItemRepository.findByIdForUpdate(missingId)).thenReturn(Optional.empty());
 
         InventoryStockInRequest req = InventoryStockInRequest.builder()
                 .itemId(missingId)
@@ -292,7 +296,6 @@ class InventoryServiceTest {
     @DisplayName("stockIn không có user trong SecurityContext -> ném 401 UNAUTHORIZED")
     void stockIn_withoutAuthenticatedUser_throws401() {
         SecurityContextHolder.clearContext();
-        when(inventoryTransactionRepository.findByIdempotencyKey("idem-401")).thenReturn(Optional.empty());
 
         InventoryStockInRequest req = InventoryStockInRequest.builder()
                 .itemId(UUID.randomUUID())
@@ -304,5 +307,105 @@ class InventoryServiceTest {
         assertThatThrownBy(() -> inventoryService.stockIn(req))
                 .isInstanceOf(ResponseStatusException.class)
                 .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED));
+    }
+
+    @Test
+    @DisplayName("stockIn quantity 0.0004 (làm tròn scale 3 = 0.000) -> ném 400 BAD_REQUEST")
+    void stockIn_tinyQuantityRoundingToZero_throws400() {
+        UUID itemId = UUID.randomUUID();
+        InventoryItemEntity item = InventoryItemEntity.builder()
+                .id(itemId)
+                .name("Muối biển")
+                .unit("kg")
+                .currentStock(new BigDecimal("3.000"))
+                .minimumThreshold(new BigDecimal("1.000"))
+                .costPerUnit(15_000L)
+                .build();
+
+        when(inventoryTransactionRepository.findByIdempotencyKey("idem-tiny")).thenReturn(Optional.empty());
+        when(inventoryItemRepository.findByIdForUpdate(itemId)).thenReturn(Optional.of(item));
+
+        InventoryStockInRequest req = InventoryStockInRequest.builder()
+                .itemId(itemId)
+                .quantity(new BigDecimal("0.0004"))
+                .unitCost(15_000L)
+                .idempotencyKey("idem-tiny")
+                .build();
+
+        assertThatThrownBy(() -> inventoryService.stockIn(req))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        verify(inventoryItemRepository, never()).save(any());
+        verify(inventoryTransactionRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("stockIn trùng idempotencyKey nhưng khác itemId -> ném 409 CONFLICT")
+    void stockIn_duplicateIdempotencyKeyDifferentItem_throws409() {
+        UUID originalItemId = UUID.randomUUID();
+        UUID anotherItemId = UUID.randomUUID();
+
+        InventoryTransactionEntity recordedTx = InventoryTransactionEntity.builder()
+                .id(UUID.randomUUID())
+                .inventoryItemId(originalItemId)
+                .transactionType("PURCHASE_IN")
+                .quantityChange(new BigDecimal("4.000"))
+                .balanceAfter(new BigDecimal("12.000"))
+                .costPrice(21_000L)
+                .idempotencyKey("idem-conflict")
+                .performedBy(managerId)
+                .build();
+
+        when(inventoryTransactionRepository.findByIdempotencyKey("idem-conflict"))
+                .thenReturn(Optional.of(recordedTx));
+
+        InventoryStockInRequest req = InventoryStockInRequest.builder()
+                .itemId(anotherItemId)
+                .quantity(new BigDecimal("4.000"))
+                .unitCost(21_000L)
+                .idempotencyKey("idem-conflict")
+                .build();
+
+        assertThatThrownBy(() -> inventoryService.stockIn(req))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+
+        verify(inventoryItemRepository, never()).findByIdForUpdate(any());
+        verify(inventoryItemRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("stockIn supplierId không tồn tại -> ném 400 BAD_REQUEST")
+    void stockIn_missingSupplier_throws400() {
+        UUID itemId = UUID.randomUUID();
+        UUID missingSupplierId = UUID.randomUUID();
+        InventoryItemEntity item = InventoryItemEntity.builder()
+                .id(itemId)
+                .name("Thịt bò nạm")
+                .unit("kg")
+                .currentStock(new BigDecimal("10.000"))
+                .minimumThreshold(new BigDecimal("5.000"))
+                .costPerUnit(280_000L)
+                .build();
+
+        when(inventoryTransactionRepository.findByIdempotencyKey("idem-bad-sup")).thenReturn(Optional.empty());
+        when(inventoryItemRepository.findByIdForUpdate(itemId)).thenReturn(Optional.of(item));
+        when(supplierRepository.findById(missingSupplierId)).thenReturn(Optional.empty());
+
+        InventoryStockInRequest req = InventoryStockInRequest.builder()
+                .itemId(itemId)
+                .quantity(new BigDecimal("5.000"))
+                .unitCost(280_000L)
+                .supplierId(missingSupplierId)
+                .idempotencyKey("idem-bad-sup")
+                .build();
+
+        assertThatThrownBy(() -> inventoryService.stockIn(req))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        verify(inventoryItemRepository, never()).save(any());
+        verify(inventoryTransactionRepository, never()).save(any());
     }
 }
