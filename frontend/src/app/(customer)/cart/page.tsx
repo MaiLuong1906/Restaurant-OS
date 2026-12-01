@@ -44,6 +44,9 @@ export default function CustomerCartPage() {
   const [errorType, setErrorType] = useState<
     'sold_out' | 'table_locked' | 'general' | null
   >(null);
+  const [unavailableDishes, setUnavailableDishes] = useState<
+    Record<string, { dishName: string; reason: string }>
+  >({});
   // Risk Matrix #4: Popup xác nhận đếm ngược 3 giây khi gửi bếp cho cả bàn
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
   const [confirmCountdown, setConfirmCountdown] = useState(3);
@@ -145,6 +148,7 @@ export default function CustomerCartPage() {
     setIsSubmitting(true);
     setErrorMessage(null);
     setErrorType(null);
+    setUnavailableDishes({});
     const idempotencyKey = getOrGenerateIdempotencyKey();
 
     // AC-05: Khóa giỏ hàng nhóm LOCK_SUBMIT trong 10s để chống Race Condition
@@ -169,7 +173,19 @@ export default function CustomerCartPage() {
     } catch (err: unknown) {
       await unlockSubmitForTable();
       setIsSubmitting(false);
-      const apiErr = err as { status?: number; message?: string; code?: string };
+      const apiErr = err as {
+        status?: number;
+        message?: string;
+        code?: string;
+        details?: {
+          unavailableItems?: {
+            dishId?: string;
+            dishName?: string;
+            code?: string;
+            reason?: string;
+          }[];
+        };
+      };
       const rawMessage = apiErr.message || '';
       const errorCode = (apiErr.code || '').toUpperCase();
 
@@ -180,12 +196,43 @@ export default function CustomerCartPage() {
         rawMessage.toLowerCase().includes('portion') ||
         rawMessage.toLowerCase().includes('hết')
       ) {
-        // Chuyển ngữ thông báo kỹ thuật nội bộ sang thông điệp F&B lịch sự
+        const nextUnavailable: Record<string, { dishName: string; reason: string }> = {};
+        const detailItems = apiErr.details?.unavailableItems;
+        if (Array.isArray(detailItems) && detailItems.length > 0) {
+          for (const entry of detailItems) {
+            if (entry.dishId) {
+              nextUnavailable[entry.dishId] = {
+                dishName: entry.dishName || 'Món ăn',
+                reason: entry.reason || 'Tạm hết hàng',
+              };
+            }
+          }
+        } else {
+          // Fallback khớp tên món từ message nếu server chỉ trả chuỗi văn bản
+          const lowerMsg = rawMessage.toLowerCase();
+          for (const cartItem of items) {
+            if (cartItem.dish.name && lowerMsg.includes(cartItem.dish.name.toLowerCase())) {
+              nextUnavailable[cartItem.dish.id] = {
+                dishName: cartItem.dish.name,
+                reason:
+                  errorCode === 'DISH_SOLD_OUT'
+                    ? 'Tạm hết hàng'
+                    : 'Chưa sẵn sàng phục vụ',
+              };
+            }
+          }
+        }
+
+        setUnavailableDishes(nextUnavailable);
+        const affectedNames = Object.values(nextUnavailable)
+          .map((d) => d.dishName)
+          .filter(Boolean);
+
         setErrorType('sold_out');
         setErrorMessage(
-          errorCode === 'DISH_SOLD_OUT'
-            ? rawMessage || 'Món ăn tạm thời hết hàng'
-            : 'Món ăn này hiện tại bếp tạm thời chưa thể tiếp nhận chế biến. Quý khách vui lòng đổi món khác hoặc liên hệ nhân viên phục vụ để được hỗ trợ.'
+          affectedNames.length > 0
+            ? `Các món sau hiện bếp không thể tiếp nhận: ${affectedNames.join(', ')}.`
+            : rawMessage || 'Có món ăn trong giỏ tạm hết hàng.'
         );
       } else if (
         errorCode === 'TABLE_LOCKED' ||
@@ -205,6 +252,40 @@ export default function CustomerCartPage() {
           rawMessage || 'Không thể gửi đơn xuống bếp. Vui lòng thử lại.'
         );
       }
+    }
+  };
+
+  const handleRemoveCartLine = (lineId: string, dishId: string) => {
+    removeItem(lineId);
+    const remainingItems = items.filter(
+      (it) => getCartLineId(it.dish.id, it.selectedModifiers) !== lineId
+    );
+    const stillHasSameDish = remainingItems.some((it) => it.dish.id === dishId);
+    if (!stillHasSameDish && unavailableDishes[dishId]) {
+      const nextUnavailable = { ...unavailableDishes };
+      delete nextUnavailable[dishId];
+      setUnavailableDishes(nextUnavailable);
+      const hasAnyUnavailableLeft = remainingItems.some(
+        (it) => Boolean(nextUnavailable[it.dish.id])
+      );
+      if (!hasAnyUnavailableLeft && errorType === 'sold_out') {
+        setErrorMessage(null);
+        setErrorType(null);
+      }
+    }
+  };
+
+  const handleRemoveAllUnavailable = () => {
+    const unavailableIds = new Set(Object.keys(unavailableDishes));
+    for (const cartItem of items) {
+      if (unavailableIds.has(cartItem.dish.id)) {
+        removeItem(getCartLineId(cartItem.dish.id, cartItem.selectedModifiers));
+      }
+    }
+    setUnavailableDishes({});
+    if (errorType === 'sold_out') {
+      setErrorMessage(null);
+      setErrorType(null);
     }
   };
 
@@ -324,9 +405,21 @@ export default function CustomerCartPage() {
                   {errorMessage}
                 </p>
                 {errorType === 'sold_out' && (
-                  <p className="mt-1 text-[11px] text-[#89442a]">
-                    Các món còn lại trong giỏ hàng vẫn được giữ nguyên. Quý khách vui lòng xóa món bị hết để tiếp tục gửi bếp.
-                  </p>
+                  <div className="mt-1.5 space-y-2">
+                    <p className="text-[11px] text-[#89442a]">
+                      Các món còn lại trong giỏ hàng vẫn được giữ nguyên. Món bị hết đã được đánh dấu đỏ ở bên dưới.
+                    </p>
+                    {Object.keys(unavailableDishes).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveAllUnavailable}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#ba1a1a] hover:bg-[#991b1b] px-3 py-1 text-[11px] font-bold text-white shadow-xs active:scale-95 transition-transform"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>Xóa nhanh món không khả dụng</span>
+                      </button>
+                    )}
+                  </div>
                 )}
                 {errorType === 'table_locked' && (
                   <button
@@ -381,12 +474,33 @@ export default function CustomerCartPage() {
               const unitPrice = item.dish.price;
               const lineTotal = unitPrice * item.quantity;
               const isEditingThisNote = editingNoteLineId === lineId;
+              const unavailableInfo = unavailableDishes[item.dish.id];
 
               return (
                 <div
                   key={lineId}
-                  className="rounded-xl bg-white p-3.5 shadow-2xs border border-[#dcc1b8]/40 space-y-2.5"
+                  className={`rounded-xl p-3.5 shadow-2xs border space-y-2.5 transition-colors ${
+                    unavailableInfo
+                      ? 'bg-rose-50/70 border-rose-400 ring-1 ring-rose-300'
+                      : 'bg-white border-[#dcc1b8]/40'
+                  }`}
                 >
+                  {unavailableInfo && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg bg-rose-100/90 px-2.5 py-1.5 text-[11px] font-bold text-rose-800 border border-rose-200">
+                      <span className="flex items-center gap-1.5 truncate">
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                        <span className="truncate">{unavailableInfo.reason}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveCartLine(lineId, item.dish.id)}
+                        className="shrink-0 rounded-full bg-rose-600 hover:bg-rose-700 px-2.5 py-0.5 text-[10px] font-bold text-white active:scale-95 transition-transform"
+                      >
+                        Xóa món này
+                      </button>
+                    </div>
+                  )}
+
                   <div className="flex items-start gap-3">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -407,7 +521,7 @@ export default function CustomerCartPage() {
                         <button
                           type="button"
                           aria-label="Xóa dòng món"
-                          onClick={() => removeItem(lineId)}
+                          onClick={() => handleRemoveCartLine(lineId, item.dish.id)}
                           className="p-1 text-[#615e5b] hover:text-[#ba1a1a] transition-colors"
                         >
                           <Trash2 className="h-4 w-4" />
