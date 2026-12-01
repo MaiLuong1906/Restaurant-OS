@@ -50,4 +50,10 @@ public class OrderItemVoidEntity {
 
     @Column(name = "is_post_cooking", nullable = false)
     private Boolean isPostCooking;
+
+    @Column(name = "acknowledged_at")
+    private Instant acknowledgedAt;
+
+    @Column(name = "acknowledged_by")
+    private UUID acknowledgedBy;
 }

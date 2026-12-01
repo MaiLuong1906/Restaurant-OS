@@ -9,6 +9,7 @@ import com.restaurantos.dto.UpdateItemStatusRequest;
 import com.restaurantos.entity.OrderEntity;
 import com.restaurantos.entity.OrderItemEntity;
 import com.restaurantos.entity.OrderItemVoidEntity;
+import com.restaurantos.entity.UserEntity;
 import com.restaurantos.repository.OrderItemRepository;
 import com.restaurantos.repository.OrderItemVoidRepository;
 import com.restaurantos.repository.OrderRepository;
@@ -16,6 +17,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -33,9 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 @Service
@@ -54,11 +55,6 @@ public class KdsService {
     private final OrderItemRepository orderItemRepository;
     private final OrderItemVoidRepository orderItemVoidRepository;
     private final SimpMessagingTemplate messagingTemplate;
-
-    /**
-     * Lưu ID các cảnh báo đã được bếp xác nhận (in-memory, không thêm cột/migration mới).
-     */
-    private final Set<UUID> acknowledgedAlertIds = ConcurrentHashMap.newKeySet();
 
     /**
      * K1: Lấy danh sách ticket còn việc hiển thị trên KDS.
@@ -396,19 +392,24 @@ public class KdsService {
         ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
         Instant startOfDay = LocalDate.now(zone).atStartOfDay(zone).toInstant();
         return orderItemVoidRepository.findTodayAlertsWithOrderDetails(startOfDay).stream()
-                .filter(v -> !acknowledgedAlertIds.contains(v.getId()))
-                .map(v -> toOrderChangeAlertDto(v, false))
+                .filter(v -> v.getAcknowledgedAt() == null)
+                .map(this::toOrderChangeAlertDto)
                 .collect(Collectors.toList());
     }
 
     /**
-     * A6: Bếp xác nhận cảnh báo -> đánh dấu đã xác nhận để không còn trong danh sách chờ.
+     * A6: Bếp xác nhận cảnh báo -> ghi acknowledged_at + acknowledged_by vào DB (idempotent).
      */
+    @Transactional
     public Optional<OrderChangeAlertDto> acknowledgeOrderChange(UUID alertId) {
         return orderItemVoidRepository.findByIdWithDetails(alertId)
                 .map(v -> {
-                    acknowledgedAlertIds.add(alertId);
-                    return toOrderChangeAlertDto(v, true);
+                    if (v.getAcknowledgedAt() == null) {
+                        v.setAcknowledgedAt(Instant.now());
+                        v.setAcknowledgedBy(resolveCurrentUserId());
+                        orderItemVoidRepository.save(v);
+                    }
+                    return toOrderChangeAlertDto(v);
                 });
     }
 
@@ -417,10 +418,18 @@ public class KdsService {
      */
     public Optional<OrderChangeAlertDto> deferOrderChange(UUID alertId) {
         return orderItemVoidRepository.findByIdWithDetails(alertId)
-                .map(v -> toOrderChangeAlertDto(v, acknowledgedAlertIds.contains(alertId)));
+                .map(this::toOrderChangeAlertDto);
     }
 
-    private OrderChangeAlertDto toOrderChangeAlertDto(OrderItemVoidEntity v, boolean acknowledged) {
+    private UUID resolveCurrentUserId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof UserEntity currentUser) {
+            return currentUser.getId();
+        }
+        return null;
+    }
+
+    private OrderChangeAlertDto toOrderChangeAlertDto(OrderItemVoidEntity v) {
         OrderItemEntity item = v.getOrderItem();
         OrderEntity order = item != null ? item.getOrder() : null;
         String tableNo = "Bàn";
@@ -440,7 +449,8 @@ public class KdsService {
                 .quantity(v.getQuantityVoided())
                 .variant("CANCEL_ITEM")
                 .reason(v.getReason())
-                .acknowledged(acknowledged)
+                .acknowledged(v.getAcknowledgedAt() != null)
+                .acknowledgedAt(v.getAcknowledgedAt())
                 .createdAt(v.getApprovedAt())
                 .build();
     }
