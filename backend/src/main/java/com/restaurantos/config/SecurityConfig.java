@@ -126,8 +126,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/tables/*/status").hasAuthority("TABLE:STATE:UPDATE")
                         .requestMatchers(HttpMethod.GET, "/api/v1/tables/*").permitAll()
 
-                        // 12. Kho nguyên vật liệu: chỉ xem tồn kho
+                        // 12. Kho nguyên vật liệu: xem tồn kho & nhập kho
                         .requestMatchers(HttpMethod.GET, "/api/v1/inventory/**").hasAuthority("INVENTORY:STOCK:VIEW")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/inventory/stock-in").hasAuthority("INVENTORY:PO_INBOUND:APPROVE")
 
                         // 13. Nghiệp vụ Thu ngân POS (Gộp bàn / Tách bàn, Thanh toán & Ca thu ngân - kết hợp @PreAuthorize chi tiết theo từng method)
                         .requestMatchers("/api/v1/pos/**").authenticated()
