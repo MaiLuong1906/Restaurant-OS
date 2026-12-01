@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { Inter_Tight } from 'next/font/google';
+import localFont from 'next/font/local';
 import { Menu, X, MapPin, Clock, Car, Wifi, Quote, Newspaper } from 'lucide-react';
 import { HomeHero } from '@/components/guest/HomeHero';
 import { FeaturedDishes } from '@/components/guest/FeaturedDishes';
@@ -11,10 +11,15 @@ import { GuestFooter, SocialIconRow } from '@/components/guest/GuestFooter';
 import { AiChatWidget } from '@/components/guest/AiChatWidget';
 import { FALLBACK_DISH_IMAGE } from '@/lib/customer-menu-data';
 
-const interTight = Inter_Tight({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['400', '500', '600', '700'],
+const interTight = localFont({
+  src: [
+    { path: './fonts/inter-tight-400-normal.ttf', weight: '400', style: 'normal' },
+    { path: './fonts/inter-tight-500-normal.ttf', weight: '500', style: 'normal' },
+    { path: './fonts/inter-tight-600-normal.ttf', weight: '600', style: 'normal' },
+    { path: './fonts/inter-tight-700-normal.ttf', weight: '700', style: 'normal' },
+  ],
   display: 'swap',
+  fallback: ['Inter', 'system-ui', 'sans-serif'],
 });
 
 const OPENING_HOURS = [
