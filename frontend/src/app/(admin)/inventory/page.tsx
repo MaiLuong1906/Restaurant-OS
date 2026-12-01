@@ -6,10 +6,17 @@ import {
   CheckSquare,
   Search,
   Plus,
+  X,
 } from 'lucide-react';
-import { formatVND } from '@/lib/utils';
+import { formatVND, generateIdempotencyKey } from '@/lib/utils';
 import { ApiError } from '@/lib/api-client';
-import { apiInventoryService, filterInventoryItems, InventoryItemStock } from '@/services/inventory';
+import {
+  apiInventoryService,
+  filterInventoryItems,
+  formatStockInError,
+  InventoryItemStock,
+  validateStockInInput,
+} from '@/services/inventory';
 import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
 
 export default function AdminInventoryPage() {
@@ -19,40 +26,158 @@ export default function AdminInventoryPage() {
   const [searchQuery, setSearchQuery] = React.useState('');
   const { toastMsg, showToast } = useAdminToast(3000);
 
+  // Modal Nhập kho (INV-2)
+  const [stockInOpen, setStockInOpen] = React.useState(false);
+  const [selectedItemId, setSelectedItemId] = React.useState('');
+  const [quantityInput, setQuantityInput] = React.useState('');
+  const [unitCostInput, setUnitCostInput] = React.useState('');
+  const [supplierIdInput, setSupplierIdInput] = React.useState('');
+  const [notesInput, setNotesInput] = React.useState('');
+  const [idempotencyKey, setIdempotencyKey] = React.useState('');
+  const [stockInError, setStockInError] = React.useState<string | null>(null);
+  const [submittingStockIn, setSubmittingStockIn] = React.useState(false);
+
+  const loadInventory = React.useCallback(async (isActive: () => boolean = () => true) => {
+    if (!isActive()) return;
+    setLoading(true);
+    setErrorMessage(null);
+    try {
+      const items = await apiInventoryService.getItems();
+      if (isActive()) {
+        setStockItems(items);
+      }
+    } catch (err) {
+      if (!isActive()) return;
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        setErrorMessage('không có quyền xem kho, liên hệ quản lý');
+      } else {
+        setErrorMessage(
+          err instanceof Error ? err.message : 'Không thể tải dữ liệu tồn kho.'
+        );
+      }
+    } finally {
+      if (isActive()) {
+        setLoading(false);
+      }
+    }
+  }, []);
+
   React.useEffect(() => {
     let active = true;
-    const loadInventory = async () => {
-      setLoading(true);
-      setErrorMessage(null);
-      try {
-        const items = await apiInventoryService.getItems();
-        if (active) {
-          setStockItems(items);
-        }
-      } catch (err) {
-        if (!active) return;
-        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          setErrorMessage('không có quyền xem kho, liên hệ quản lý');
-        } else {
-          setErrorMessage(
-            err instanceof Error ? err.message : 'Không thể tải dữ liệu tồn kho.'
-          );
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
-      }
-    };
-
-    loadInventory();
+    loadInventory(() => active);
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadInventory]);
 
   const handleDeferredAction = () => {
     showToast('Chức năng này làm ở case sau');
+  };
+
+  const supplierOptions = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of stockItems) {
+      if (item.preferredSupplierId && item.preferredSupplierName) {
+        map.set(item.preferredSupplierId, item.preferredSupplierName);
+      }
+    }
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [stockItems]);
+
+  const openStockInModal = (item?: InventoryItemStock) => {
+    const target = item || stockItems[0];
+    if (!target) {
+      showToast('Chưa có nguyên vật liệu để nhập kho');
+      return;
+    }
+    setSelectedItemId(target.id);
+    setQuantityInput('');
+    setUnitCostInput(String(target.costPerUnit ?? 0));
+    setSupplierIdInput(target.preferredSupplierId || '');
+    setNotesInput('');
+    setIdempotencyKey(generateIdempotencyKey());
+    setStockInError(null);
+    setStockInOpen(true);
+  };
+
+  const handleSelectItemInModal = (nextItemId: string) => {
+    setSelectedItemId(nextItemId);
+    const found = stockItems.find((i) => i.id === nextItemId);
+    if (found) {
+      setUnitCostInput(String(found.costPerUnit ?? 0));
+      setSupplierIdInput(found.preferredSupplierId || '');
+    }
+    setIdempotencyKey(generateIdempotencyKey());
+    setStockInError(null);
+  };
+
+  const handleSubmitStockIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetItem = stockItems.find((i) => i.id === selectedItemId);
+    if (!targetItem) {
+      setStockInError('Vui lòng chọn nguyên vật liệu');
+      return;
+    }
+
+    if (!quantityInput.trim() || !unitCostInput.trim()) {
+      setStockInError('Vui lòng nhập đầy đủ số lượng và đơn giá');
+      return;
+    }
+
+    const quantity = Number(quantityInput);
+    const unitCost = Number(unitCostInput);
+    const validationErr = validateStockInInput(quantity, unitCost);
+    if (validationErr) {
+      setStockInError(validationErr);
+      return;
+    }
+
+    setSubmittingStockIn(true);
+    setStockInError(null);
+    try {
+      const res = await apiInventoryService.stockIn({
+        itemId: targetItem.id,
+        quantity,
+        unitCost,
+        ...(supplierIdInput ? { supplierId: supplierIdInput } : {}),
+        ...(notesInput.trim() ? { notes: notesInput.trim() } : {}),
+        idempotencyKey,
+      });
+
+      if (res.itemId && res.itemId !== targetItem.id) {
+        setStockInError('Dữ liệu trả về không khớp nguyên liệu đã chọn');
+        return;
+      }
+
+      const updatedId = res.itemId || targetItem.id;
+      setStockItems((prev) =>
+        prev.map((item) => {
+          if (item.id !== updatedId) return item;
+          const nextStatus =
+            res.newStock <= 0
+              ? 'out'
+              : res.newStock <= item.minimumThreshold
+              ? 'low'
+              : 'ok';
+          return {
+            ...item,
+            currentStock: res.newStock,
+            costPerUnit: res.newCostPerUnit,
+            totalValue: Math.round(res.newStock * res.newCostPerUnit),
+            status: nextStatus,
+          };
+        })
+      );
+
+      setStockInOpen(false);
+      showToast(
+        `Đã nhập kho ${quantity} ${targetItem.unit} ${targetItem.name} (tồn mới: ${res.newStock} ${targetItem.unit})`
+      );
+    } catch (err) {
+      setStockInError(formatStockInError(err));
+    } finally {
+      setSubmittingStockIn(false);
+    }
   };
 
   const totalInventoryValue = stockItems.reduce((sum, item) => sum + item.totalValue, 0);
@@ -72,10 +197,10 @@ export default function AdminInventoryPage() {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-stone-200">
           <div className="space-y-1">
             <h1 className="font-ops text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-stone-900">
-              Tồn Kho Nguyên Vật Liệu &amp; Nhập PO
+              Tồn Kho Nguyên Vật Liệu &amp; Nhập Kho
             </h1>
             <p className="text-sm font-medium text-stone-600">
-              Kiểm soát số lượng tồn kho theo thời gian thực, nghiệm thu đơn nhập và kiểm kê định kỳ
+              Kiểm soát số lượng tồn kho theo thời gian thực, nhập kho trực tiếp và kiểm kê định kỳ
             </p>
           </div>
 
@@ -88,11 +213,11 @@ export default function AdminInventoryPage() {
               <span>Biên Bản Kiểm Kê (4 Mắt)</span>
             </button>
             <button
-              onClick={handleDeferredAction}
+              onClick={() => openStockInModal()}
               className="inline-flex items-center gap-2 px-4 py-2.5 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg shadow-xs text-xs font-mono uppercase tracking-wider font-bold cursor-pointer transition-colors"
             >
               <Truck className="h-4 w-4" />
-              <span>+ Nghiệm Thu Hàng Nhập (PO)</span>
+              <span>+ Nhập Kho</span>
             </button>
           </div>
         </div>
@@ -215,8 +340,8 @@ export default function AdminInventoryPage() {
                       </td>
                       <td className="py-4 px-4 text-center">
                         <button
-                          onClick={handleDeferredAction}
-                          title={`Tạo đơn nhập hàng cho ${item.name}`}
+                          onClick={() => openStockInModal(item)}
+                          title={`Nhập kho cho ${item.name}`}
                           className="w-8 h-8 inline-flex items-center justify-center p-1.5 bg-stone-100 hover:bg-stone-900 hover:text-white border border-stone-200 text-stone-700 rounded-lg transition-colors cursor-pointer shadow-2xs"
                         >
                           <Plus className="w-4 h-4" />
@@ -231,6 +356,150 @@ export default function AdminInventoryPage() {
           )}
         </div>
       </div>
+
+      {/* Modal Nhập kho trực tiếp (INV-2) */}
+      {stockInOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <div className="bg-white border border-stone-200 rounded-xl shadow-2xl w-full max-w-md p-6 space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-stone-200">
+              <div>
+                <h2 className="text-lg font-bold text-stone-900">Nhập kho</h2>
+                <p className="text-xs text-stone-500">
+                  Cộng tồn kho trực tiếp và cập nhật đơn giá bình quân gia quyền
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={submittingStockIn}
+                onClick={() => setStockInOpen(false)}
+                className="p-1.5 rounded-lg text-stone-500 hover:bg-stone-100 hover:text-stone-800"
+                aria-label="Đóng modal nhập kho"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitStockIn} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-stone-700 mb-1">
+                  Nguyên vật liệu
+                </label>
+                <select
+                  value={selectedItemId}
+                  onChange={(e) => handleSelectItemInModal(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-stone-200 bg-white text-sm text-stone-900 focus:outline-none focus:border-ops-brand"
+                >
+                  {stockItems.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} ({item.code}) — tồn {item.currentStock} {item.unit}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-stone-700 mb-1">
+                    Số lượng nhập *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.001"
+                    min="0.001"
+                    required
+                    placeholder="VD: 5"
+                    value={quantityInput}
+                    onChange={(e) => {
+                      setQuantityInput(e.target.value);
+                      setIdempotencyKey(generateIdempotencyKey());
+                      if (stockInError) setStockInError(null);
+                    }}
+                    className="w-full h-10 px-3 rounded-lg border border-stone-200 bg-white text-sm text-stone-900 focus:outline-none focus:border-ops-brand"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-stone-700 mb-1">
+                    Đơn giá (VND) *
+                  </label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    required
+                    placeholder="VD: 200000"
+                    value={unitCostInput}
+                    onChange={(e) => {
+                      setUnitCostInput(e.target.value);
+                      setIdempotencyKey(generateIdempotencyKey());
+                      if (stockInError) setStockInError(null);
+                    }}
+                    className="w-full h-10 px-3 rounded-lg border border-stone-200 bg-white text-sm text-stone-900 focus:outline-none focus:border-ops-brand"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-stone-700 mb-1">
+                  Nhà cung cấp (không bắt buộc)
+                </label>
+                <select
+                  value={supplierIdInput}
+                  onChange={(e) => {
+                    setSupplierIdInput(e.target.value);
+                    setIdempotencyKey(generateIdempotencyKey());
+                  }}
+                  className="w-full h-10 px-3 rounded-lg border border-stone-200 bg-white text-sm text-stone-900 focus:outline-none focus:border-ops-brand"
+                >
+                  <option value="">-- Không chọn nhà cung cấp --</option>
+                  {supplierOptions.map((sup) => (
+                    <option key={sup.id} value={sup.id}>
+                      {sup.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-stone-700 mb-1">
+                  Ghi chú (không bắt buộc)
+                </label>
+                <input
+                  type="text"
+                  placeholder="VD: Nhập hàng ca sáng"
+                  value={notesInput}
+                  onChange={(e) => setNotesInput(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-stone-200 bg-white text-sm text-stone-900 focus:outline-none focus:border-ops-brand"
+                />
+              </div>
+
+              {stockInError && (
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                  {stockInError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={submittingStockIn}
+                  onClick={() => setStockInOpen(false)}
+                  className="h-10 px-4 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-sm font-semibold text-stone-700"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingStockIn}
+                  className="h-10 px-5 rounded-lg bg-ops-brand hover:bg-ops-brand-dark text-white text-sm font-bold disabled:opacity-50"
+                >
+                  {submittingStockIn ? 'Đang nhập kho...' : 'Xác nhận nhập kho'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
