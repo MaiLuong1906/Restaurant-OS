@@ -36,7 +36,6 @@ function TableQrEntryContent() {
   const [tableInfo, setTableInfo] = useState<TableInfoDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [countdown, setCountdown] = useState(3);
   const [requiresPinModal, setRequiresPinModal] = useState(false);
   const [pinLockoutSeconds, setPinLockoutSeconds] = useState(0);
   const [hostPin, setHostPin] = useState<string | null>(null);
@@ -45,7 +44,6 @@ function TableQrEntryContent() {
       ? savedActorName
       : ''
   );
-  const [isEditingHostName, setIsEditingHostName] = useState(false);
 
   // 3D Tilt calculation strictly limited to ±8 degrees (Performance Budget: Rule 04)
   const cardRef = useRef<HTMLDivElement>(null);
@@ -176,24 +174,6 @@ function TableQrEntryContent() {
     router.push('/menu');
   };
 
-  // Auto redirect countdown: tạm dừng nếu thành viên thứ 2 cần nhập PIN hoặc Host đang nhập tên
-  useEffect(() => {
-    if (!loading && !error && tableInfo && !requiresPinModal && !isEditingHostName) {
-      const interval = setInterval(() => {
-        setCountdown((prev) => (prev > 0 ? prev - 1 : 0));
-      }, 1000);
-      return () => clearInterval(interval);
-    }
-  }, [loading, error, tableInfo, requiresPinModal, isEditingHostName]);
-
-  // Navigate cleanly in an effect when countdown reaches 0
-  useEffect(() => {
-    if (!loading && !error && tableInfo && !requiresPinModal && !isEditingHostName && countdown === 0) {
-      setActorName(hostDisplayName.trim() || 'Chủ bàn');
-      router.push('/menu');
-    }
-  }, [loading, error, tableInfo, requiresPinModal, isEditingHostName, countdown, hostDisplayName, setActorName, router]);
-
   return (
     <div className="min-h-screen bg-[#fff8f6] text-[#1e1b1a] flex flex-col items-center justify-center p-6 text-center select-none">
       <div
@@ -311,10 +291,12 @@ function TableQrEntryContent() {
                     type="text"
                     maxLength={30}
                     value={hostDisplayName}
-                    onFocus={() => setIsEditingHostName(true)}
-                    onChange={(e) => {
-                      setIsEditingHostName(true);
-                      setHostDisplayName(e.target.value);
+                    onChange={(e) => setHostDisplayName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        enterMenuAsHost();
+                      }
                     }}
                     placeholder="VD: Anh Lượng, Minh..."
                     className="w-full min-h-[40px] rounded-xl border border-amber-300 bg-white px-3 text-xs text-[#1e1b1a] placeholder:text-[#89726a] focus:border-[#9a401c] focus:outline-none"
@@ -336,17 +318,6 @@ function TableQrEntryContent() {
               <span>Khám Phá Thực Đơn Ngay</span>
               <ArrowRight className="h-4 w-4" />
             </button>
-
-            {/* Countdown info */}
-            {!isEditingHostName && (
-              <p className="mt-3 text-xs font-medium text-[#89726a] flex items-center justify-center gap-1">
-                <span>Tự động vào thực đơn sau</span>
-                <span className="font-bold text-[#9a401c] px-1 py-0.5 rounded bg-[#faebe6] ops-nums">
-                  {countdown}s
-                </span>
-                <span>hoặc bấm nút ở trên</span>
-              </p>
-            )}
 
             <p className="mt-3 text-xs font-medium text-[#56423c]">
               Đặc sản hôm nay: Bún chả than hoa • Chả cá Lã Vọng • Lẩu riêu cua
