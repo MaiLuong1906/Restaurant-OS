@@ -66,8 +66,14 @@ export function validateStockInInput(quantity: number, unitCost: number): string
   if (!Number.isFinite(quantity) || quantity <= 0) {
     return 'Số lượng nhập phải lớn hơn 0';
   }
+  if (quantity < 0.001) {
+    return 'Số lượng nhập tối thiểu là 0.001';
+  }
   if (!Number.isFinite(unitCost) || unitCost < 0) {
     return 'Đơn giá nhập không được âm';
+  }
+  if (!Number.isInteger(unitCost)) {
+    return 'Đơn giá nhập (VND) phải là số nguyên';
   }
   return null;
 }

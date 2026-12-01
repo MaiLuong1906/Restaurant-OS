@@ -182,6 +182,14 @@ describe('ApiInventoryService', () => {
     expect(validateStockInInput(2, 0)).toBeNull();
   });
 
+  it('validateStockInInput enforces min quantity 0.001 and integer VND unitCost', () => {
+    expect(validateStockInInput(0.0004, 1000)).toMatch(/0\.001/);
+    expect(validateStockInInput(0, 1000)).toMatch(/lớn hơn 0/);
+    expect(validateStockInInput(1, 100.5)).toMatch(/số nguyên/);
+    expect(validateStockInInput(1, -1)).toMatch(/không được âm/);
+    expect(validateStockInInput(0.001, 0)).toBeNull();
+  });
+
   it('stockIn propagates 403 and formatStockInError maps to permission message', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: false,

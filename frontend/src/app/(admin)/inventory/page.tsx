@@ -37,13 +37,17 @@ export default function AdminInventoryPage() {
   const [stockInError, setStockInError] = React.useState<string | null>(null);
   const [submittingStockIn, setSubmittingStockIn] = React.useState(false);
 
-  const loadInventory = React.useCallback(async () => {
+  const loadInventory = React.useCallback(async (isActive: () => boolean = () => true) => {
+    if (!isActive()) return;
     setLoading(true);
     setErrorMessage(null);
     try {
       const items = await apiInventoryService.getItems();
-      setStockItems(items);
+      if (isActive()) {
+        setStockItems(items);
+      }
     } catch (err) {
+      if (!isActive()) return;
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setErrorMessage('không có quyền xem kho, liên hệ quản lý');
       } else {
@@ -52,12 +56,18 @@ export default function AdminInventoryPage() {
         );
       }
     } finally {
-      setLoading(false);
+      if (isActive()) {
+        setLoading(false);
+      }
     }
   }, []);
 
   React.useEffect(() => {
-    loadInventory();
+    let active = true;
+    loadInventory(() => active);
+    return () => {
+      active = false;
+    };
   }, [loadInventory]);
 
   const handleDeferredAction = () => {
@@ -97,6 +107,7 @@ export default function AdminInventoryPage() {
       setUnitCostInput(String(found.costPerUnit ?? 0));
       setSupplierIdInput(found.preferredSupplierId || '');
     }
+    setIdempotencyKey(generateIdempotencyKey());
     setStockInError(null);
   };
 
@@ -105,6 +116,11 @@ export default function AdminInventoryPage() {
     const targetItem = stockItems.find((i) => i.id === selectedItemId);
     if (!targetItem) {
       setStockInError('Vui lòng chọn nguyên vật liệu');
+      return;
+    }
+
+    if (!quantityInput.trim() || !unitCostInput.trim()) {
+      setStockInError('Vui lòng nhập đầy đủ số lượng và đơn giá');
       return;
     }
 
@@ -122,15 +138,21 @@ export default function AdminInventoryPage() {
       const res = await apiInventoryService.stockIn({
         itemId: targetItem.id,
         quantity,
-        unitCost: Math.round(unitCost),
+        unitCost,
         ...(supplierIdInput ? { supplierId: supplierIdInput } : {}),
         ...(notesInput.trim() ? { notes: notesInput.trim() } : {}),
         idempotencyKey,
       });
 
+      if (res.itemId && res.itemId !== targetItem.id) {
+        setStockInError('Dữ liệu trả về không khớp nguyên liệu đã chọn');
+        return;
+      }
+
+      const updatedId = res.itemId || targetItem.id;
       setStockItems((prev) =>
         prev.map((item) => {
-          if (item.id !== targetItem.id) return item;
+          if (item.id !== updatedId) return item;
           const nextStatus =
             res.newStock <= 0
               ? 'out'
@@ -382,13 +404,14 @@ export default function AdminInventoryPage() {
                   </label>
                   <input
                     type="number"
-                    step="any"
+                    step="0.001"
                     min="0.001"
                     required
                     placeholder="VD: 5"
                     value={quantityInput}
                     onChange={(e) => {
                       setQuantityInput(e.target.value);
+                      setIdempotencyKey(generateIdempotencyKey());
                       if (stockInError) setStockInError(null);
                     }}
                     className="w-full h-10 px-3 rounded-lg border border-stone-200 bg-white text-sm text-stone-900 focus:outline-none focus:border-ops-brand"
@@ -408,6 +431,7 @@ export default function AdminInventoryPage() {
                     value={unitCostInput}
                     onChange={(e) => {
                       setUnitCostInput(e.target.value);
+                      setIdempotencyKey(generateIdempotencyKey());
                       if (stockInError) setStockInError(null);
                     }}
                     className="w-full h-10 px-3 rounded-lg border border-stone-200 bg-white text-sm text-stone-900 focus:outline-none focus:border-ops-brand"
@@ -421,7 +445,10 @@ export default function AdminInventoryPage() {
                 </label>
                 <select
                   value={supplierIdInput}
-                  onChange={(e) => setSupplierIdInput(e.target.value)}
+                  onChange={(e) => {
+                    setSupplierIdInput(e.target.value);
+                    setIdempotencyKey(generateIdempotencyKey());
+                  }}
                   className="w-full h-10 px-3 rounded-lg border border-stone-200 bg-white text-sm text-stone-900 focus:outline-none focus:border-ops-brand"
                 >
                   <option value="">-- Không chọn nhà cung cấp --</option>
