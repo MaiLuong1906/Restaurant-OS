@@ -1,5 +1,5 @@
 import functools
-from typing import Optional, Union, Any
+from typing import Optional, Union, Any, List
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -26,6 +26,7 @@ class Settings(BaseSettings):
 
     # Live secrets without default (placeholder values in .env.example are treated as unset)
     llm_api_key: Optional[str] = None
+    llm_api_keys: Optional[str] = None
     database_url: Optional[str] = None
 
     @field_validator("debug", mode="before")
@@ -38,12 +39,29 @@ class Settings(BaseSettings):
                 return False
         return v
 
+    def get_llm_api_keys(self) -> List[str]:
+        """Trả về danh sách API key hợp lệ từ LLM_API_KEYS (ưu tiên) hoặc fallback về LLM_API_KEY đơn."""
+        placeholder_key = "your-groq-api-key-here"
+        keys: List[str] = []
+
+        if self.llm_api_keys:
+            for raw in self.llm_api_keys.split(","):
+                cleaned = raw.strip()
+                if cleaned and cleaned != placeholder_key and cleaned not in keys:
+                    keys.append(cleaned)
+
+        if not keys and self.llm_api_key:
+            cleaned = self.llm_api_key.strip()
+            if cleaned and cleaned != placeholder_key:
+                keys.append(cleaned)
+
+        return keys
+
     def require_live(self) -> None:
         """Kiểm tra các biến môi trường bắt buộc khi chạy live mode."""
         missing = []
-        placeholder_key = "your-groq-api-key-here"
 
-        if not self.llm_api_key or self.llm_api_key.strip() == "" or self.llm_api_key.strip() == placeholder_key:
+        if not self.get_llm_api_keys():
             missing.append("LLM_API_KEY")
         if not self.database_url or self.database_url.strip() == "":
             missing.append("DATABASE_URL")
