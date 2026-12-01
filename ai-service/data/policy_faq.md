@@ -7,7 +7,7 @@
 ## 2. Chính sách đặt bàn & Đặt cọc
 - Đặt bàn trước: Quý khách vui lòng đặt bàn trước 30 phút để nhà hàng chuẩn bị chu đáo nhất.
 - Đặt cọc qua chat / đặt bàn thông thường: 0 VND (Nhà hàng không thu tiền đặt cọc khi đặt bàn qua chat hoặc nhóm dưới 10 người).
-- Đặt tiệc đoàn đông người: Với đoàn khách từ 10 đến 50 người, nhà hàng có không gian riêng và bàn dài ghép nối, vui lòng liên hệ hotline hoặc để lại thông tin để quản lý tư vấn thực đơn và thỏa thuận cọc.
+- Đặt tiệc đoàn đông người: Với đoàn khách từ 10 đến 50 người, nhà hàng có không gian riêng và bàn dài ghép nối, vui lòng liên hệ hotline 0979880454 hoặc để lại thông tin để quản lý tư vấn thực đơn và thỏa thuận cọc.
 
 ## 3. Chính sách đổi giờ & Hủy bàn
 - Quý khách có thể đổi giờ hoặc hủy bàn miễn phí bất cứ lúc nào trước giờ hẹn ít nhất 30 phút qua trợ lý AI hoặc liên hệ trực tiếp nhà hàng.

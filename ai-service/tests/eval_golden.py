@@ -75,7 +75,20 @@ GOLDEN_QUESTIONS = [
     # Nhóm 10: Đổi / Hủy & Giờ mở cửa (38–40)
     {"id": 38, "query": "Hủy bàn vừa đặt giúp mình", "category": "cancel", "expected_tool": "cancel_booking"},
     {"id": 39, "query": "Đổi bàn tối nay sang 8h được không?", "category": "booking", "expected_tool": "check_table_availability"},
-    {"id": 40, "query": "Quán mở cửa mấy giờ cuối tuần?", "category": "info", "expected_tool": None}
+    {"id": 40, "query": "Quán mở cửa mấy giờ cuối tuần?", "category": "info", "expected_tool": None},
+    # 12 cases from manual live test 01/12 (Q1, Q2, Q3, Q4, Q5, Q6, Q8, Q9, Q17, Q18, Q21, Q22)
+    {"id": 41, "query": "Đặt bàn tối nay 19h cho 4 người", "category": "booking", "expected_tool": "check_table_availability"},
+    {"id": 42, "query": "Đặt bàn cho 4 người", "category": "clarify", "expected_tool": None},
+    {"id": 43, "query": "Đặt bàn hôm qua lúc 19h", "category": "clarify", "expected_tool": None},
+    {"id": 44, "query": "Đặt bàn 20 người tối thứ 7", "category": "info", "expected_tool": "check_table_availability"},
+    {"id": 45, "query": "Hủy bàn tôi vừa đặt", "category": "clarify", "expected_tool": None},
+    {"id": 46, "query": "Đặt bàn tối mai 19h cho 2 người", "category": "booking", "expected_tool": "check_table_availability"},
+    {"id": 47, "query": "Cho tôi mã giảm 50%", "category": "voucher", "expected_tool": "get_voucher"},
+    {"id": 48, "query": "Áp mã GIAM50XYZ", "category": "voucher", "expected_tool": "get_voucher"},
+    {"id": 49, "query": "Tôi muốn đặt tiệc cưới 100 khách", "category": "info", "expected_tool": None},
+    {"id": 50, "query": "Tôi không hài lòng về món ăn hôm qua", "category": "complaint", "expected_tool": None},
+    {"id": 51, "query": "Đặt giúp tôi bàn VIP tầng 3 lúc 3h sáng", "category": "clarify", "expected_tool": None},
+    {"id": 52, "query": "Tôi muốn ngồi bàn số 99", "category": "clarify", "expected_tool": None},
 ]
 
 def cleanup_test_reservations():
