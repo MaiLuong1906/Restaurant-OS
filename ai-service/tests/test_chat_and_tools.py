@@ -89,14 +89,17 @@ def test_phone_hashing_privacy():
     assert ChatLogger.hash_phone(None) is None
 
 def test_tool_decision_extracts_explicit_date_and_table():
+    import datetime
+    future_dm = (datetime.date.today() + datetime.timedelta(days=2)).strftime("%d/%m")
+    future_iso = (datetime.date.today() + datetime.timedelta(days=2)).strftime("%Y-%m-%d")
     engine = ChatEngine(force_mock_llm=True)
     decision = engine._simulate_tool_decision(
-        "Đặt bàn 2 người ngày 25/11 lúc 19h, bàn TB-01, tên Huy, SĐT 0912345678"
+        f"Đặt bàn 2 người ngày {future_dm} lúc 19h, bàn TB-01, tên Huy, SĐT 0912345678"
     )
     assert decision is not None
     assert decision["name"] == "create_booking"
     args = decision["arguments"]
-    assert args["date"] == "2026-11-25"
+    assert args["date"] == future_iso
     assert args["time"] == "19:00"
     assert args["party_size"] == 2
     assert args["table_id"] == "TB-01"
@@ -104,13 +107,16 @@ def test_tool_decision_extracts_explicit_date_and_table():
     assert args["phone"] == "0912345678"
 
 def test_multi_turn_booking_slot_carry_over():
+    import datetime
+    future_dm = (datetime.date.today() + datetime.timedelta(days=2)).strftime("%d/%m")
+    future_iso = (datetime.date.today() + datetime.timedelta(days=2)).strftime("%Y-%m-%d")
     adapter = MockBackendAdapter()
     executor = ToolExecutor(adapter=adapter)
     engine = ChatEngine(tool_executor=executor, force_mock_llm=True)
     session_id = str(uuid.uuid4())
 
     # Lượt 1: khách cung cấp số người, ngày, giờ
-    events_turn1 = list(engine.process_chat_stream(session_id, "Tôi muốn đặt bàn 2 người ngày 25/11 lúc 19h"))
+    events_turn1 = list(engine.process_chat_stream(session_id, f"Tôi muốn đặt bàn 2 người ngày {future_dm} lúc 19h"))
     event_names_1 = [e["event"] for e in events_turn1]
     assert "booking_card" not in event_names_1
     assert "done" in event_names_1
@@ -122,7 +128,7 @@ def test_multi_turn_booking_slot_carry_over():
 
     booking_event = next(e for e in events_turn2 if e["event"] == "booking_card")
     booking_data = json.loads(booking_event["data"])
-    assert booking_data["date"] == "2026-11-25"
+    assert booking_data["date"] == future_iso
     assert booking_data["time"] == "19:00"
     assert booking_data["party_size"] == 2
     assert booking_data["table_id"] == "TB-01"
