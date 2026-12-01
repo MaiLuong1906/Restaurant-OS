@@ -9,9 +9,9 @@ import com.restaurantos.repository.DiningZoneRepository;
 import com.restaurantos.repository.OrderItemRepository;
 import com.restaurantos.repository.OrderRepository;
 import com.restaurantos.repository.TableRepository;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
@@ -57,6 +57,7 @@ public class TableService {
         this(tableRepository, orderRepository, orderItemRepository, diningZoneRepositoryProvider, messagingTemplateProvider, null);
     }
 
+    @Autowired
     public TableService(
             TableRepository tableRepository,
             OrderRepository orderRepository,
