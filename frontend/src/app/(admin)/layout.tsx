@@ -10,6 +10,7 @@ import {
   Receipt,
   UtensilsCrossed,
   Boxes,
+  ClipboardList,
   Calendar,
   DollarSign,
   ShieldCheck,
@@ -56,6 +57,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { label: 'Master Menu & BOM', href: '/menu-bom', icon: UtensilsCrossed },
       { label: 'Tồn kho & Nhập PO', href: '/inventory', icon: Boxes },
+      { label: 'Đơn mua hàng (PO)', href: '/inventory/purchase-orders', icon: ClipboardList },
     ],
   },
   {

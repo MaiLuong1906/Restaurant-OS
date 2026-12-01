@@ -2,11 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiInventoryService,
   filterInventoryItems,
+  formatPurchaseOrderError,
   formatStockInError,
   InventoryItemStock,
+  PurchaseOrder,
+  validateCreatePurchaseOrderInput,
+  validateReceivePurchaseOrderInput,
   validateStockInInput,
 } from '../ApiInventoryService';
 import { ApiError } from '../../../lib/api-client';
+import { canAccessRoute } from '../../../lib/rbac';
 
 describe('ApiInventoryService', () => {
   let service: ApiInventoryService;
@@ -216,5 +221,157 @@ describe('ApiInventoryService', () => {
       expect((err as ApiError).status).toBe(403);
       expect(formatStockInError(err)).toBe('không có quyền nhập kho, liên hệ quản lý');
     }
+  });
+
+  it('listPurchaseOrders calls GET /inventory/purchase-orders with query params', async () => {
+    const mockOrders: PurchaseOrder[] = [
+      {
+        id: 'po-1',
+        poCode: 'PO-20261202-01',
+        supplierId: 'sup-1',
+        supplierName: 'NCC Thực Phẩm Miền Trung',
+        totalCost: 2800000,
+        status: 'DRAFT',
+        orderedBy: 'user-1',
+        receivedBy: null,
+        receivedAt: null,
+        items: [],
+        createdAt: '2026-12-02T01:00:00Z',
+        updatedAt: '2026-12-02T01:00:00Z',
+      },
+    ];
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true, data: mockOrders }),
+    } as Response);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const result = await service.listPurchaseOrders({ status: 'DRAFT', q: 'PO-2026' });
+
+    expect(result).toHaveLength(1);
+    expect(result[0].poCode).toBe('PO-20261202-01');
+    const [url] = fetchMock.mock.calls[0];
+    expect(url).toContain('/inventory/purchase-orders?status=DRAFT&q=PO-2026');
+  });
+
+  it('createPurchaseOrder sends POST body and receivePurchaseOrder sends X-Idempotency-Key', async () => {
+    const mockPo: PurchaseOrder = {
+      id: 'po-1',
+      poCode: 'PO-20261202-01',
+      supplierId: 'sup-1',
+      supplierName: 'NCC Thực Phẩm Miền Trung',
+      totalCost: 1400000,
+      status: 'ORDERED',
+      orderedBy: 'user-1',
+      receivedBy: null,
+      receivedAt: null,
+      items: [],
+      createdAt: '2026-12-02T01:00:00Z',
+      updatedAt: '2026-12-02T01:00:00Z',
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 201,
+      json: async () => ({ success: true, data: mockPo }),
+    } as Response);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await service.createPurchaseOrder({
+      supplierId: 'sup-1',
+      items: [{ itemId: 'item-1', quantityOrdered: 5, unitCost: 280000 }],
+    });
+
+    const [createUrl, createOpts] = fetchMock.mock.calls[0];
+    expect(createUrl).toContain('/inventory/purchase-orders');
+    expect(createOpts.method).toBe('POST');
+    expect(JSON.parse(createOpts.body)).toEqual({
+      supplierId: 'sup-1',
+      items: [{ itemId: 'item-1', quantityOrdered: 5, unitCost: 280000 }],
+    });
+
+    await service.receivePurchaseOrder(
+      'po-1',
+      {
+        items: [{ itemId: 'item-1', quantityReceived: 5, qualityStatus: 'ACCEPTED' }],
+      },
+      'idem-po-receive-1'
+    );
+
+    const [recUrl, recOpts] = fetchMock.mock.calls[1];
+    expect(recUrl).toContain('/inventory/purchase-orders/po-1/receive');
+    expect(recOpts.method).toBe('POST');
+    expect(recOpts.headers['X-Idempotency-Key']).toBe('idem-po-receive-1');
+  });
+
+  it('formatPurchaseOrderError maps 403 and 404 properly', () => {
+    expect(
+      formatPurchaseOrderError(new ApiError('FORBIDDEN', 'Forbidden', 403))
+    ).toBe('không có quyền, liên hệ quản lý');
+    expect(
+      formatPurchaseOrderError(new ApiError('NOT_FOUND', 'Not found', 404))
+    ).toBe('không tìm thấy PO');
+  });
+
+  it('validateCreatePurchaseOrderInput and validateReceivePurchaseOrderInput enforce rules', () => {
+    expect(validateCreatePurchaseOrderInput('', [])).toMatch(/nhà cung cấp/);
+    expect(validateCreatePurchaseOrderInput('sup-1', [])).toMatch(/ít nhất 1/);
+    expect(
+      validateCreatePurchaseOrderInput('sup-1', [
+        { itemId: 'item-1', quantityOrdered: 0, unitCost: 1000 },
+      ])
+    ).toMatch(/lớn hơn 0/);
+    expect(
+      validateCreatePurchaseOrderInput('sup-1', [
+        { itemId: 'item-1', quantityOrdered: 2, unitCost: 1000 },
+        { itemId: 'item-1', quantityOrdered: 3, unitCost: 1000 },
+      ])
+    ).toMatch(/trùng/);
+    expect(
+      validateCreatePurchaseOrderInput('sup-1', [
+        { itemId: 'item-1', quantityOrdered: 2.5, unitCost: 1000 },
+      ])
+    ).toBeNull();
+
+    expect(
+      validateReceivePurchaseOrderInput([
+        {
+          itemId: 'item-1',
+          quantityReceived: 6,
+          remainingQuantity: 5,
+          qualityStatus: 'ACCEPTED',
+        },
+      ])
+    ).toMatch(/vượt quá/);
+    expect(
+      validateReceivePurchaseOrderInput([
+        {
+          itemId: 'item-1',
+          quantityReceived: 0,
+          remainingQuantity: 5,
+          qualityStatus: 'REJECTED',
+          rejectionReason: '   ',
+        },
+      ])
+    ).toMatch(/lý do/);
+    expect(
+      validateReceivePurchaseOrderInput([
+        {
+          itemId: 'item-1',
+          quantityReceived: 5,
+          remainingQuantity: 5,
+          qualityStatus: 'ACCEPTED',
+        },
+      ])
+    ).toBeNull();
+  });
+
+  it('RBAC allows OWNER/MANAGER/CHEF to access /inventory/purchase-orders and blocks WAITER', () => {
+    expect(canAccessRoute('/inventory/purchase-orders', 'OWNER', false)).toBe(true);
+    expect(canAccessRoute('/inventory/purchase-orders', 'MANAGER', false)).toBe(true);
+    expect(canAccessRoute('/inventory/purchase-orders', 'CHEF', false)).toBe(true);
+    expect(canAccessRoute('/inventory/purchase-orders', 'WAITER', false)).toBe(false);
   });
 });
