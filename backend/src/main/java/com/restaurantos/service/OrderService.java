@@ -406,7 +406,8 @@ public class OrderService {
                 item.getCreatedAt(),
                 item.getSlaDeadline(),
                 item.getUpdatedAt(),
-                imageUrl
+                imageUrl,
+                item.getSourceTableId()
         );
     }
 

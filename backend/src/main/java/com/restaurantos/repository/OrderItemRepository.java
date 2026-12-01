@@ -17,6 +17,8 @@ public interface OrderItemRepository extends JpaRepository<OrderItemEntity, UUID
 
     List<OrderItemEntity> findByOrderId(UUID orderId);
 
+    List<OrderItemEntity> findByOrderIdAndSourceTableId(UUID orderId, UUID sourceTableId);
+
     List<OrderItemEntity> findByOrderIdIn(Collection<UUID> orderIds);
 
     List<OrderItemEntity> findByOrderIdOrderByCreatedAtAsc(UUID orderId);
