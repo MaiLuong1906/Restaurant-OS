@@ -443,17 +443,17 @@ public class PosSettlementService {
     }
 
     private void updateOpenCashShiftSales(String paymentMethod, long amountPaid, Instant now) {
-        if (amountPaid <= 0L) {
-            return;
-        }
         cashShiftRepository.findFirstByStatusOrderByStartTimeDesc("OPEN").ifPresent(shift -> {
-            if ("CASH".equals(paymentMethod)) {
-                shift.setClosingCashSystem((shift.getClosingCashSystem() != null ? shift.getClosingCashSystem() : 0L) + amountPaid);
-            } else if ("VIETQR".equals(paymentMethod)) {
-                shift.setTotalVietqrSales((shift.getTotalVietqrSales() != null ? shift.getTotalVietqrSales() : 0L) + amountPaid);
-            } else if ("POS_CARD".equals(paymentMethod)) {
-                shift.setTotalCardSales((shift.getTotalCardSales() != null ? shift.getTotalCardSales() : 0L) + amountPaid);
+            if (amountPaid > 0L) {
+                if ("CASH".equals(paymentMethod)) {
+                    shift.setClosingCashSystem((shift.getClosingCashSystem() != null ? shift.getClosingCashSystem() : 0L) + amountPaid);
+                } else if ("VIETQR".equals(paymentMethod)) {
+                    shift.setTotalVietqrSales((shift.getTotalVietqrSales() != null ? shift.getTotalVietqrSales() : 0L) + amountPaid);
+                } else if ("POS_CARD".equals(paymentMethod)) {
+                    shift.setTotalCardSales((shift.getTotalCardSales() != null ? shift.getTotalCardSales() : 0L) + amountPaid);
+                }
             }
+            shift.setTotalOrdersSettled((shift.getTotalOrdersSettled() != null ? shift.getTotalOrdersSettled() : 0) + 1);
             shift.setUpdatedAt(now);
             cashShiftRepository.save(shift);
         });

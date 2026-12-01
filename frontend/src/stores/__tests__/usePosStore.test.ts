@@ -656,5 +656,68 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
 
     spy.mockRestore();
   });
+
+  it('UC_CASH_05: syncWithBackend phải đồng bộ dữ liệu ca thu ngân thật từ /pos/shifts/current và rollback khi lưu phiếu chi/chốt ca lỗi', async () => {
+    const shiftUuid = '77777777-7777-4777-8777-777777777777';
+    const spy = vi.spyOn(apiClient, 'fetchApi').mockImplementation(async (endpoint: string) => {
+      if (endpoint === '/pos/shifts/current') {
+        return {
+          id: shiftUuid,
+          cashierId: '88888888-8888-4888-8888-888888888888',
+          cashierName: 'Thu ngân Bảo',
+          startTime: new Date().toISOString(),
+          endTime: null,
+          openingCash: 2000000,
+          cashSales: 1500000,
+          depositCashCollected: 200000,
+          cashRefundsOrPayouts: 50000,
+          expectedCashInDrawer: 3650000,
+          bankTransferSales: 900000,
+          cardSales: 400000,
+          eWalletSales: 0,
+          qrAndCardSales: 1300000,
+          totalOrdersSettled: 12,
+          totalRevenue: 2800000,
+          actualCountedCash: null,
+          discrepancy: 0,
+          discrepancyReason: null,
+          status: 'OPEN',
+          notes: null,
+          payoutLogs: [
+            {
+              id: 'p-1',
+              shiftId: shiftUuid,
+              amount: 50000,
+              note: 'Mua đá viên',
+              createdByName: 'Thu ngân Bảo',
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        };
+      }
+      return [];
+    });
+
+    await usePosStore.getState().syncWithBackend();
+
+    const syncedShift = usePosStore.getState().shift;
+    expect(syncedShift.shiftId).toBe(shiftUuid);
+    expect(syncedShift.cashierName).toBe('Thu ngân Bảo');
+    expect(syncedShift.openingCash).toBe(2000000);
+    expect(syncedShift.cashSales).toBe(1500000);
+    expect(syncedShift.cashRefundsOrPayouts).toBe(50000);
+    expect(syncedShift.totalOrdersSettled).toBe(12);
+    expect(syncedShift.payoutLogs).toHaveLength(1);
+
+    // Giả lập chốt ca thất bại -> phải rollback về OPEN
+    spy.mockRejectedValueOnce(new Error('400 Bắt buộc nhập lý do chênh lệch'));
+    usePosStore.getState().settleShiftAndBalance(3600000, '');
+    await new Promise((r) => setTimeout(r, 15));
+
+    expect(usePosStore.getState().shift.status).toBe('OPEN');
+    expect(usePosStore.getState().lastActionToast).toContain('Không thể chốt ca thu ngân');
+
+    spy.mockRestore();
+  });
 });
 

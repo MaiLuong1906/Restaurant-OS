@@ -361,7 +361,7 @@ export function ShiftSettlementView({
                   className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-sand-300 bg-white px-3 text-xs font-bold text-ink transition-colors hover:bg-sand-100"
                 >
                   <RotateCcw className="h-4 w-4" />
-                  <span>Mở lại ca làm việc (Demo Mode)</span>
+                  <span>Mở ca làm việc mới</span>
                 </button>
               </div>
             ) : (

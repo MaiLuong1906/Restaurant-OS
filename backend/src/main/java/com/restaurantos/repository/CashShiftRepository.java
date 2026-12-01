@@ -12,6 +12,8 @@ public interface CashShiftRepository extends JpaRepository<CashShiftEntity, UUID
 
     Optional<CashShiftEntity> findFirstByStatusOrderByStartTimeDesc(String status);
 
+    Optional<CashShiftEntity> findFirstByOrderByStartTimeDesc();
+
     Optional<CashShiftEntity> findFirstByCashierIdAndStatusOrderByStartTimeDesc(UUID cashierId, String status);
 
     Optional<CashShiftEntity> findByIdempotencyKey(String idempotencyKey);
