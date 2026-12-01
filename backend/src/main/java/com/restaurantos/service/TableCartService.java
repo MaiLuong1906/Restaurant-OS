@@ -49,7 +49,10 @@ public class TableCartService {
                             false,
                             null,
                             null,
-                            cart.version() + 1
+                            cart.version() + 1,
+                            cart.customerNotes(),
+                            cart.tableAllergyNote(),
+                            cart.lastSubmittedOrderId()
                     );
                     cartCache.put(tableId, cart);
                 }
@@ -103,7 +106,10 @@ public class TableCartService {
                         true,
                         request.actorName() != null ? request.actorName() : "Thành viên",
                         expiresAt,
-                        current.version() + 1
+                        current.version() + 1,
+                        current.customerNotes(),
+                        current.tableAllergyNote(),
+                        current.lastSubmittedOrderId()
                 );
                 cartCache.put(tableId, updatedCart);
                 broadcastCart(tableId, updatedCart);
@@ -119,7 +125,10 @@ public class TableCartService {
                         false,
                         null,
                         null,
-                        current.version() + 1
+                        current.version() + 1,
+                        current.customerNotes(),
+                        current.tableAllergyNote(),
+                        current.lastSubmittedOrderId()
                 );
                 cartCache.put(tableId, updatedCart);
                 broadcastCart(tableId, updatedCart);
@@ -134,9 +143,13 @@ public class TableCartService {
             }
 
             List<CartDtos.CartItemDto> newItems = new ArrayList<>(current.items());
+            String nextCustomerNotes = current.customerNotes() != null ? current.customerNotes() : "";
+            String nextAllergyNote = current.tableAllergyNote() != null ? current.tableAllergyNote() : "";
+            UUID nextLastSubmittedOrderId = current.lastSubmittedOrderId();
 
             switch (action) {
                 case "ADD_ITEM" -> {
+                    nextLastSubmittedOrderId = null;
                     if (request.item() == null) {
                         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu thông tin món cần thêm");
                     }
@@ -229,12 +242,28 @@ public class TableCartService {
                     }
                 }
 
+                case "UPDATE_CUSTOMER_NOTES" -> {
+                    nextCustomerNotes = request.customerNotes() != null
+                            ? request.customerNotes()
+                            : (request.notes() != null ? request.notes() : "");
+                }
+
+                case "UPDATE_ALLERGY_NOTE" -> {
+                    nextAllergyNote = request.tableAllergyNote() != null
+                            ? request.tableAllergyNote()
+                            : (request.notes() != null ? request.notes() : "");
+                }
+
                 case "REMOVE_ITEM" -> {
                     String key = request.itemKey();
                     newItems.removeIf(it -> Objects.equals(it.itemKey(), key));
                 }
 
-                case "CLEAR" -> newItems.clear();
+                case "CLEAR" -> {
+                    newItems.clear();
+                    nextCustomerNotes = "";
+                    nextAllergyNote = "";
+                }
 
                 default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Hành động không hỗ trợ: " + action);
             }
@@ -252,7 +281,10 @@ public class TableCartService {
                     false,
                     null,
                     null,
-                    current.version() + 1
+                    current.version() + 1,
+                    nextCustomerNotes,
+                    nextAllergyNote,
+                    nextLastSubmittedOrderId
             );
             cartCache.put(tableId, updatedCart);
             recordIdempotencyKey(tableId, idempotencyKey);
@@ -301,7 +333,10 @@ public class TableCartService {
                     false,
                     null,
                     null,
-                    System.currentTimeMillis()
+                    System.currentTimeMillis(),
+                    "",
+                    "",
+                    orderId
             );
             cartCache.put(tableId, clearedCart);
 

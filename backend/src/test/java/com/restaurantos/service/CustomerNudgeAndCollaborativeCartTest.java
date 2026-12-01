@@ -454,6 +454,27 @@ class CustomerNudgeAndCollaborativeCartTest {
             CartDtos.TableCartDto notedCart = tableCartService.applyAction(tableId, noteReq);
             assertThat(notedCart.items().get(0).notes()).isEqualTo("Thêm nhiều nước béo");
             assertThat(tableCartService.getCart(tableId).items().get(0).notes()).isEqualTo("Thêm nhiều nước béo");
+
+            // Cập nhật ghi chú chung & dị ứng của cả bàn -> Đồng bộ tới các máy khác
+            CartDtos.CartActionRequest customerNoteReq = new CartDtos.CartActionRequest(
+                    "UPDATE_CUSTOMER_NOTES", null, null, null, "device-1", "Chủ bàn", "idemp-cn-1", null, "Mang nước lên trước", null);
+            CartDtos.TableCartDto withGeneralNote = tableCartService.applyAction(tableId, customerNoteReq);
+            assertThat(withGeneralNote.customerNotes()).isEqualTo("Mang nước lên trước");
+
+            CartDtos.CartActionRequest allergyReq = new CartDtos.CartActionRequest(
+                    "UPDATE_ALLERGY_NOTE", null, null, null, "device-1", "Chủ bàn", "idemp-an-1", null, null, "Dị ứng lạc");
+            CartDtos.TableCartDto withAllergy = tableCartService.applyAction(tableId, allergyReq);
+            assertThat(withAllergy.customerNotes()).isEqualTo("Mang nước lên trước");
+            assertThat(withAllergy.tableAllergyNote()).isEqualTo("Dị ứng lạc");
+
+            // Khi gửi đơn thành công -> xóa sạch món & ghi chú chung và ghi nhận lastSubmittedOrderId
+            UUID orderId = UUID.randomUUID();
+            tableCartService.clearCartOnOrderPlaced(tableId, orderId);
+            CartDtos.TableCartDto afterSubmit = tableCartService.getCart(tableId);
+            assertThat(afterSubmit.items()).isEmpty();
+            assertThat(afterSubmit.customerNotes()).isEmpty();
+            assertThat(afterSubmit.tableAllergyNote()).isEmpty();
+            assertThat(afterSubmit.lastSubmittedOrderId()).isEqualTo(orderId);
         }
 
         @Test

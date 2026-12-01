@@ -290,14 +290,26 @@ public class OrderService {
         orderUpdatedEvent.put("timestamp", now);
         publishRealtimeEventAfterCommit(TableService.POS_TABLES_TOPIC, orderUpdatedEvent);
 
-        // 7. Đồng bộ giỏ hàng nhóm: Xóa cart và broadcast ORDER_SUBMITTED để các máy cùng bàn chuyển trang
+        // 7. Đồng bộ giỏ hàng nhóm sau khi transaction commit: Xóa cart và broadcast ORDER_SUBMITTED để các máy cùng bàn chuyển trang
         if (tableCartServiceProvider != null) {
             TableCartService cartService = tableCartServiceProvider.getIfAvailable();
             if (cartService != null) {
-                try {
-                    cartService.clearCartOnOrderPlaced(tableUuid, orderId);
-                } catch (Exception ex) {
-                    log.warn("Không thể xóa giỏ hàng nhóm cho bàn {}: {}", tableUuid, ex.getMessage());
+                Runnable clearAction = () -> {
+                    try {
+                        cartService.clearCartOnOrderPlaced(tableUuid, orderId);
+                    } catch (Exception ex) {
+                        log.warn("Không thể xóa giỏ hàng nhóm cho bàn {}: {}", tableUuid, ex.getMessage());
+                    }
+                };
+                if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            clearAction.run();
+                        }
+                    });
+                } else {
+                    clearAction.run();
                 }
             }
         }
