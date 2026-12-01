@@ -10,6 +10,7 @@ import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -86,5 +87,19 @@ public interface TableReservationRepository
             @Param("excludeId") UUID excludeId,
             @Param("activeStatuses") Collection<ReservationStatus> activeStatuses,
             @Param("fromTime") Instant fromTime
+    );
+
+    @Query("""
+            SELECT r FROM TableReservationEntity r
+            WHERE r.table.id IN :tableIds
+              AND r.status = :status
+              AND r.checkedInAt IS NOT NULL
+              AND r.checkedInAt >= :since
+            ORDER BY r.checkedInAt DESC
+            """)
+    List<TableReservationEntity> findRecentByTableIdsAndStatus(
+            @Param("tableIds") Collection<UUID> tableIds,
+            @Param("status") ReservationStatus status,
+            @Param("since") Instant since
     );
 }

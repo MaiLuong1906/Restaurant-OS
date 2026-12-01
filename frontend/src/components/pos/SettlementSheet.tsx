@@ -17,6 +17,7 @@ import {
   PRESET_DISCOUNTS,
   computeTablePayable,
   computeTableSubtotal,
+  computeTableVat,
 } from '@/stores/usePosStore';
 import { formatVND } from '@/lib/utils';
 
@@ -56,7 +57,7 @@ export function SettlementSheet({
   const [showReceiptPreview, setShowReceiptPreview] = React.useState(false);
 
   const subtotal = computeTableSubtotal(table);
-  const vat = Math.round(subtotal * 0.08);
+  const vat = computeTableVat(table);
   const payable = computeTablePayable(table);
 
   React.useEffect(() => {

@@ -75,6 +75,28 @@ interface BackendTableResponse {
   mergedMemberTables?: BackendMergedMemberTableInfo[] | null;
 }
 
+interface BackendSettlementResponse {
+  billId: string;
+  billCode: string;
+  orderId: string;
+  tableId: string;
+  tableNumber: string;
+  settledTableIds: string[];
+  subtotal: number;
+  discountAmount: number;
+  discountReason?: string | null;
+  taxAmount: number;
+  serviceCharge: number;
+  finalAmount: number;
+  depositDeducted: number;
+  amountPaid: number;
+  paymentMethod: string;
+  tenderedAmount: number;
+  changeAmount: number;
+  idempotencyKey?: string | null;
+  paidAt: string;
+}
+
 interface BackendOrderItemResponse {
   id: string;
   dishId: string;
@@ -362,10 +384,20 @@ export function computeTableSubtotal(table: CashierTable): number {
   );
 }
 
+/**
+ * Tính VAT 8% SAU chiết khấu theo Thông tư 219/2013/TT-BTC và ràng buộc V3 chk_bills_math_balance.
+ */
+export function computeTableVat(table: CashierTable): number {
+  const subtotal = computeTableSubtotal(table);
+  const taxable = Math.max(0, subtotal - table.discountAmount);
+  return Math.round(taxable * 0.08);
+}
+
 export function computeTablePayable(table: CashierTable): number {
   const subtotal = computeTableSubtotal(table);
-  const vat = Math.round(subtotal * 0.08);
-  const net = subtotal + vat - table.discountAmount - table.depositAmount;
+  const taxable = Math.max(0, subtotal - table.discountAmount);
+  const vat = Math.round(taxable * 0.08);
+  const net = taxable + vat - table.depositAmount;
   return Math.max(0, net);
 }
 
@@ -1002,12 +1034,14 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
                 lastSyncedAt: Date.now(),
               }));
 
-              // Chỉ gọi syncWithBackend khi có món mới (ORDER_UPDATED), gộp/tách bàn (TABLES_MERGED / TABLES_SPLIT) hoặc thay đổi danh sách đơn đặt bàn (RESERVATION_*)
+              // Chỉ gọi syncWithBackend khi có món mới (ORDER_UPDATED), gộp/tách bàn (TABLES_MERGED / TABLES_SPLIT),
+              // chốt thanh toán bàn (TABLE_SETTLED) hoặc thay đổi danh sách đơn đặt bàn (RESERVATION_*)
               // Tránh refetch toàn bộ 4 endpoint mỗi khi lock/unlock/dọn bàn (TABLE_STATUS_CHANGED / TABLE_STATUS_UPDATED)
               if (
                 eventType === 'ORDER_UPDATED' ||
                 eventType === 'TABLES_MERGED' ||
                 eventType === 'TABLES_SPLIT' ||
+                eventType === 'TABLE_SETTLED' ||
                 eventType.startsWith('RESERVATION_')
               ) {
                 void get().syncWithBackend();
@@ -1786,7 +1820,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
     if (!table) return;
 
     const subtotal = computeTableSubtotal(table);
-    const vat = Math.round(subtotal * 0.08);
+    const vat = computeTableVat(table);
     const payable = computeTablePayable(table);
     const actualReceived = method === 'CASH' && cashReceived >= payable ? cashReceived : payable;
     const changeAmount = Math.max(0, actualReceived - payable);
@@ -1812,11 +1846,17 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
       lastActionToast: `Đã gửi lệnh in nhiệt ESC/POS (80mm) cho ${table.label} — Mã phiếu ${receipt.receiptNo}.`,
     });
 
-    fetchApi('/pos/hardware/escpos/print', {
-      method: 'POST',
-      headers: { 'X-Idempotency-Key': idempotencyKey },
-      body: JSON.stringify(receipt),
-    }).catch(() => {});
+    if (UUID_V4_REGEX.test(tableId)) {
+      fetchApi('/pos/hardware/escpos/print', {
+        method: 'POST',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({
+          receiptNo: receipt.receiptNo,
+          tableLabel: receipt.tableLabel,
+          idempotencyKey,
+        }),
+      }).catch(() => {});
+    }
   },
 
   // UC4: Process Counter Settlement & Payment
@@ -1828,6 +1868,25 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
 
     const payable = computeTablePayable(table);
     const unpaidSplitSum = payable;
+    const mergedMemberIdSet = new Set((table.mergedMemberTables ?? []).map((m) => m.tableId));
+    const isUuidTable = UUID_V4_REGEX.test(tableId);
+
+    // Snapshot các bàn bị ảnh hưởng & số liệu doanh thu ca trước khi cập nhật lạc quan để rollback an toàn nếu API lỗi
+    const prevAffectedById = new Map<string, CashierTable>();
+    for (const t of tables) {
+      if (t.id === tableId || mergedMemberIdSet.has(t.id)) {
+        prevAffectedById.set(t.id, {
+          ...t,
+          items: t.items.map((it) => ({ ...it })),
+          mergedMemberTables: t.mergedMemberTables
+            ? t.mergedMemberTables.map((m) => ({
+                ...m,
+                items: m.items.map((it) => ({ ...it })),
+              }))
+            : undefined,
+        });
+      }
+    }
 
     if (printEscPos) {
       get().printReceiptEscPos(tableId, method, cashReceived);
@@ -1838,8 +1897,10 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
     }
 
     const latestShift = get().shift;
+    const prevShiftSnapshot: ShiftSettlementRecord = { ...latestShift };
     const isCash = method === 'CASH';
-    const mergedMemberIdSet = new Set((table.mergedMemberTables ?? []).map((m) => m.tableId));
+    const isCard = method === 'CARD';
+    const isQr = method === 'VIETQR';
 
     set({
       tables: tables.map((t) =>
@@ -1868,22 +1929,75 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         qrAndCardSales: !isCash
           ? latestShift.qrAndCardSales + unpaidSplitSum
           : latestShift.qrAndCardSales,
+        bankTransferSales: isQr
+          ? latestShift.bankTransferSales + unpaidSplitSum
+          : latestShift.bankTransferSales,
+        cardSales: isCard ? latestShift.cardSales + unpaidSplitSum : latestShift.cardSales,
+        totalOrdersSettled: latestShift.totalOrdersSettled + 1,
+        totalRevenue: latestShift.totalRevenue + unpaidSplitSum,
       },
-      lastActionToast: `Quyết toán thành công ${table.label} (${unpaidSplitSum.toLocaleString(
-        'vi-VN'
-      )} ₫). Bàn đã chuyển sang Cần dọn.`,
+      lastActionToast: isUuidTable
+        ? `Đang gửi yêu cầu quyết toán ${table.label} (${unpaidSplitSum.toLocaleString('vi-VN')} ₫) lên máy chủ...`
+        : `Quyết toán thành công ${table.label} (${unpaidSplitSum.toLocaleString(
+            'vi-VN'
+          )} ₫). Bàn đã chuyển sang Cần dọn.`,
     });
 
-    fetchApi(`/pos/tables/${tableId}/settle`, {
-      method: 'POST',
-      headers: { 'X-Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({
-        tableId,
-        amount: unpaidSplitSum,
-        method,
-        idempotencyKey,
-      }),
-    }).catch(() => {});
+    if (isUuidTable) {
+      const normalizedCashReceived = isCash
+        ? Math.max(0, Math.round(Number(cashReceived) || unpaidSplitSum))
+        : unpaidSplitSum;
+
+      fetchApi<BackendSettlementResponse>(`/pos/tables/${tableId}/settle`, {
+        method: 'POST',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({
+          method,
+          cashReceived: normalizedCashReceived,
+          discountAmount: table.discountAmount,
+          discountReason: table.discountLabel ?? null,
+          printEscPos,
+          openCashDrawer,
+          idempotencyKey,
+        }),
+      })
+        .then((settled) => {
+          set((state) => ({
+            lastPrintedReceipt: state.lastPrintedReceipt
+              ? {
+                  ...state.lastPrintedReceipt,
+                  receiptNo: settled.billCode || state.lastPrintedReceipt.receiptNo,
+                  subtotal: settled.subtotal,
+                  vat: settled.taxAmount,
+                  discount: settled.discountAmount,
+                  deposit: settled.depositDeducted,
+                  totalPaid: settled.amountPaid,
+                  cashReceived: settled.tenderedAmount,
+                  changeAmount: settled.changeAmount,
+                }
+              : state.lastPrintedReceipt,
+            lastActionToast: `Quyết toán thành công ${table.label} — Mã HĐ ${settled.billCode} (${settled.amountPaid.toLocaleString(
+              'vi-VN'
+            )} ₫). Bàn đã chuyển sang Cần dọn.`,
+          }));
+        })
+        .catch((err) => {
+          const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi quyết toán';
+          set((state) => ({
+            tables: state.tables.map((t) => prevAffectedById.get(t.id) ?? t),
+            shift: {
+              ...state.shift,
+              cashSales: prevShiftSnapshot.cashSales,
+              qrAndCardSales: prevShiftSnapshot.qrAndCardSales,
+              bankTransferSales: prevShiftSnapshot.bankTransferSales,
+              cardSales: prevShiftSnapshot.cardSales,
+              totalOrdersSettled: prevShiftSnapshot.totalOrdersSettled,
+              totalRevenue: prevShiftSnapshot.totalRevenue,
+            },
+            lastActionToast: `Không thể quyết toán ${table.label}: ${reason} (Đã hoàn tác trạng thái bàn & doanh thu ca).`,
+          }));
+        });
+    }
   },
 
   markTableCleanDone: (tableId) => {
