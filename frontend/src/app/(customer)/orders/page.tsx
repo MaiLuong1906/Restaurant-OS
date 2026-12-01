@@ -1,10 +1,11 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCartStore } from '@/stores/useCartStore';
+import { useTableSessionGuard } from '@/lib/useTableSessionGuard';
 import { customerMenuService } from '@/services/customerMenuService';
-import { formatVND } from '@/lib/utils';
+import { formatVND, generateIdempotencyKey } from '@/lib/utils';
 import {
   FALLBACK_DISH_IMAGE,
   triggerHaptic,
@@ -94,13 +95,20 @@ export default function CustomerOrdersTrackingPage() {
     return () => clearInterval(tick);
   }, [isClientMounted, hasWaitingItems]);
 
+  const nudgeIdempotencyKeysRef = useRef<Record<string, string>>({});
+
   const handleNudgeItem = async (itemId: string) => {
     if (nudgingItemId) return;
     triggerHaptic(20);
     setNudgingItemId(itemId);
     setNudgeFeedback(null);
+    // S1: Giữ 1 UUID idempotencyKey cố định cho mỗi lần bấm nhắc tới khi call kết thúc
+    const idempotencyKey =
+      nudgeIdempotencyKeysRef.current[itemId] || generateIdempotencyKey();
+    nudgeIdempotencyKeysRef.current[itemId] = idempotencyKey;
     try {
-      const res = await customerMenuService.nudgeOrderItem(itemId);
+      const res = await customerMenuService.nudgeOrderItem(itemId, idempotencyKey);
+      delete nudgeIdempotencyKeysRef.current[itemId];
       recordItemNudge(itemId, res.nudgeCount, res.lastNudgedAt);
       setNowMs(Date.now());
       setNudgeFeedback({
@@ -108,6 +116,7 @@ export default function CustomerOrdersTrackingPage() {
         message: res.message || `Đã gửi thông báo nhắc bếp (lần ${res.nudgeCount}).`,
       });
     } catch (err: unknown) {
+      delete nudgeIdempotencyKeysRef.current[itemId];
       const apiErr = err as { message?: string };
       setNudgeFeedback({
         type: 'error',
@@ -206,6 +215,8 @@ export default function CustomerOrdersTrackingPage() {
   const latestBatchTime =
     placedBatches.length > 0 ? placedBatches[0].submittedAt : '--:--';
 
+  useTableSessionGuard(isClientMounted);
+
   if (!isClientMounted) {
     return (
       <div className="min-h-screen bg-[#fff8f6] text-[#1e1b1a] pb-28">
@@ -266,10 +277,17 @@ export default function CustomerOrdersTrackingPage() {
             </span>
             <button
               type="button"
-              onClick={() => clearPlacedBatches()}
-              className="shrink-0 rounded-full bg-[#d97706] hover:bg-[#b45309] px-3 py-1 font-bold text-white active:scale-95 transition-all text-[11px]"
+              onClick={() => {
+                if (
+                  typeof window === 'undefined' ||
+                  window.confirm('Xóa dữ liệu đơn lưu tạm cũ trên trình duyệt này?')
+                ) {
+                  clearPlacedBatches();
+                }
+              }}
+              className="shrink-0 min-h-[44px] rounded-full bg-[#d97706] hover:bg-[#b45309] px-3.5 py-2 font-bold text-white active:scale-95 transition-all text-xs"
             >
-              Làm mới dữ liệu
+              Xóa dữ liệu cũ
             </button>
           </div>
         )}
@@ -476,7 +494,7 @@ export default function CustomerOrdersTrackingPage() {
                               <div className="flex items-center gap-1 rounded-full bg-[#ba5831]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#9a401c]">
                                 <Clock className="h-3.5 w-3.5" />
                                 <span>
-                                  {item.etaText || 'Chờ bếp (~5-7p)'}
+                                  {item.etaText || 'Bếp đang chế biến'}
                                 </span>
                               </div>
                             ) : item.status === 'READY' ? (
@@ -521,7 +539,7 @@ export default function CustomerOrdersTrackingPage() {
                               <button
                                 type="button"
                                 disabled
-                                className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#f5ecea] px-3 py-1.5 text-[11px] font-semibold text-[#89726a] cursor-not-allowed"
+                                className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#f5ecea] px-3 py-2 text-xs font-semibold text-[#89726a] cursor-not-allowed"
                               >
                                 <Clock className="h-3.5 w-3.5 shrink-0" />
                                 <span>{eligibility.label}</span>
@@ -530,7 +548,7 @@ export default function CustomerOrdersTrackingPage() {
                               <button
                                 type="button"
                                 disabled
-                                className="ops-nums flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] font-bold text-amber-800 cursor-not-allowed"
+                                className="ops-nums flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs font-bold text-amber-800 cursor-not-allowed"
                               >
                                 <BellRing className="h-3.5 w-3.5 shrink-0 text-amber-600" />
                                 <span>{eligibility.label}</span>
@@ -540,7 +558,7 @@ export default function CustomerOrdersTrackingPage() {
                                 type="button"
                                 disabled={isNudgingThis || Boolean(nudgingItemId)}
                                 onClick={() => handleNudgeItem(item.id)}
-                                className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 px-3 py-2 text-xs font-bold text-white shadow-xs active:scale-[0.98] disabled:opacity-60 transition-all"
+                                className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 px-3 py-2.5 text-xs font-bold text-white shadow-xs active:scale-[0.98] disabled:opacity-60 transition-all"
                               >
                                 {isNudgingThis ? (
                                   <>

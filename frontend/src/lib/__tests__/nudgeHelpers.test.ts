@@ -28,7 +28,7 @@ describe('nudgeHelpers - SLA 15 phút & Cooldown 5 phút (AC-07, AC-08)', () => 
     expect(res.reason).toBe('BEFORE_SLA');
     expect(res.waitingMinutes).toBe(10);
     expect(res.secondsUntilSla).toBe(NUDGE_SLA_THRESHOLD_SECONDS - 600);
-    expect(res.label).toContain('Bếp đang chế biến đúng giờ');
+    expect(res.label).toBe('Bếp đang chế biến');
   });
 
   it('AC-07: Cho phép bấm "Nhắc bếp" khi món WAITING >= 15 phút và chưa từng nhắc', () => {

@@ -47,7 +47,7 @@ export function KdsTicketCard({
     : hasStaffExpedite
     ? 'border-rose-500 ring-2 ring-rose-500/70'
     : hasCustomerNudge
-    ? 'border-amber-500 ring-2 ring-amber-400/80 animate-pulse'
+    ? 'border-amber-500 ring-2 ring-amber-400/80'
     : 'border-ops-border';
 
   return (

@@ -54,7 +54,7 @@ export function CustomerHeader({
               type="button"
               onClick={handleBack}
               aria-label="Quay lại"
-              className="flex h-9 w-9 min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-full text-[#1e1b1a] hover:bg-[#efe6e4] active:scale-95 transition-transform"
+              className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[#1e1b1a] hover:bg-[#efe6e4] active:scale-95 transition-transform"
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
@@ -90,7 +90,7 @@ export function CustomerHeader({
               type="button"
               onClick={handleCopyPin}
               title="Bấm để sao chép mã mời bàn cho bạn bè"
-              className="ops-nums flex h-9 shrink-0 whitespace-nowrap items-center gap-1 rounded-full bg-amber-100 hover:bg-amber-200/80 border border-amber-300/80 px-2 text-[11px] font-extrabold text-amber-900 active:scale-95 transition-all"
+              className="ops-nums flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1 rounded-full bg-amber-100 hover:bg-amber-200/80 border border-amber-300/80 px-2.5 text-[11px] font-extrabold text-amber-900 active:scale-95 transition-all"
             >
               {copiedPin ? (
                 <>

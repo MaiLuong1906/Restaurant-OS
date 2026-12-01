@@ -85,7 +85,7 @@ export function getNudgeEligibility(
         : null;
     const label = expectedPrepMin
       ? `Bếp đang chế biến đúng giờ (~${expectedPrepMin}p)`
-      : 'Bếp đang chế biến đúng giờ (~10-15p)';
+      : 'Bếp đang chế biến';
 
     return {
       canNudge: false,

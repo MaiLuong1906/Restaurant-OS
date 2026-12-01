@@ -5,6 +5,11 @@ import { customerMenuService } from '../../services/customerMenuService';
 describe('useCartStore - Giỏ Hàng Nhóm, Table Session & Customer Nudge', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    useCartStore.setState({
+      tableToken: null,
+      isTableHost: false,
+      pinVerified: false,
+    });
     useCartStore.getState().disconnectSharedCart();
     useCartStore.getState().clearCart();
     useCartStore.getState().clearPlacedBatches();
@@ -18,6 +23,8 @@ describe('useCartStore - Giỏ Hàng Nhóm, Table Session & Customer Nudge', () 
       isSubmitLocked: false,
       submitLockedBy: null,
       submitLockExpiresAt: null,
+      sharedCartVersion: 0,
+      sharedCartError: null,
       lastSyncedAt: null,
     });
   });
@@ -127,7 +134,7 @@ describe('useCartStore - Giỏ Hàng Nhóm, Table Session & Customer Nudge', () 
     expect(state.isSubmitLocked).toBe(false);
   });
 
-  it('updateItemNote cập nhật ghi chú cục bộ và gửi UPDATE_NOTE qua REST/STOMP khi đang kết nối giỏ nhóm', () => {
+  it('updateItemNote cập nhật ghi chú cục bộ và gửi UPDATE_NOTE qua REST fallback', () => {
     useCartStore.setState({ isSharedCartConnected: true });
     useCartStore.getState().applyRemoteCartSnapshot({
       tableId: '00000000-0000-0000-0000-000000000004',
@@ -170,7 +177,7 @@ describe('useCartStore - Giỏ Hàng Nhóm, Table Session & Customer Nudge', () 
     );
   });
 
-  it('setNotes & setTableAllergyNote đồng bộ ghi chú chung và cảnh báo dị ứng cả bàn realtime', () => {
+  it('setNotes & setTableAllergyNote đồng bộ ghi chú chung và cảnh báo dị ứng qua REST fallback', () => {
     useCartStore.setState({ isSharedCartConnected: true });
     const spy = vi
       .spyOn(customerMenuService, 'applySharedCartAction')
@@ -322,5 +329,196 @@ describe('useCartStore - Giỏ Hàng Nhóm, Table Session & Customer Nudge', () 
 
     useCartStore.getState().clearSharedCartError();
     expect(useCartStore.getState().sharedCartError).toBeNull();
+  });
+
+  it('M2 & M3: PIN gate chặn gửi thao tác khi chưa xác thực PIN và không persist sessionPin/pinVerified', () => {
+    useCartStore.setState({
+      isTableHost: false,
+      pinVerified: false,
+      sessionPin: '4321',
+      tableToken: 'qr-token-table-4',
+    });
+
+    const spy = vi.spyOn(customerMenuService, 'applySharedCartAction');
+    useCartStore.getState().addItem(
+      {
+        id: 'dish-unverified',
+        name: 'Nem Rán',
+        price: 55000,
+        category: 'APPETIZER',
+        isAvailable: true,
+      },
+      [],
+      '',
+      1
+    );
+
+    expect(spy).not.toHaveBeenCalled();
+
+    // Kiểm tra cấu hình persist partialize không lưu sessionPin/pinVerified/isTableHost
+    const partialize = useCartStore.persist.getOptions().partialize;
+    const persisted = partialize ? partialize(useCartStore.getState()) : {};
+    expect(persisted).not.toHaveProperty('sessionPin');
+    expect(persisted).not.toHaveProperty('pinVerified');
+    expect(persisted).not.toHaveProperty('isTableHost');
+  });
+
+  it('S9: getOrGenerateIdempotencyKey giữ nguyên key qua nhiều lần retry submit khi lỗi mạng', async () => {
+    useCartStore.getState().applyRemoteCartSnapshot({
+      tableId: '00000000-0000-0000-0000-000000000004',
+      items: [
+        {
+          itemKey: 'dish-retry::[]',
+          dishId: '00000000-0000-0000-0000-000000000055',
+          dishName: 'Bún Chả',
+          unitPrice: 65000,
+          quantity: 1,
+          modifiers: '[]',
+        },
+      ],
+      totalAmount: 65000,
+      isSubmitLocked: false,
+      version: 1,
+    });
+
+    const key1 = useCartStore.getState().getOrGenerateIdempotencyKey();
+    const createSpy = vi
+      .spyOn(customerMenuService, 'createOrder')
+      .mockRejectedValueOnce(new Error('Network timeout'))
+      .mockResolvedValueOnce({
+        id: '00000000-0000-0000-0000-000000000888',
+        tableId: '00000000-0000-0000-0000-000000000004',
+        orderCode: 'ORD-888',
+        status: 'PLACED',
+        totalAmount: 65000,
+        createdAt: '2026-12-01T12:00:00.000Z',
+        items: [],
+      });
+
+    await expect(
+      useCartStore.getState().submitOrderToKitchen(key1)
+    ).rejects.toThrow('Network timeout');
+
+    // Sau lần lỗi mạng, gọi lại getOrGenerateIdempotencyKey phải trả về đúng key cũ
+    const key2 = useCartStore.getState().getOrGenerateIdempotencyKey();
+    expect(key2).toBe(key1);
+
+    await useCartStore.getState().submitOrderToKitchen(key2);
+    expect(createSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ idempotencyKey: key1 })
+    );
+    expect(createSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ idempotencyKey: key1 })
+    );
+  });
+
+  it('M4: reconnect đẩy hàng đợi món thêm lúc mất mạng trước khi áp snapshot và chặn snapshot version cũ', async () => {
+    const tableId = '00000000-0000-0000-0000-000000000004';
+    useCartStore.setState({
+      tableId,
+      tableToken: 'qr-token-table-4',
+      isTableHost: true,
+      pinVerified: true,
+      sharedCartVersion: 5,
+    });
+
+    // 1. Chặn snapshot cũ (version 3 < 5)
+    useCartStore.getState().applyRemoteCartSnapshot({
+      tableId,
+      items: [],
+      totalAmount: 0,
+      isSubmitLocked: false,
+      version: 3,
+    });
+    expect(useCartStore.getState().sharedCartVersion).toBe(5);
+
+    // 2. Thêm món khi mất mạng (REST fallback trả lỗi mạng status 0 -> xếp hàng đợi)
+    const applySpy = vi
+      .spyOn(customerMenuService, 'applySharedCartAction')
+      .mockRejectedValueOnce({ status: 0, message: 'Network Error' })
+      .mockResolvedValueOnce({
+        tableId,
+        items: [
+          {
+            itemKey: 'dish-offline::[]',
+            dishId: 'dish-offline',
+            dishName: 'Chả Cá Lã Vọng',
+            unitPrice: 120000,
+            quantity: 1,
+            modifiers: '[]',
+          },
+        ],
+        totalAmount: 120000,
+        isSubmitLocked: false,
+        version: 6,
+      });
+
+    useCartStore.getState().addItem(
+      {
+        id: 'dish-offline',
+        name: 'Chả Cá Lã Vọng',
+        price: 120000,
+        category: 'MAIN',
+        isAvailable: true,
+      },
+      [],
+      '',
+      1
+    );
+
+    await new Promise((r) => setTimeout(r, 15));
+    expect(useCartStore.getState().items).toHaveLength(1);
+    expect(useCartStore.getState().sharedCartError).toContain('mất kết nối');
+
+    // 3. Reconnect sync: phải replay món offline lên server trước khi đọc snapshot
+    vi.spyOn(customerMenuService, 'getSharedTableCart').mockResolvedValueOnce({
+      tableId,
+      items: [
+        {
+          itemKey: 'dish-offline::[]',
+          dishId: 'dish-offline',
+          dishName: 'Chả Cá Lã Vọng',
+          unitPrice: 120000,
+          quantity: 1,
+          modifiers: '[]',
+        },
+      ],
+      totalAmount: 120000,
+      isSubmitLocked: false,
+      version: 6,
+    });
+
+    await useCartStore.getState().syncSharedCartFromRest(tableId);
+    expect(applySpy).toHaveBeenCalledTimes(2);
+    expect(useCartStore.getState().items).toHaveLength(1);
+    expect(useCartStore.getState().items[0].dish.name).toBe('Chả Cá Lã Vọng');
+  });
+
+  it('S2: trạng thái hết món (isAvailable: false) từ server được giữ nguyên sau khi sync snapshot', () => {
+    useCartStore.getState().registerDishImages([
+      { id: 'dish-sold-out', imageUrl: null, isAvailable: false },
+    ]);
+
+    useCartStore.getState().applyRemoteCartSnapshot({
+      tableId: '00000000-0000-0000-0000-000000000004',
+      items: [
+        {
+          itemKey: 'dish-sold-out::[]',
+          dishId: 'dish-sold-out',
+          dishName: 'Nem Lụi Nướng',
+          unitPrice: 80000,
+          quantity: 1,
+          modifiers: '[]',
+        },
+      ],
+      totalAmount: 80000,
+      isSubmitLocked: false,
+      version: 2,
+    });
+
+    expect(useCartStore.getState().items).toHaveLength(1);
+    expect(useCartStore.getState().items[0].dish.isAvailable).toBe(false);
   });
 });

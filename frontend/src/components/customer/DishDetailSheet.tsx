@@ -103,32 +103,14 @@ export function DishDetailSheet({
   const isAvailable = dish.isAvailable !== false;
   const hasDynamicOptions = Boolean(dish.optionGroups && dish.optionGroups.length > 0);
 
-  // Tính phụ thu cho dynamic options
-  let dynamicOptionsExtraTotal = 0;
-  if (hasDynamicOptions && dish.optionGroups) {
-    dish.optionGroups.forEach((group) => {
-      const selectedItemIds = selectedOptions[group.id] || [];
-      group.items.forEach((item) => {
-        if (selectedItemIds.includes(item.id)) {
-          dynamicOptionsExtraTotal += item.extraPrice || 0;
-        }
-      });
-    });
-  }
-
-  // Tính phụ thu cho legacy portionSizes & addons
+  // M1: Modifier/tùy chọn là lựa chọn KHÔNG GIÁ. Backend là nơi duy nhất quyết định tiền
+  // (định giá theo portion khi tạo đơn) nên FE chỉ hiển thị đơn giá niêm yết của món.
   const portionOptions = dish.portionSizes ?? [];
   const addonOptions = dish.addons ?? [];
   const activePortion =
     portionOptions.find((p) => p.id === selectedPortionId) || portionOptions[0];
-  const portionDelta = activePortion ? activePortion.price - dish.price : 0;
-  const addonsExtraTotal = addonOptions
-    .filter((a) => selectedAddonIds.includes(a.id))
-    .reduce((sum, a) => sum + a.extraPrice, 0);
 
-  const unitFinalPrice = hasDynamicOptions
-    ? dish.price + dynamicOptionsExtraTotal
-    : dish.price + portionDelta + addonsExtraTotal;
+  const unitFinalPrice = dish.price;
   const totalAmount = unitFinalPrice * quantity;
 
   // Handler toggle dynamic options
@@ -190,7 +172,7 @@ export function DishDetailSheet({
             modifiers.push({
               name: group.name,
               selected: item.name,
-              extraPrice: item.extraPrice || 0,
+              extraPrice: 0,
             });
           });
       });
@@ -199,12 +181,12 @@ export function DishDetailSheet({
       if (
         activePortion &&
         portionOptions.length > 0 &&
-        (portionDelta !== 0 || activePortion.id !== portionOptions[0].id)
+        activePortion.id !== portionOptions[0].id
       ) {
         modifiers.push({
           name: 'Kích thước phần',
           selected: activePortion.label,
-          extraPrice: portionDelta,
+          extraPrice: 0,
         });
       }
 
@@ -214,7 +196,7 @@ export function DishDetailSheet({
           modifiers.push({
             name: 'Món kèm',
             selected: addon.label,
-            extraPrice: addon.extraPrice,
+            extraPrice: 0,
           });
         });
     }
@@ -419,9 +401,7 @@ export function DishDetailSheet({
                           </div>
                         </div>
 
-                        <span className="ops-nums text-xs font-bold text-[#9a401c] shrink-0">
-                          {item.extraPrice > 0 ? `+${formatVND(item.extraPrice)}` : '+0 ₫'}
-                        </span>
+                        {/* M1: tùy chọn không hiển thị phụ thu */}
                       </button>
                     );
                   })}
@@ -542,9 +522,6 @@ export function DishDetailSheet({
                           </p>
                         </div>
                       </div>
-                      <span className="ops-nums text-xs font-bold text-[#9a401c]">
-                        +{formatVND(addon.extraPrice)}
-                      </span>
                     </button>
                   );
                 })}

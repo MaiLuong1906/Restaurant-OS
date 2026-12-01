@@ -1,4 +1,5 @@
 import { fetchApi, ApiError } from '../lib/api-client';
+import { generateIdempotencyKey } from '../lib/utils';
 import {
   CustomerDish,
   FALLBACK_DISH_IMAGE,
@@ -96,6 +97,7 @@ export interface TableSessionStatusResponse {
 
 export interface JoinTableSessionRequest {
   pin: string;
+  idempotencyKey?: string;
   deviceId?: string;
   customerName?: string;
 }
@@ -372,13 +374,21 @@ export const customerMenuService = {
    * Giai đoạn 1: Khách giục bếp cho món đang chờ khi quá SLA của món (cooldown 5 phút)
    * Endpoint: POST /api/v1/customer/orders/items/{itemId}/nudge
    */
-  async nudgeOrderItem(itemId: string): Promise<CustomerNudgeResponse> {
+  async nudgeOrderItem(
+    itemId: string,
+    idempotencyKey: string = generateIdempotencyKey()
+  ): Promise<CustomerNudgeResponse> {
     if (!isUuid(itemId)) {
       throw new ApiError('INVALID_ITEM_ID', 'Mã món ăn không hợp lệ', 400);
     }
+    // S1: Mỗi lần bấm nhắc gắn 1 UUID idempotencyKey (header + body) để retry không bị đếm trùng
     return await fetchApi<CustomerNudgeResponse>(
       `/customer/orders/items/${itemId}/nudge`,
-      { method: 'POST' }
+      {
+        method: 'POST',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({ idempotencyKey }),
+      }
     );
   },
 
@@ -410,7 +420,8 @@ export const customerMenuService = {
   async joinTableSession(
     tableId: string,
     req: JoinTableSessionRequest,
-    tableToken?: string
+    tableToken?: string,
+    idempotencyKey: string = generateIdempotencyKey()
   ): Promise<JoinTableSessionResponse> {
     if (!isUuid(tableId)) {
       throw new ApiError('INVALID_TABLE_ID', 'Mã bàn không hợp lệ', 400);
@@ -419,8 +430,11 @@ export const customerMenuService = {
       `/customer/tables/${tableId}/join-session`,
       {
         method: 'POST',
-        body: JSON.stringify(req),
-        ...(tableToken ? { headers: { 'X-Table-Token': tableToken } } : {}),
+        body: JSON.stringify({ ...req, idempotencyKey }),
+        headers: {
+          'X-Idempotency-Key': idempotencyKey,
+          ...(tableToken ? { 'X-Table-Token': tableToken } : {}),
+        },
       }
     );
   },

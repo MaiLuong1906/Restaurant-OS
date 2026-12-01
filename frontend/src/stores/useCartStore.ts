@@ -89,7 +89,8 @@ function parseModifiersJson(
 function mapSharedDtoItemToCartItem(
   dto: SharedCartItemDto,
   existingItems: CartItem[],
-  dishImageMap: Record<string, string>
+  dishImageMap: Record<string, string>,
+  dishAvailabilityMap: Record<string, boolean> = {}
 ): CartItem {
   const modifiers = parseModifiersJson(dto.modifiers);
   const existing = existingItems.find((it) => it.dish.id === dto.dishId);
@@ -100,6 +101,7 @@ function mapSharedDtoItemToCartItem(
     ? {
         ...existing.dish,
         price: Math.round(dto.unitPrice ?? existing.dish.price),
+        isAvailable: dishAvailabilityMap[dto.dishId] ?? existing.dish.isAvailable,
       }
     : {
         id: dto.dishId,
@@ -107,7 +109,8 @@ function mapSharedDtoItemToCartItem(
         price: Math.round(dto.unitPrice || 0),
         category: 'MAIN',
         imageUrl,
-        isAvailable: true,
+        // S2: giữ thông tin còn/hết món từ thực đơn server; chỉ mặc định true khi chưa có dữ liệu
+        isAvailable: dishAvailabilityMap[dto.dishId] ?? true,
       };
 
   return {
@@ -132,6 +135,10 @@ let notesSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let allergySyncTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressRemoteNotesUntil = 0;
 let suppressRemoteAllergyUntil = 0;
+// M4: Hàng đợi thao tác giỏ nhóm chưa đồng bộ được (mất mạng) - replay theo thứ tự sau khi kết nối lại
+const pendingSharedActions: SharedCartActionRequest[] = [];
+// S2: Trạng thái còn/hết món lấy từ thực đơn server (không persist)
+let dishAvailabilityMap: Record<string, boolean> = {};
 
 interface TableSessionPayload {
   isHost: boolean;
@@ -176,7 +183,7 @@ interface CartState {
   sharedCartError: string | null;
 
   clearSharedCartError: () => void;
-  registerDishImages: (dishes: { id: string; imageUrl?: string | null }[]) => void;
+  registerDishImages: (dishes: { id: string; imageUrl?: string | null; isAvailable?: boolean }[]) => void;
   setTable: (
     tableId: string,
     tableNumber: string,
@@ -208,7 +215,7 @@ interface CartState {
   expeditePlacedItem: (itemId: string) => void;
 
   // Giai đoạn 3: Realtime Shared Cart Actions
-  applyRemoteCartSnapshot: (snapshot: SharedTableCartDto) => void;
+  applyRemoteCartSnapshot: (snapshot: SharedTableCartDto, opts?: { force?: boolean }) => void;
   syncSharedCartFromRest: (tableId: string) => Promise<SharedTableCartDto | null>;
   connectSharedCart: (
     tableId: string,
@@ -234,13 +241,63 @@ function matchesTargetLine(item: CartItem, lineIdOrDishId: string): boolean {
   return item.dish.id === lineIdOrDishId;
 }
 
+/** Phiên giỏ nhóm hợp lệ: đã có token bàn và là Chủ bàn hoặc đã xác thực PIN trong phiên làm việc hiện tại */
+function isSharedSessionActive(state: {
+  tableId: string | null;
+  tableToken?: string | null;
+  isTableHost: boolean;
+  pinVerified: boolean;
+}): boolean {
+  return Boolean(
+    state.tableId && state.tableToken && (state.isTableHost || state.pinVerified)
+  );
+}
+
+function isClientError(err: unknown): boolean {
+  const status = (err as { status?: number })?.status;
+  return typeof status === 'number' && status >= 400 && status < 500;
+}
+
+/**
+ * Replay các thao tác giỏ nhóm đã xếp hàng khi mất mạng (M4). Dùng lại đúng idempotencyKey nên an toàn khi retry.
+ * Dừng ở lỗi mạng/5xx để giữ thứ tự; bỏ thao tác bị server từ chối (4xx) và báo lỗi cho khách.
+ */
+async function flushPendingSharedActions(tableId: string): Promise<void> {
+  while (pendingSharedActions.length > 0) {
+    const next = pendingSharedActions[0];
+    try {
+      await customerMenuService.applySharedCartAction(tableId, next);
+      pendingSharedActions.shift();
+    } catch (err) {
+      if (isClientError(err)) {
+        pendingSharedActions.shift();
+        useCartStore.setState({
+          sharedCartError:
+            (err as { message?: string }).message ||
+            'Một thao tác giỏ hàng chưa được máy chủ chấp nhận.',
+        });
+        continue;
+      }
+      return;
+    }
+  }
+}
+
 function publishSharedCartAction(
   tableId: string | null,
-  isConnected: boolean,
   request: SharedCartActionRequest
 ) {
   if (!tableId) return;
-  if (isConnected && activeTableStompClient?.connected) {
+  const state = useCartStore.getState();
+  if (!isSharedSessionActive(state)) return;
+
+  // Còn thao tác đang chờ replay -> xếp hàng tiếp để giữ đúng thứ tự
+  if (pendingSharedActions.length > 0) {
+    pendingSharedActions.push(request);
+    return;
+  }
+
+  if (state.isSharedCartConnected && activeTableStompClient?.connected) {
     try {
       activeTableStompClient.publish({
         destination: `/app/table/${tableId}/cart/action`,
@@ -251,19 +308,24 @@ function publishSharedCartAction(
       // Fallback sang REST bên dưới nếu socket tạm mất
     }
   }
-  // Chỉ gọi REST fallback khi đã kết nối phiên bàn có token hợp lệ
-  const state = useCartStore.getState();
-  if (state.tableToken && state.isSharedCartConnected) {
-    customerMenuService.applySharedCartAction(tableId, request).catch((err: unknown) => {
-      const apiErr = err as { status?: number; message?: string };
-      if (apiErr.status && apiErr.status >= 400 && apiErr.status < 500) {
-        useCartStore.setState({
-          sharedCartError: apiErr.message || 'Không thể cập nhật giỏ hàng nhóm lúc này.',
-        });
-        useCartStore.getState().syncSharedCartFromRest(tableId);
-      }
+
+  customerMenuService.applySharedCartAction(tableId, request).catch((err: unknown) => {
+    if (isClientError(err)) {
+      // Server từ chối: đồng bộ lại giỏ chuẩn từ server (tương đương rollback optimistic update) + báo lỗi
+      useCartStore.setState({
+        sharedCartError:
+          (err as { message?: string }).message || 'Không thể cập nhật giỏ hàng nhóm lúc này.',
+      });
+      useCartStore.getState().syncSharedCartFromRest(tableId);
+      return;
+    }
+    // Mất mạng/5xx: giữ thay đổi cục bộ, xếp hàng chờ replay và báo cho khách thay vì nuốt lặng
+    pendingSharedActions.push(request);
+    useCartStore.setState({
+      sharedCartError:
+        'Chưa đồng bộ được với cả bàn do mất kết nối. Thay đổi của bạn sẽ tự gửi lại khi có mạng.',
     });
-  }
+  });
 }
 
 export const useCartStore = create<CartState>()(
@@ -288,7 +350,7 @@ export const useCartStore = create<CartState>()(
 
       deviceId: getOrCreatePersistentDeviceId(),
       actorName: 'Chủ bàn',
-      isTableHost: true,
+      isTableHost: false,
       sessionPin: null,
       pinVerified: false,
 
@@ -304,6 +366,24 @@ export const useCartStore = create<CartState>()(
       clearSharedCartError: () => set({ sharedCartError: null }),
 
       registerDishImages: (dishes) => {
+        // S2: ghi nhận trạng thái còn/hết món từ thực đơn server và áp vào các dòng giỏ hiện có
+        let availabilityChanged = false;
+        for (const d of dishes) {
+          if (d.id && typeof d.isAvailable === 'boolean' && dishAvailabilityMap[d.id] !== d.isAvailable) {
+            dishAvailabilityMap = { ...dishAvailabilityMap, [d.id]: d.isAvailable };
+            availabilityChanged = true;
+          }
+        }
+        if (availabilityChanged) {
+          set((state) => ({
+            items: state.items.map((it) =>
+              dishAvailabilityMap[it.dish.id] !== undefined &&
+              it.dish.isAvailable !== dishAvailabilityMap[it.dish.id]
+                ? { ...it, dish: { ...it.dish, isAvailable: dishAvailabilityMap[it.dish.id] } }
+                : it
+            ),
+          }));
+        }
         set((state) => {
           const updated = { ...state.dishImageMap };
           let changed = false;
@@ -343,6 +423,9 @@ export const useCartStore = create<CartState>()(
           const nextToken =
             tableToken !== undefined ? tableToken : state.tableToken;
           const isTokenCleared = tableToken === null;
+          if (isDifferentTable || isTokenCleared) {
+            pendingSharedActions.length = 0;
+          }
           const isSameVerifiedSession =
             !isDifferentTable &&
             !isTokenCleared &&
@@ -470,8 +553,8 @@ export const useCartStore = create<CartState>()(
         });
 
         // 2. Broadcast qua STOMP giỏ hàng nhóm kèm UUID idempotencyKey
-        if (prevState.isSharedCartConnected && prevState.tableId) {
-          publishSharedCartAction(prevState.tableId, true, {
+        if (isSharedSessionActive(prevState)) {
+          publishSharedCartAction(prevState.tableId, {
             action: 'ADD_ITEM',
             itemKey: targetLineId,
             item: {
@@ -509,8 +592,8 @@ export const useCartStore = create<CartState>()(
           ),
         }));
 
-        if (prevState.isSharedCartConnected && prevState.tableId) {
-          publishSharedCartAction(prevState.tableId, true, {
+        if (isSharedSessionActive(prevState)) {
+          publishSharedCartAction(prevState.tableId, {
             action: 'REMOVE_ITEM',
             itemKey: resolvedKey,
             deviceId: prevState.deviceId,
@@ -557,8 +640,8 @@ export const useCartStore = create<CartState>()(
           return { items: updated, currentIdempotencyKey: null };
         });
 
-        if (prevState.isSharedCartConnected && prevState.tableId) {
-          publishSharedCartAction(prevState.tableId, true, {
+        if (isSharedSessionActive(prevState)) {
+          publishSharedCartAction(prevState.tableId, {
             action: 'UPDATE_QTY',
             itemKey: targetKey,
             delta,
@@ -585,8 +668,8 @@ export const useCartStore = create<CartState>()(
           ),
         }));
 
-        if (prevState.isSharedCartConnected && prevState.tableId) {
-          publishSharedCartAction(prevState.tableId, true, {
+        if (isSharedSessionActive(prevState)) {
+          publishSharedCartAction(prevState.tableId, {
             action: 'UPDATE_NOTE',
             itemKey: resolvedKey,
             notes: note,
@@ -600,7 +683,7 @@ export const useCartStore = create<CartState>()(
       setNotes: (notes, immediate = false) => {
         const prevState = get();
         set({ customerNotes: notes });
-        if (!prevState.isSharedCartConnected || !prevState.tableId) return;
+        if (!isSharedSessionActive(prevState)) return;
 
         suppressRemoteNotesUntil = immediate ? 0 : Date.now() + 500;
         if (notesSyncTimer) {
@@ -610,8 +693,8 @@ export const useCartStore = create<CartState>()(
         const push = () => {
           notesSyncTimer = null;
           const latest = get();
-          if (!latest.isSharedCartConnected || !latest.tableId) return;
-          publishSharedCartAction(latest.tableId, true, {
+          if (!isSharedSessionActive(latest)) return;
+          publishSharedCartAction(latest.tableId, {
             action: 'UPDATE_CUSTOMER_NOTES',
             customerNotes: latest.customerNotes,
             deviceId: latest.deviceId,
@@ -629,7 +712,7 @@ export const useCartStore = create<CartState>()(
       setTableAllergyNote: (note, immediate = false) => {
         const prevState = get();
         set({ tableAllergyNote: note });
-        if (!prevState.isSharedCartConnected || !prevState.tableId) return;
+        if (!isSharedSessionActive(prevState)) return;
 
         suppressRemoteAllergyUntil = immediate ? 0 : Date.now() + 500;
         if (allergySyncTimer) {
@@ -639,8 +722,8 @@ export const useCartStore = create<CartState>()(
         const push = () => {
           allergySyncTimer = null;
           const latest = get();
-          if (!latest.isSharedCartConnected || !latest.tableId) return;
-          publishSharedCartAction(latest.tableId, true, {
+          if (!isSharedSessionActive(latest)) return;
+          publishSharedCartAction(latest.tableId, {
             action: 'UPDATE_ALLERGY_NOTE',
             tableAllergyNote: latest.tableAllergyNote,
             deviceId: latest.deviceId,
@@ -678,8 +761,8 @@ export const useCartStore = create<CartState>()(
           tableAllergyNote: '',
           currentIdempotencyKey: null,
         });
-        if (prevState.isSharedCartConnected && prevState.tableId) {
-          publishSharedCartAction(prevState.tableId, true, {
+        if (isSharedSessionActive(prevState)) {
+          publishSharedCartAction(prevState.tableId, {
             action: 'CLEAR',
             deviceId: prevState.deviceId,
             actorName: prevState.actorName,
@@ -701,12 +784,30 @@ export const useCartStore = create<CartState>()(
           lastPaidTotal: 0,
         }),
 
-      applyRemoteCartSnapshot: (snapshot) => {
+      applyRemoteCartSnapshot: (snapshot, opts) => {
         const nowMs = Date.now();
         set((state) => {
+          // M4: Chặn snapshot cũ (STOMP giao trễ/đảo thứ tự). Snapshot REST là nguồn chuẩn nên được force.
+          if (
+            !opts?.force &&
+            typeof snapshot.version === 'number' &&
+            state.sharedCartVersion > 0 &&
+            snapshot.version < state.sharedCartVersion
+          ) {
+            return state;
+          }
+          // M4: Còn thao tác cục bộ chưa đồng bộ -> không ghi đè giỏ bằng snapshot (tránh xóa món thêm lúc offline)
+          if (!opts?.force && pendingSharedActions.length > 0) {
+            return state;
+          }
           const mappedItems = Array.isArray(snapshot.items)
             ? snapshot.items.map((dto) =>
-                mapSharedDtoItemToCartItem(dto, state.items, state.dishImageMap)
+                mapSharedDtoItemToCartItem(
+                  dto,
+                  state.items,
+                  state.dishImageMap,
+                  dishAvailabilityMap
+                )
               )
             : [];
           const nextCustomerNotes =
@@ -743,6 +844,8 @@ export const useCartStore = create<CartState>()(
           const timeoutPromise = new Promise<null>((resolve) =>
             setTimeout(() => resolve(null), 2000)
           );
+          // M4: Đẩy các thao tác offline lên server TRƯỚC khi lấy snapshot để snapshot không xóa món local
+          await flushPendingSharedActions(tableId);
           const snapshot = await Promise.race([
             customerMenuService.getSharedTableCart(tableId),
             timeoutPromise,
@@ -787,7 +890,7 @@ export const useCartStore = create<CartState>()(
               state.lastSyncedAt !== null ||
               snapshot.isSubmitLocked
             ) {
-              get().applyRemoteCartSnapshot(snapshot);
+              get().applyRemoteCartSnapshot(snapshot, { force: pendingSharedActions.length === 0 });
             } else {
               set({ lastSyncedAt: Date.now() });
             }
@@ -942,6 +1045,7 @@ export const useCartStore = create<CartState>()(
         }
         suppressRemoteNotesUntil = 0;
         suppressRemoteAllergyUntil = 0;
+        pendingSharedActions.length = 0;
         activeTableSubscription?.unsubscribe();
         activeTableSubscription = null;
         activeTableErrorSubscription?.unsubscribe();
@@ -952,7 +1056,7 @@ export const useCartStore = create<CartState>()(
         activeTableStompClient = null;
         activeSubscribedTableId = null;
         activeOrderSubmittedCallback = null;
-        set({ isSharedCartConnected: false });
+        set({ isSharedCartConnected: false, sharedCartVersion: 0 });
       },
 
       lockSubmitForTable: async () => {
@@ -999,7 +1103,7 @@ export const useCartStore = create<CartState>()(
         if (!state.tableId || !state.tableToken || !state.isSharedCartConnected) {
           return;
         }
-        publishSharedCartAction(state.tableId, true, {
+        publishSharedCartAction(state.tableId, {
           action: 'UNLOCK_SUBMIT',
           deviceId: state.deviceId,
           actorName: state.actorName,
@@ -1023,12 +1127,7 @@ export const useCartStore = create<CartState>()(
         const reqItems: CreateCustomerOrderItemRequest[] = state.items.map(
           (cartItem) => {
             const modifierText = cartItem.selectedModifiers
-              .map(
-                (m) =>
-                  `${m.name}: ${m.selected}${
-                    m.extraPrice > 0 ? ` (+${m.extraPrice}đ)` : ''
-                  }`
-              )
+              .map((m) => `${m.name}: ${m.selected}`)
               .join(', ');
             const fullNotes = [modifierText, cartItem.note]
               .filter(Boolean)
@@ -1150,9 +1249,6 @@ export const useCartStore = create<CartState>()(
         dishImageMap: state.dishImageMap,
         deviceId: state.deviceId,
         actorName: state.actorName,
-        isTableHost: state.isTableHost,
-        sessionPin: state.sessionPin,
-        pinVerified: state.pinVerified,
       }),
     }
   )

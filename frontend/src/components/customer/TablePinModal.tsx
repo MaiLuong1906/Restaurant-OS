@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Lock, Users, ShieldCheck, AlertCircle, Loader2, KeyRound } from 'lucide-react';
 import { customerMenuService } from '@/services/customerMenuService';
+import { generateIdempotencyKey } from '@/lib/utils';
 
 export interface TablePinModalProps {
   isOpen: boolean;
@@ -121,6 +122,18 @@ export function TablePinModal({
     return () => clearInterval(timer);
   }, [lockoutSeconds, tableId, deviceId]);
 
+  // S5: Cho phép đóng modal bằng phím Escape khi không đang gửi yêu cầu
+  useEffect(() => {
+    if (!isOpen || !onCancel) return;
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submitting) {
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [isOpen, submitting, onCancel]);
+
   if (!isOpen) return null;
 
   const pinValue = digits.join('');
@@ -168,6 +181,7 @@ export function TablePinModal({
     setErrorMessage(null);
 
     const trimmedName = customerName.trim();
+    const idempotencyKey = generateIdempotencyKey();
 
     try {
       const res = await customerMenuService.joinTableSession(
@@ -176,8 +190,10 @@ export function TablePinModal({
           pin: pinValue,
           deviceId,
           customerName: trimmedName || undefined,
+          idempotencyKey,
         },
-        tableToken
+        tableToken,
+        idempotencyKey
       );
 
       if (res.success) {
@@ -213,9 +229,15 @@ export function TablePinModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="table-pin-modal-title"
+      onClick={() => {
+        if (!submitting) onCancel?.();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150"
     >
-      <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl border border-[#dcc1b8]/60 space-y-5">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl border border-[#dcc1b8]/60 space-y-5"
+      >
         <div className="flex flex-col items-center text-center space-y-2">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#ffdbcf] text-[#9a401c] shadow-xs">
             <KeyRound className="h-7 w-7" />

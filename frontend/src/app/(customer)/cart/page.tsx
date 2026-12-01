@@ -3,7 +3,9 @@
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCartStore, getCartLineId } from '@/stores/useCartStore';
+import { useTableSessionGuard } from '@/lib/useTableSessionGuard';
 import { formatVND } from '@/lib/utils';
+import { customerMenuService } from '@/services/customerMenuService';
 import {
   FALLBACK_DISH_IMAGE,
   triggerHaptic,
@@ -88,6 +90,7 @@ export default function CustomerCartPage() {
     setNotes,
     setTableAllergyNote,
     getOrGenerateIdempotencyKey,
+    registerDishImages,
     submitOrderToKitchen,
     getTotalAmount,
     getTotalItemCount,
@@ -108,7 +111,18 @@ export default function CustomerCartPage() {
     });
   }, [isMounted, tableId, tableToken, isTableHost, pinVerified, connectSharedCart, router]);
 
-  // Đếm ngược 3 giây trong popup xác nhận gửi đơn nhóm
+  // Đếm ngược 3 giây trong popup xác nhận gửi đơn nhóm + S5: đóng bằng phím Escape
+  useEffect(() => {
+    if (!confirmSubmitOpen) return;
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) {
+        setConfirmSubmitOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [confirmSubmitOpen, isSubmitting]);
+
   useEffect(() => {
     if (!confirmSubmitOpen || confirmCountdown <= 0) return;
     const t = setInterval(() => {
@@ -116,6 +130,17 @@ export default function CustomerCartPage() {
     }, 1000);
     return () => clearInterval(t);
   }, [confirmSubmitOpen, confirmCountdown]);
+
+  useTableSessionGuard(isMounted);
+
+  // S2: Làm mới trạng thái còn/hết món từ thực đơn server để chặn gửi món hết ngay từ client
+  useEffect(() => {
+    if (!isMounted) return;
+    customerMenuService
+      .getPublicDishes()
+      .then((dishes) => registerDishImages(dishes))
+      .catch(() => {});
+  }, [isMounted, registerDishImages]);
 
   const displayTable = tableNumber || 'Bàn chưa chọn';
   const cartCount = getTotalItemCount();
@@ -133,8 +158,24 @@ export default function CustomerCartPage() {
 
   const openConfirmSubmitModal = () => {
     if (items.length === 0 || isSubmitting || isLockedByOther) return;
-    if (!tableId || !tableToken || (!isTableHost && !pinVerified)) {
+
+    // S2: Chặn gửi bếp ngay khi trong giỏ còn món đã hết (không đợi server từ chối)
+    const soldOutItems = items.filter((it) => it.dish.isAvailable === false);
+    if (soldOutItems.length > 0) {
       triggerHaptic(20);
+      const nextUnavailable: Record<string, { dishName: string; reason: string }> = {};
+      for (const it of soldOutItems) {
+        nextUnavailable[it.dish.id] = { dishName: it.dish.name, reason: 'Tạm hết hàng' };
+      }
+      setUnavailableDishes(nextUnavailable);
+      setErrorType('sold_out');
+      setErrorMessage(
+        `Các món sau hiện bếp không thể tiếp nhận: ${soldOutItems.map((it) => it.dish.name).join(', ')}. Vui lòng xóa món hết hàng để tiếp tục gửi bếp.`
+      );
+      return;
+    }
+
+    if (!tableId || !tableToken || (!isTableHost && !pinVerified)) {      triggerHaptic(20);
       setErrorType('table_locked');
       setErrorMessage(
         !tableId
@@ -208,9 +249,7 @@ export default function CustomerCartPage() {
       if (
         errorCode === 'DISH_SOLD_OUT' ||
         errorCode === 'DISH_NO_PORTION' ||
-        errorCode === 'INVALID_PORTION' ||
-        rawMessage.toLowerCase().includes('portion') ||
-        rawMessage.toLowerCase().includes('hết')
+        errorCode === 'INVALID_PORTION'
       ) {
         const nextUnavailable: Record<string, { dishName: string; reason: string }> = {};
         const detailItems = apiErr.details?.unavailableItems;
@@ -220,20 +259,6 @@ export default function CustomerCartPage() {
               nextUnavailable[entry.dishId] = {
                 dishName: entry.dishName || 'Món ăn',
                 reason: entry.reason || 'Tạm hết hàng',
-              };
-            }
-          }
-        } else {
-          // Fallback khớp tên món từ message nếu server chỉ trả chuỗi văn bản
-          const lowerMsg = rawMessage.toLowerCase();
-          for (const cartItem of items) {
-            if (cartItem.dish.name && lowerMsg.includes(cartItem.dish.name.toLowerCase())) {
-              nextUnavailable[cartItem.dish.id] = {
-                dishName: cartItem.dish.name,
-                reason:
-                  errorCode === 'DISH_SOLD_OUT'
-                    ? 'Tạm hết hàng'
-                    : 'Chưa sẵn sàng phục vụ',
               };
             }
           }
@@ -253,12 +278,11 @@ export default function CustomerCartPage() {
       } else if (
         errorCode === 'TABLE_LOCKED' ||
         apiErr.status === 403 ||
-        apiErr.status === 409 ||
-        rawMessage.toLowerCase().includes('dọn dẹp')
+        apiErr.status === 409
       ) {
         setErrorType('table_locked');
         setErrorMessage(
-          rawMessage.toLowerCase().includes('dọn dẹp')
+          errorCode === 'TABLE_LOCKED'
             ? 'Bàn này đang được nhân viên chuẩn bị hoặc dọn dẹp. Quý khách vui lòng liên hệ nhân viên để được sắp xếp bàn.'
             : rawMessage || 'Bàn hiện không thể nhận thêm đơn.'
         );
@@ -531,7 +555,7 @@ export default function CustomerCartPage() {
                       <button
                         type="button"
                         onClick={() => handleRemoveCartLine(lineId, item.dish.id)}
-                        className="shrink-0 rounded-full bg-rose-600 hover:bg-rose-700 px-2.5 py-0.5 text-[10px] font-bold text-white active:scale-95 transition-transform"
+                        className="shrink-0 min-h-[44px] rounded-full bg-rose-600 hover:bg-rose-700 px-3.5 py-2 text-xs font-bold text-white active:scale-95 transition-transform"
                       >
                         Xóa món này
                       </button>
@@ -587,13 +611,7 @@ export default function CustomerCartPage() {
 
                       {item.selectedModifiers.length > 0 && (
                         <p className="mt-1 text-[11px] text-[#56423c]">
-                          {item.selectedModifiers
-                            .map((m) =>
-                              m.extraPrice > 0
-                                ? `${m.selected} (+${formatVND(m.extraPrice)})`
-                                : m.selected
-                            )
-                            .join(' • ')}
+                          {item.selectedModifiers.map((m) => m.selected).join(' • ')}
                         </p>
                       )}
 
@@ -613,7 +631,7 @@ export default function CustomerCartPage() {
                         value={tempDishNote}
                         onChange={(e) => setTempDishNote(e.target.value)}
                         placeholder="Nhập ghi chú riêng cho món này..."
-                        className="flex-1 rounded-lg bg-[#f5ecea] px-3 py-1.5 text-xs text-[#1e1b1a] focus:outline-none focus:ring-1 focus:ring-[#9a401c]"
+                        className="min-h-[44px] flex-1 rounded-lg bg-[#f5ecea] px-3 py-2 text-xs text-[#1e1b1a] focus:outline-none focus:ring-1 focus:ring-[#9a401c]"
                       />
                       <button
                         type="button"
@@ -621,7 +639,7 @@ export default function CustomerCartPage() {
                           updateItemNote(lineId, tempDishNote.trim());
                           setEditingNoteLineId(null);
                         }}
-                        className="rounded-lg bg-[#9a401c] px-3 py-1.5 text-xs font-bold text-white"
+                        className="min-h-[44px] rounded-lg bg-[#9a401c] px-4 py-2 text-xs font-bold text-white"
                       >
                         Lưu
                       </button>
@@ -646,9 +664,9 @@ export default function CustomerCartPage() {
                         type="button"
                         aria-label="Giảm số lượng"
                         onClick={() => updateQuantity(lineId, -1)}
-                        className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#1e1b1a] shadow-2xs active:scale-90 transition-transform"
+                        className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-[#1e1b1a] shadow-2xs active:scale-90 transition-transform"
                       >
-                        <Minus className="h-3.5 w-3.5" />
+                        <Minus className="h-4 w-4" />
                       </button>
                       <span className="ops-nums w-8 text-center text-xs font-bold text-[#1e1b1a]">
                         {item.quantity}
@@ -657,9 +675,9 @@ export default function CustomerCartPage() {
                         type="button"
                         aria-label="Tăng số lượng"
                         onClick={() => updateQuantity(lineId, 1)}
-                        className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#1e1b1a] shadow-2xs active:scale-90 transition-transform"
+                        className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-[#1e1b1a] shadow-2xs active:scale-90 transition-transform"
                       >
-                        <Plus className="h-3.5 w-3.5" />
+                        <Plus className="h-4 w-4" />
                       </button>
                     </div>
                   </div>
@@ -858,9 +876,15 @@ export default function CustomerCartPage() {
         <div
           role="dialog"
           aria-modal="true"
+          onClick={() => {
+            if (!isSubmitting) setConfirmSubmitOpen(false);
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
         >
-          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl border border-[#dcc1b8]/60 space-y-4 text-center">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl border border-[#dcc1b8]/60 space-y-4 text-center"
+          >
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#ffdbcf] text-[#9a401c]">
               <Utensils className="h-6 w-6" />
             </div>
@@ -887,7 +911,7 @@ export default function CustomerCartPage() {
               <button
                 type="button"
                 onClick={() => setConfirmSubmitOpen(false)}
-                className="min-h-[40px] w-full rounded-full text-xs font-semibold text-[#56423c] hover:bg-[#f5ecea]"
+                className="min-h-[44px] w-full rounded-full text-xs font-semibold text-[#56423c] hover:bg-[#f5ecea]"
               >
                 Chờ bạn chọn thêm
               </button>

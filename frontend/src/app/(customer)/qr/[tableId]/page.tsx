@@ -17,34 +17,6 @@ import {
   KeyRound,
 } from 'lucide-react';
 
-const SESSION_PIN_VERIFIED_TTL_MS = 2 * 60 * 60 * 1000; // 2 giờ cho 1 bữa ăn tại tab hiện tại
-
-function hasRecentTabPinVerification(tableId: string): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    const raw = window.sessionStorage.getItem(`pho-co-pin-verified:${tableId}`);
-    if (!raw) return false;
-    const verifiedAt = Number(raw);
-    if (!Number.isFinite(verifiedAt)) return false;
-    if (Date.now() - verifiedAt > SESSION_PIN_VERIFIED_TTL_MS) {
-      window.sessionStorage.removeItem(`pho-co-pin-verified:${tableId}`);
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function markTabPinVerified(tableId: string) {
-  if (typeof window === 'undefined') return;
-  try {
-    window.sessionStorage.setItem(`pho-co-pin-verified:${tableId}`, String(Date.now()));
-  } catch {
-    // Ignore storage error
-  }
-}
-
 function TableQrEntryContent() {
   const params = useParams();
   const searchParams = useSearchParams();
@@ -130,10 +102,11 @@ function TableQrEntryContent() {
           // AC-01 & AC-02: Kiểm tra trạng thái phiên bàn trước khi cấp token vào giỏ nhóm
           if (token) {
             const currentStore = useCartStore.getState();
+            // Chỉ tin trạng thái xác thực trong bộ nhớ của phiên làm việc hiện tại (không persist qua F5)
             const alreadyVerifiedThisTable =
               currentStore.pinVerified &&
               currentStore.tableId === info.id &&
-              hasRecentTabPinVerification(info.id);
+              currentStore.tableToken === token;
 
             let canJoinTable = true;
             try {
@@ -147,7 +120,6 @@ function TableQrEntryContent() {
                   setTable(info.id, info.tableNumber, token, info.currentOrderId || null);
                   setHostPin(sessionStatus.sessionPin ?? null);
                   setPinLockoutSeconds(0);
-                  markTabPinVerified(info.id);
                   setTableSession({
                     isHost: true,
                     sessionPin: sessionStatus.sessionPin ?? null,
@@ -178,8 +150,15 @@ function TableQrEntryContent() {
                 }
               }
             } catch {
-              // Nếu backend chưa bật phiên bàn hoặc tạm gián đoạn -> cấp token theo QR
-              setTable(info.id, info.tableNumber, token, info.currentOrderId || null);
+              // Fail-closed: không xác định được phiên bàn thì KHÔNG cấp token, hiện lỗi + nút Thử lại
+              if (isMounted) {
+                canJoinTable = false;
+                setTable(info.id, info.tableNumber, null, null);
+                setTableSession({ isHost: false, sessionPin: null, pinVerified: false });
+                setError(
+                  'Không thể xác thực phiên bàn lúc này. Quý khách vui lòng bấm Thử Lại hoặc liên hệ nhân viên phục vụ.'
+                );
+              }
             }
 
             if (canJoinTable && info.currentOrderId) {
@@ -388,7 +367,6 @@ function TableQrEntryContent() {
           tableToken={token}
           initialLockoutSeconds={pinLockoutSeconds}
           onSuccess={({ sessionToken, customerName }) => {
-            markTabPinVerified(tableInfo.id);
             setTable(tableInfo.id, tableInfo.tableNumber, sessionToken, tableInfo.currentOrderId || null);
             setTableSession({
               isHost: false,

@@ -3,6 +3,7 @@
 import { Suspense, useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCartStore } from '@/stores/useCartStore';
+import { useTableSessionGuard } from '@/lib/useTableSessionGuard';
 import {
   CustomerDish,
   FALLBACK_DISH_IMAGE,
@@ -187,6 +188,8 @@ function MenuCustomerContent() {
     });
   }, [mounted, tableId, tableToken, isTableHost, pinVerified, connectSharedCart, router]);
 
+  useTableSessionGuard(mounted);
+
   const displayTable = mounted ? (tableNumber || 'Bàn chưa chọn') : 'Bàn...';
   const cartCount = mounted ? getTotalItemCount() : 0;
   const cartTotal = mounted ? getTotalAmount() : 0;
@@ -338,9 +341,9 @@ function MenuCustomerContent() {
                   type="button"
                   aria-label="Giảm số lượng"
                   onClick={(e) => handleQuickUpdateQty(dish.id, -1, e)}
-                  className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-[#1e1b1a] shadow-2xs active:scale-90 transition-transform"
+                  className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-[#1e1b1a] shadow-2xs active:scale-90 transition-transform"
                 >
-                  <Minus className="h-3.5 w-3.5" />
+                  <Minus className="h-4 w-4" />
                 </button>
                 <span className="ops-nums w-6 text-center text-xs font-bold text-[#1e1b1a]">
                   {qtyInCart}
@@ -349,16 +352,16 @@ function MenuCustomerContent() {
                   type="button"
                   aria-label="Tăng số lượng"
                   onClick={(e) => handleQuickAdd(dish, e)}
-                  className="flex h-7 w-7 items-center justify-center rounded-full bg-[#9a401c] text-white shadow-2xs active:scale-90 transition-transform"
+                  className="flex h-11 w-11 items-center justify-center rounded-full bg-[#9a401c] text-white shadow-2xs active:scale-90 transition-transform"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus className="h-4 w-4" />
                 </button>
               </div>
             ) : (
               <button
                 type="button"
                 onClick={(e) => handleQuickAdd(dish, e)}
-                className="flex min-h-[34px] items-center gap-1 rounded-full bg-[#9a401c] hover:bg-[#ba5831] px-3 py-1.5 text-xs font-bold text-white shadow-xs active:scale-95 transition-all"
+                className="flex min-h-[44px] items-center gap-1 rounded-full bg-[#9a401c] hover:bg-[#ba5831] px-4 py-2 text-xs font-bold text-white shadow-xs active:scale-95 transition-all"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Thêm</span>
@@ -424,7 +427,7 @@ function MenuCustomerContent() {
                     handleTabChange('search');
                     setActiveMood('VEG');
                   }}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#f5ecea] text-[#00873a] hover:bg-[#e9e1df] transition-colors"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#f5ecea] text-[#00873a] hover:bg-[#e9e1df] transition-colors"
                 >
                   <Leaf className="h-3.5 w-3.5" />
                 </button>
@@ -941,7 +944,7 @@ function MenuCustomerContent() {
             <button
               type="button"
               onClick={() => router.push('/cart')}
-              className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-[#9a401c] hover:bg-[#ba5831] px-4 py-2.5 text-xs font-bold text-white shadow-md active:scale-95 transition-transform"
+              className="flex min-h-[48px] shrink-0 items-center gap-1.5 rounded-xl bg-[#9a401c] hover:bg-[#ba5831] px-4 py-2.5 text-xs font-bold text-white shadow-md active:scale-95 transition-transform"
             >
               <span>Xem giỏ / Gửi bếp</span>
               <ArrowRight className="h-4 w-4" />

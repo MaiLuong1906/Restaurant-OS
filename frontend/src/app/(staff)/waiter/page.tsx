@@ -26,9 +26,17 @@ function WaiterMainContent() {
   // AC-09: Lắng nghe thông báo rung khi khách giục bếp qua /topic/waiter/alerts
   React.useEffect(() => {
     if (!accessToken) return;
+    let isActive = true;
+    let alertSub: { unsubscribe: () => void } | null = null;
     const client = createStaffStompClient(accessToken);
     client.onConnect = () => {
-      client.subscribe('/topic/waiter/alerts', (message) => {
+      if (!isActive) {
+        client.deactivate();
+        return;
+      }
+      alertSub?.unsubscribe();
+      alertSub = client.subscribe('/topic/waiter/alerts', (message) => {
+        if (!isActive) return;
         try {
           const payload = JSON.parse(message.body) as {
             action?: string;
@@ -56,9 +64,10 @@ function WaiterMainContent() {
     };
     client.activate();
     return () => {
-      if (client.active) {
-        client.deactivate();
-      }
+      isActive = false;
+      alertSub?.unsubscribe();
+      alertSub = null;
+      client.deactivate();
     };
   }, [accessToken, showToast]);
 
