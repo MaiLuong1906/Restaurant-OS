@@ -202,7 +202,10 @@ function TableQrEntryContent() {
   }, [tableId, token, deviceId, setTable, setTableSession, syncOrder]);
 
   const enterMenuAsHost = () => {
-    setActorName(hostDisplayName.trim() || 'Chủ bàn');
+    // NEW-FE-MF-2b: Chỉ ghi đè tên Chủ bàn khi đúng là Host đang hiển thị mã mời (hostPin != null)
+    if (hostPin) {
+      setActorName(hostDisplayName.trim() || 'Chủ bàn');
+    }
     router.push('/menu');
   };
 

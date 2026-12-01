@@ -137,6 +137,8 @@ let suppressRemoteNotesUntil = 0;
 let suppressRemoteAllergyUntil = 0;
 // M4: Hàng đợi thao tác giỏ nhóm chưa đồng bộ được (mất mạng) - replay theo thứ tự sau khi kết nối lại
 const pendingSharedActions: SharedCartActionRequest[] = [];
+// NEW-FE-MF-1: Khóa single-flight chống 2 tiến trình flushPendingSharedActions chạy song song và cùng .shift()
+let activeFlushPromise: Promise<void> | null = null;
 // S2: Trạng thái còn/hết món lấy từ thực đơn server (không persist)
 let dishAvailabilityMap: Record<string, boolean> = {};
 
@@ -259,28 +261,51 @@ function isClientError(err: unknown): boolean {
 }
 
 /**
- * Replay các thao tác giỏ nhóm đã xếp hàng khi mất mạng (M4). Dùng lại đúng idempotencyKey nên an toàn khi retry.
+ * Replay các thao tác giỏ nhóm đã xếp hàng khi mất mạng (M4 & NEW-FE-MF-1).
+ * Dùng khóa single-flight (activeFlushPromise) để tránh 2 lần sync song song cùng .shift() làm rơi thao tác.
  * Dừng ở lỗi mạng/5xx để giữ thứ tự; bỏ thao tác bị server từ chối (4xx) và báo lỗi cho khách.
  */
-async function flushPendingSharedActions(tableId: string): Promise<void> {
-  while (pendingSharedActions.length > 0) {
-    const next = pendingSharedActions[0];
-    try {
-      await customerMenuService.applySharedCartAction(tableId, next);
-      pendingSharedActions.shift();
-    } catch (err) {
-      if (isClientError(err)) {
-        pendingSharedActions.shift();
-        useCartStore.setState({
-          sharedCartError:
-            (err as { message?: string }).message ||
-            'Một thao tác giỏ hàng chưa được máy chủ chấp nhận.',
-        });
-        continue;
-      }
-      return;
-    }
+function flushPendingSharedActions(tableId: string): Promise<void> {
+  if (activeFlushPromise) {
+    return activeFlushPromise;
   }
+  if (pendingSharedActions.length === 0) {
+    return Promise.resolve();
+  }
+
+  const run = (async () => {
+    while (pendingSharedActions.length > 0) {
+      const next = pendingSharedActions[0];
+      try {
+        await customerMenuService.applySharedCartAction(tableId, next);
+        if (pendingSharedActions[0] === next) {
+          pendingSharedActions.shift();
+        }
+      } catch (err) {
+        if (isClientError(err)) {
+          if (pendingSharedActions[0] === next) {
+            pendingSharedActions.shift();
+          }
+          useCartStore.setState({
+            sharedCartError:
+              (err as { message?: string }).message ||
+              'Một thao tác giỏ hàng chưa được máy chủ chấp nhận.',
+          });
+          continue;
+        }
+        return;
+      }
+    }
+  })();
+
+  activeFlushPromise = run;
+  run.finally(() => {
+    if (activeFlushPromise === run) {
+      activeFlushPromise = null;
+    }
+  });
+
+  return run;
 }
 
 function publishSharedCartAction(

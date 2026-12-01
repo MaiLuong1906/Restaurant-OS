@@ -521,4 +521,66 @@ describe('useCartStore - Giỏ Hàng Nhóm, Table Session & Customer Nudge', () 
     expect(useCartStore.getState().items).toHaveLength(1);
     expect(useCartStore.getState().items[0].dish.isAvailable).toBe(false);
   });
+
+  it('NEW-FE-MF-1: gọi syncSharedCartFromRest song song khi hàng đợi offline có 2 món [A, B] không làm rơi món B', async () => {
+    const tableId = '00000000-0000-0000-0000-000000000004';
+    const sentDishIds: string[] = [];
+
+    const applySpy = vi
+      .spyOn(customerMenuService, 'applySharedCartAction')
+      .mockRejectedValueOnce({ status: 0, message: 'Offline' })
+      .mockImplementation(async (_tid, req) => {
+        // Trễ nhẹ để mô phỏng 2 tiến trình flush chạy chồng nhau
+        await new Promise((r) => setTimeout(r, 15));
+        if (req.item?.dishId) {
+          sentDishIds.push(req.item.dishId);
+        }
+        return {
+          tableId,
+          items: [],
+          totalAmount: 0,
+          isSubmitLocked: false,
+          version: 2,
+        };
+      });
+
+    // Thêm món A khi mất mạng -> vào hàng đợi [A]
+    useCartStore.getState().addItem(
+      { id: 'dish-A', name: 'Món A', price: 50000, category: 'MAIN', isAvailable: true },
+      [],
+      '',
+      1
+    );
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Thêm món B khi hàng đợi chưa trống -> vào hàng đợi [A, B]
+    useCartStore.getState().addItem(
+      { id: 'dish-B', name: 'Món B', price: 60000, category: 'MAIN', isAvailable: true },
+      [],
+      '',
+      1
+    );
+
+    vi.spyOn(customerMenuService, 'getSharedTableCart').mockResolvedValue({
+      tableId,
+      items: [
+        { itemKey: 'dish-A::[]', dishId: 'dish-A', dishName: 'Món A', unitPrice: 50000, quantity: 1, modifiers: '[]' },
+        { itemKey: 'dish-B::[]', dishId: 'dish-B', dishName: 'Món B', unitPrice: 60000, quantity: 1, modifiers: '[]' },
+      ],
+      totalAmount: 110000,
+      isSubmitLocked: false,
+      version: 3,
+    });
+
+    // Gọi sync song song 2 lần (mô phỏng connectSharedCart + onConnect chạy gần nhau)
+    await Promise.all([
+      useCartStore.getState().syncSharedCartFromRest(tableId),
+      useCartStore.getState().syncSharedCartFromRest(tableId),
+    ]);
+
+    // 1 lần fail ban đầu của A + đúng 2 lần replay [A, B] = 3 lần gọi, KHÔNG rơi món B!
+    expect(applySpy).toHaveBeenCalledTimes(3);
+    expect(sentDishIds).toEqual(['dish-A', 'dish-B']);
+    expect(useCartStore.getState().items).toHaveLength(2);
+  });
 });

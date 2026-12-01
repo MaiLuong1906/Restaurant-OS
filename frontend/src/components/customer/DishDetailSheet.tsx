@@ -464,9 +464,7 @@ export function DishDetailSheet({
                           </p>
                         </div>
                       </div>
-                      <span className="ops-nums text-xs font-bold text-[#1e1b1a]">
-                        {formatVND(option.price)}
-                      </span>
+                      {/* M1 & NEW-FE-MF-2a: không hiển thị giá riêng ở legacy portion để đồng nhất đơn giá */}
                     </button>
                   );
                 })}
