@@ -15,8 +15,21 @@ public class TableSessionDtos {
             boolean hasActiveSession,
             boolean isHost,
             String sessionPin,
-            boolean requiresPin
-    ) {}
+            boolean requiresPin,
+            long lockoutSecondsLeft
+    ) {
+        public TableSessionStatusResponse(
+                UUID tableId,
+                String tableNumber,
+                String tableStatus,
+                boolean hasActiveSession,
+                boolean isHost,
+                String sessionPin,
+                boolean requiresPin
+        ) {
+            this(tableId, tableNumber, tableStatus, hasActiveSession, isHost, sessionPin, requiresPin, 0L);
+        }
+    }
 
     public record JoinTableSessionRequest(
             @NotBlank(message = "Mã PIN không được để trống")
@@ -34,6 +47,17 @@ public class TableSessionDtos {
             UUID tableId,
             String tableNumber,
             String sessionToken,
+            String assignedName,
             String message
-    ) {}
+    ) {
+        public JoinTableSessionResponse(
+                boolean success,
+                UUID tableId,
+                String tableNumber,
+                String sessionToken,
+                String message
+        ) {
+            this(success, tableId, tableNumber, sessionToken, null, message);
+        }
+    }
 }

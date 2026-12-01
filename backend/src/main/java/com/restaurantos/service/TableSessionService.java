@@ -28,8 +28,10 @@ public class TableSessionService {
     private final TableSessionRepository tableSessionRepository;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    // Lưu vết số lần nhập sai PIN theo deviceId: key = deviceId, value = [count, lastFailedEpochMs]
+    // Lưu vết số lần nhập sai PIN theo tableId:deviceId: value = [count, lastFailedEpochMs]
     private final Map<String, long[]> pinAttemptsCache = new ConcurrentHashMap<>();
+    // Đếm thứ tự khách gia nhập theo bàn để gán tên ngắn gọn ("Khách 2", "Khách 3"...) khi khách không nhập tên
+    private final Map<UUID, java.util.concurrent.atomic.AtomicInteger> memberSequenceByTable = new ConcurrentHashMap<>();
 
     private static final int MAX_FAILED_ATTEMPTS = 3;
     private static final long LOCKOUT_DURATION_MS = 30_000L; // 30s lockout
@@ -76,6 +78,8 @@ public class TableSessionService {
 
         TableSessionEntity session = activeSessionOpt.get();
         boolean isHost = deviceId != null && deviceId.equals(session.getHostDeviceId());
+        String resolvedDeviceId = deviceId != null ? deviceId.trim() : "anonymous";
+        long lockoutSecondsLeft = isHost ? 0L : getLockoutSecondsLeft(tableId + ":" + resolvedDeviceId);
 
         return new TableSessionDtos.TableSessionStatusResponse(
                 tableId,
@@ -84,7 +88,8 @@ public class TableSessionService {
                 true,
                 isHost,
                 isHost ? session.getSessionPin() : null,
-                !isHost
+                !isHost,
+                lockoutSecondsLeft
         );
     }
 
@@ -128,15 +133,27 @@ public class TableSessionService {
                     "Mã PIN không chính xác. Bạn còn " + remaining + " lần thử.");
         }
 
-        // 4. Nhập đúng -> Xóa bộ đếm lỗi và trả về thành công
+        // 4. Nhập đúng -> Xóa bộ đếm lỗi, gán tên hiển thị (hoặc "Khách 2", "Khách 3"...) và trả về thành công
         pinAttemptsCache.remove(rateLimitKey);
-        log.info("Khách gia nhập phiên bàn thành công: Table={}, DeviceId={}", table.getTableNumber(), deviceId);
+        String rawName = request.customerName() != null ? request.customerName().trim() : "";
+        String assignedName;
+        if (!rawName.isEmpty()) {
+            assignedName = rawName;
+        } else {
+            int memberNo = memberSequenceByTable
+                    .computeIfAbsent(tableId, k -> new java.util.concurrent.atomic.AtomicInteger(1))
+                    .incrementAndGet();
+            assignedName = "Khách " + memberNo;
+        }
+        log.info("Khách gia nhập phiên bàn thành công: Table={}, DeviceId={}, Name={}",
+                table.getTableNumber(), deviceId, assignedName);
 
         return new TableSessionDtos.JoinTableSessionResponse(
                 true,
                 tableId,
                 table.getTableNumber(),
                 table.getQrCodeToken(),
+                assignedName,
                 "Gia nhập phiên bàn thành công"
         );
     }
@@ -159,7 +176,8 @@ public class TableSessionService {
             log.info("Đã đóng phiên bàn Table={}", table.getTableNumber());
         });
 
-        // Xoay mã QR mới
+        // Xoay mã QR mới & reset bộ đếm khách của phiên cũ
+        memberSequenceByTable.remove(tableId);
         String newQrToken = UUID.randomUUID().toString();
         table.setQrCodeToken(newQrToken);
         table.setUpdatedAt(Instant.now());
@@ -167,10 +185,10 @@ public class TableSessionService {
         log.info("Đã làm mới mã QR token cho Table={}", table.getTableNumber());
     }
 
-    private void checkPinRateLimit(String deviceId) {
-        long[] attemptData = pinAttemptsCache.get(deviceId);
+    private long getLockoutSecondsLeft(String rateLimitKey) {
+        long[] attemptData = pinAttemptsCache.get(rateLimitKey);
         if (attemptData == null) {
-            return;
+            return 0L;
         }
         int count = (int) attemptData[0];
         long lastFailedAt = attemptData[1];
@@ -179,14 +197,19 @@ public class TableSessionService {
         if (count >= MAX_FAILED_ATTEMPTS) {
             long elapsed = now - lastFailedAt;
             if (elapsed < LOCKOUT_DURATION_MS) {
-                long secondsLeft = (LOCKOUT_DURATION_MS - elapsed + 999) / 1000;
-                throw new ResponseStatusException(
-                        HttpStatus.TOO_MANY_REQUESTS,
-                        "Bạn đã nhập sai mã PIN quá 3 lần. Vui lòng thử lại sau " + secondsLeft + " giây.");
-            } else {
-                // Hết thời gian khóa -> Reset lại bộ đếm
-                pinAttemptsCache.remove(deviceId);
+                return (LOCKOUT_DURATION_MS - elapsed + 999) / 1000;
             }
+            pinAttemptsCache.remove(rateLimitKey);
+        }
+        return 0L;
+    }
+
+    private void checkPinRateLimit(String rateLimitKey) {
+        long secondsLeft = getLockoutSecondsLeft(rateLimitKey);
+        if (secondsLeft > 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "Bạn đã nhập sai mã PIN quá 3 lần. Vui lòng thử lại sau " + secondsLeft + " giây.");
         }
     }
 

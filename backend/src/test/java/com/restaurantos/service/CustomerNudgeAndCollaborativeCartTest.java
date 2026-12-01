@@ -192,6 +192,32 @@ class CustomerNudgeAndCollaborativeCartTest {
         }
 
         @Test
+        @DisplayName("SLA linh hoạt: Món đồ uống (slaDeadline = 5p) được nhắc bếp thành công sau 6 phút")
+        void testNudgeSuccess_FlexibleSlaForDrink() {
+            Instant created6MinAgo = Instant.now().minus(6, ChronoUnit.MINUTES);
+            Instant sla5Min = created6MinAgo.plus(5, ChronoUnit.MINUTES);
+            OrderItemEntity drinkItem = OrderItemEntity.builder()
+                    .id(itemId)
+                    .orderId(orderId)
+                    .dishNameSnapshot("Trà Sen Vàng")
+                    .quantity(1)
+                    .status("WAITING")
+                    .createdAt(created6MinAgo)
+                    .slaDeadline(sla5Min)
+                    .updatedAt(created6MinAgo)
+                    .nudgeCount(0)
+                    .build();
+
+            when(orderItemRepository.findById(itemId)).thenReturn(Optional.of(drinkItem));
+            when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
+            when(tableRepository.findById(tableId)).thenReturn(Optional.of(table));
+            when(orderItemRepository.save(any(OrderItemEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            OrderDtos.CustomerNudgeResponse response = orderService.nudgeOrderItem(itemId, tableToken);
+            assertThat(response.nudgeCount()).isEqualTo(1);
+        }
+
+        @Test
         @DisplayName("Từ chối giục bếp khi món không ở trạng thái WAITING (ví dụ: SERVED)")
         void testNudgeRejected_WhenStatusNotWaiting() {
             Instant created20MinAgo = Instant.now().minus(20, ChronoUnit.MINUTES);
@@ -337,6 +363,41 @@ class CustomerNudgeAndCollaborativeCartTest {
                     .isInstanceOf(ResponseStatusException.class)
                     .hasFieldOrPropertyWithValue("status", HttpStatus.TOO_MANY_REQUESTS)
                     .hasMessageContaining("30 giây");
+
+            // Khi F5 gọi lại session-status -> Trả sẵn lockoutSecondsLeft > 0 để FE khóa ngay lập tức
+            TableSessionDtos.TableSessionStatusResponse statusAfterReload =
+                    tableSessionService.getSessionStatus(tableId, "device-attacker", "token-qr-table-8");
+            assertThat(statusAfterReload.requiresPin()).isTrue();
+            assertThat(statusAfterReload.lockoutSecondsLeft()).isGreaterThan(0L).isLessThanOrEqualTo(30L);
+        }
+
+        @Test
+        @DisplayName("Tự động đặt tên ngắn gọn Khách 2, Khách 3 khi thành viên không nhập tên")
+        void testJoinSession_AssignsShortDefaultNameWhenBlank() {
+            TableSessionEntity activeSession = TableSessionEntity.builder()
+                    .id(UUID.randomUUID())
+                    .tableId(tableId)
+                    .sessionPin("1234")
+                    .hostDeviceId("device-host-1")
+                    .isActive(true)
+                    .build();
+
+            when(tableRepository.findById(tableId)).thenReturn(Optional.of(table));
+            when(tableSessionRepository.findByTableIdAndIsActiveTrue(tableId)).thenReturn(Optional.of(activeSession));
+
+            TableSessionDtos.JoinTableSessionResponse guest2 = tableSessionService.joinSession(
+                    tableId,
+                    new TableSessionDtos.JoinTableSessionRequest("1234", "dev-2", "  "),
+                    "token-qr-table-8"
+            );
+            TableSessionDtos.JoinTableSessionResponse guest3 = tableSessionService.joinSession(
+                    tableId,
+                    new TableSessionDtos.JoinTableSessionRequest("1234", "dev-3", null),
+                    "token-qr-table-8"
+            );
+
+            assertThat(guest2.assignedName()).isEqualTo("Khách 2");
+            assertThat(guest3.assignedName()).isEqualTo("Khách 3");
         }
     }
 
@@ -384,6 +445,13 @@ class CustomerNudgeAndCollaborativeCartTest {
             CartDtos.TableCartDto updatedCart = tableCartService.applyAction(tableId, updateReq);
             assertThat(updatedCart.items().get(0).quantity()).isEqualTo(3);
             assertThat(updatedCart.totalAmount()).isEqualTo(195000L); // 65.000 * 3
+
+            // Cập nhật ghi chú món -> Lưu bền vững trên server để không mất khi F5
+            CartDtos.CartActionRequest noteReq = new CartDtos.CartActionRequest(
+                    "UPDATE_NOTE", "dish-1-portion-1", null, null, "device-2", "Khách 2", "idemp-note-1", "Thêm nhiều nước béo");
+            CartDtos.TableCartDto notedCart = tableCartService.applyAction(tableId, noteReq);
+            assertThat(notedCart.items().get(0).notes()).isEqualTo("Thêm nhiều nước béo");
+            assertThat(tableCartService.getCart(tableId).items().get(0).notes()).isEqualTo("Thêm nhiều nước béo");
         }
 
         @Test

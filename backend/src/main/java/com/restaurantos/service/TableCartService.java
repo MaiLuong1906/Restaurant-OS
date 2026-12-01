@@ -203,6 +203,32 @@ public class TableCartService {
                     }
                 }
 
+                case "UPDATE_NOTE" -> {
+                    String key = request.itemKey();
+                    String updatedNote = request.notes() != null ? request.notes().trim() : "";
+                    for (int i = 0; i < newItems.size(); i++) {
+                        CartDtos.CartItemDto it = newItems.get(i);
+                        if (Objects.equals(it.itemKey(), key)) {
+                            CartDtos.CartItemDto updated = new CartDtos.CartItemDto(
+                                    it.itemKey(),
+                                    it.dishId(),
+                                    it.dishName(),
+                                    it.portionId(),
+                                    it.portionName(),
+                                    it.unitPrice(),
+                                    it.quantity(),
+                                    updatedNote.isEmpty() ? null : updatedNote,
+                                    it.modifiers(),
+                                    it.addedByDeviceId(),
+                                    it.addedByName(),
+                                    it.addedAt()
+                            );
+                            newItems.set(i, updated);
+                            break;
+                        }
+                    }
+                }
+
                 case "REMOVE_ITEM" -> {
                     String key = request.itemKey();
                     newItems.removeIf(it -> Objects.equals(it.itemKey(), key));

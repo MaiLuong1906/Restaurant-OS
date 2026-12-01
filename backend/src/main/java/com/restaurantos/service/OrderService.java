@@ -164,7 +164,7 @@ public class OrderService {
                     .portionId(portionId)
                     .dishNameSnapshot(dish.getName())
                     .portionNameSnapshot(portionName)
-                    .slaDeadline(now.plus(Duration.ofMinutes(15)))
+                    .slaDeadline(now.plus(Duration.ofMinutes(resolvePrepMinutes(dish))))
                     .isExpedited(false)
                     .nudgeCount(0)
                     .createdAt(now)
@@ -403,13 +403,18 @@ public class OrderService {
 
         Instant now = Instant.now();
 
-        // 3. SLA Gatekeeper: Phải chờ >= 15 phút (900s)
-        long secondsSinceCreated = java.time.Duration.between(item.getCreatedAt(), now).getSeconds();
-        if (secondsSinceCreated < 900) {
-            long minutesLeft = (900 - secondsSinceCreated + 59) / 60;
+        // 3. SLA Gatekeeper linh hoạt theo slaDeadline của món (mặc định 15 phút nếu chưa gán slaDeadline)
+        Instant effectiveSlaDeadline = item.getSlaDeadline() != null
+                ? item.getSlaDeadline()
+                : item.getCreatedAt().plus(Duration.ofMinutes(15));
+        long secondsSinceCreated = Duration.between(item.getCreatedAt(), now).getSeconds();
+        if (now.isBefore(effectiveSlaDeadline)) {
+            long secondsUntilSla = Duration.between(now, effectiveSlaDeadline).getSeconds();
+            long minutesLeft = (secondsUntilSla + 59) / 60;
+            long expectedPrepMinutes = Math.max(1, Duration.between(item.getCreatedAt(), effectiveSlaDeadline).toMinutes());
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Bếp đang chế biến đúng giờ (~10-15p). Bạn có thể nhắc bếp sau khoảng " + minutesLeft + " phút nữa.");
+                    "Bếp đang chế biến đúng giờ (~" + expectedPrepMinutes + "p). Bạn có thể nhắc bếp sau khoảng " + minutesLeft + " phút nữa.");
         }
 
         // 4. Anti-Spam 5-minute Cooldown (300s)
@@ -497,6 +502,19 @@ public class OrderService {
         } else {
             sendAction.run();
         }
+    }
+
+    private long resolvePrepMinutes(DishEntity dish) {
+        if (dish == null || dish.getCategory() == null) {
+            return 15L;
+        }
+        String category = dish.getCategory().trim().toUpperCase(Locale.ROOT);
+        return switch (category) {
+            case "DRINK", "DO_UONG", "DESSERT", "TRANG_MIENG" -> 5L;
+            case "APPETIZER", "KHAI_VI" -> 10L;
+            case "SOUP", "MON_NUOC", "LAU" -> 20L;
+            default -> 15L;
+        };
     }
 
     private UUID parseUuid(String value, String field) {

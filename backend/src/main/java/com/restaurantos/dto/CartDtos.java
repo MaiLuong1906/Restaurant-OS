@@ -32,12 +32,25 @@ public class CartDtos {
     ) {}
 
     public record CartActionRequest(
-            String action, // ADD_ITEM, UPDATE_QTY, REMOVE_ITEM, LOCK_SUBMIT, UNLOCK_SUBMIT, CLEAR
+            String action, // ADD_ITEM, UPDATE_QTY, UPDATE_NOTE, REMOVE_ITEM, LOCK_SUBMIT, UNLOCK_SUBMIT, CLEAR
             String itemKey,
             CartItemDto item,
             Integer delta,
             String deviceId,
             String actorName,
-            String idempotencyKey
-    ) {}
+            String idempotencyKey,
+            String notes
+    ) {
+        public CartActionRequest(
+                String action,
+                String itemKey,
+                CartItemDto item,
+                Integer delta,
+                String deviceId,
+                String actorName,
+                String idempotencyKey
+        ) {
+            this(action, itemKey, item, delta, deviceId, actorName, idempotencyKey, null);
+        }
+    }
 }
