@@ -129,6 +129,8 @@ public class SecurityConfig {
                         // 12. Kho nguyên vật liệu: xem tồn kho & nhập kho
                         .requestMatchers(HttpMethod.GET, "/api/v1/inventory/**").hasAuthority("INVENTORY:STOCK:VIEW")
                         .requestMatchers(HttpMethod.POST, "/api/v1/inventory/stock-in").hasAuthority("INVENTORY:PO_INBOUND:APPROVE")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/inventory/purchase-orders/*/receive").hasAuthority("INVENTORY:PO_INBOUND:APPROVE")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/inventory/purchase-orders", "/api/v1/inventory/purchase-orders/*/order", "/api/v1/inventory/purchase-orders/*/cancel").hasAuthority("INVENTORY:PO:CREATE_APPROVE")
 
                         // Mọi endpoint nghiệp vụ còn lại bắt buộc phải xác thực Token
                         .anyRequest().authenticated());
