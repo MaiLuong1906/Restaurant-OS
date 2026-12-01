@@ -91,9 +91,10 @@ public class OrderService {
             throw new IllegalArgumentException("Đơn hàng phải có ít nhất 1 món.");
         }
 
-        // 4. Build order items & tính tổng tiền
+        // 4. Build order items & tính tổng tiền (gom toàn bộ món hết hàng / chưa có portion để báo chính xác từng món)
         long totalAmount = 0L;
         List<OrderItemEntity> itemEntities = new ArrayList<>();
+        List<Map<String, String>> unavailableItems = new ArrayList<>();
         Instant now = Instant.now();
 
         for (OrderDtos.OrderItemRequest itemReq : req.items()) {
@@ -106,7 +107,15 @@ public class OrderService {
                     .orElseThrow(() -> new IllegalArgumentException("Món không tồn tại: " + itemReq.dishId()));
 
             if (Boolean.FALSE.equals(dish.getIsAvailable())) {
-                throw BusinessException.badRequest("DISH_SOLD_OUT", "Món tạm hết: " + dish.getName());
+                unavailableItems.add(Map.of(
+                        "dishId", dish.getId().toString(),
+                        "dishName", dish.getName(),
+                        "code", "DISH_SOLD_OUT",
+                        "reason", dish.getSoldOutReason() != null && !dish.getSoldOutReason().isBlank()
+                                ? dish.getSoldOutReason()
+                                : "Tạm hết hàng"
+                ));
+                continue;
             }
 
             // Determine portion and unit price
@@ -120,7 +129,13 @@ public class OrderService {
                 DishPortionEntity specifiedPortion = dishPortionRepository.findById(reqPortionUuid)
                         .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy phần ăn với ID: " + itemReq.portionId()));
                 if (!dishUuid.equals(specifiedPortion.getDishId())) {
-                    throw BusinessException.badRequest("INVALID_PORTION", "Phần ăn '" + specifiedPortion.getPortionName() + "' không thuộc món '" + dish.getName() + "'");
+                    unavailableItems.add(Map.of(
+                            "dishId", dish.getId().toString(),
+                            "dishName", dish.getName(),
+                            "code", "INVALID_PORTION",
+                            "reason", "Phần ăn '" + specifiedPortion.getPortionName() + "' không hợp lệ"
+                    ));
+                    continue;
                 }
                 portionId = specifiedPortion.getId();
                 unitPrice = specifiedPortion.getPrice();
@@ -133,7 +148,13 @@ public class OrderService {
                         : dishPortionRepository.findByDishId(dishUuid).stream().findFirst();
 
                 if (anyPortion.isEmpty()) {
-                    throw BusinessException.badRequest("DISH_NO_PORTION", "Món '" + dish.getName() + "' chưa có portion. Vui lòng cài đặt menu trước.");
+                    unavailableItems.add(Map.of(
+                            "dishId", dish.getId().toString(),
+                            "dishName", dish.getName(),
+                            "code", "DISH_NO_PORTION",
+                            "reason", "Chưa có định lượng phục vụ"
+                    ));
+                    continue;
                 }
 
                 portionId = anyPortion.get().getId();
@@ -170,6 +191,25 @@ public class OrderService {
                     .createdAt(now)
                     .updatedAt(now)
                     .build());
+        }
+
+        if (!unavailableItems.isEmpty()) {
+            List<String> dishNames = unavailableItems.stream()
+                    .map(m -> m.get("dishName"))
+                    .distinct()
+                    .toList();
+            String joinedNames = String.join(", ", dishNames);
+            boolean hasSoldOut = unavailableItems.stream()
+                    .anyMatch(m -> "DISH_SOLD_OUT".equals(m.get("code")));
+            String code = hasSoldOut ? "DISH_SOLD_OUT" : unavailableItems.get(0).get("code");
+            String message = hasSoldOut
+                    ? "Món tạm hết: " + joinedNames
+                    : "Món chưa sẵn sàng phục vụ (" + joinedNames + "). Vui lòng xóa món này hoặc liên hệ nhân viên.";
+            throw BusinessException.badRequest(
+                    code,
+                    message,
+                    Map.of("unavailableItems", unavailableItems)
+            );
         }
 
         // 5. Kiểm tra bàn đã có Order đang phục vụ chưa

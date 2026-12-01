@@ -3,10 +3,12 @@ package com.restaurantos.service;
 import com.restaurantos.dto.CartDtos;
 import com.restaurantos.dto.OrderDtos;
 import com.restaurantos.dto.TableSessionDtos;
+import com.restaurantos.entity.DishEntity;
 import com.restaurantos.entity.OrderEntity;
 import com.restaurantos.entity.OrderItemEntity;
 import com.restaurantos.entity.TableEntity;
 import com.restaurantos.entity.TableSessionEntity;
+import com.restaurantos.exception.BusinessException;
 import com.restaurantos.repository.*;
 import com.restaurantos.security.CustomerTableAuthService;
 import org.junit.jupiter.api.BeforeEach;
@@ -512,6 +514,48 @@ class CustomerNudgeAndCollaborativeCartTest {
             assertThat(snapshot.tableId()).isEqualTo(tableId);
             assertThat(snapshot.items()).isEmpty();
             assertThat(snapshot.totalAmount()).isEqualTo(0L);
+        }
+
+        @Test
+        @DisplayName("Trả về chính xác danh sách dishId & dishName trong details khi món hết hàng")
+        @SuppressWarnings("unchecked")
+        void testCreateOrder_ReturnsUnavailableDishDetails() {
+            UUID soldOutDishId = UUID.randomUUID();
+            TableEntity table = TableEntity.builder()
+                    .id(tableId)
+                    .tableNumber("Bàn 01")
+                    .status("SERVING")
+                    .build();
+            DishEntity soldOutDish = DishEntity.builder()
+                    .id(soldOutDishId)
+                    .name("Nem Lụi Nướng")
+                    .isAvailable(false)
+                    .soldOutReason("Hết nguyên liệu trong ca")
+                    .build();
+
+            when(tableRepository.findById(tableId)).thenReturn(Optional.of(table));
+            when(dishRepository.findById(soldOutDishId)).thenReturn(Optional.of(soldOutDish));
+
+            OrderDtos.CreateOrderRequest req = new OrderDtos.CreateOrderRequest(
+                    tableId.toString(),
+                    List.of(new OrderDtos.OrderItemRequest(soldOutDishId.toString(), 1, null, null, null)),
+                    null,
+                    "idemp-sold-out-1"
+            );
+
+            assertThatThrownBy(() -> orderService.createOrder(req))
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(ex -> {
+                        BusinessException be = (BusinessException) ex;
+                        assertThat(be.getErrorCode()).isEqualTo("DISH_SOLD_OUT");
+                        assertThat(be.getMessage()).contains("Nem Lụi Nướng");
+                        assertThat(be.getDetails()).isInstanceOf(java.util.Map.class);
+                        var details = (java.util.Map<String, Object>) be.getDetails();
+                        var items = (List<java.util.Map<String, String>>) details.get("unavailableItems");
+                        assertThat(items).hasSize(1);
+                        assertThat(items.get(0).get("dishId")).isEqualTo(soldOutDishId.toString());
+                        assertThat(items.get(0).get("dishName")).isEqualTo("Nem Lụi Nướng");
+                    });
         }
     }
 }
