@@ -104,7 +104,18 @@ describe('useCartStore - Giỏ Hàng Nhóm, Table Session & Customer Nudge', () 
     expect(useCartStore.getState().getTotalAmount()).toBe(65000);
   });
 
-  it('AC-01 & AC-02: Đổi bàn mới qua setTable tự động xóa sessionPin & trạng thái khóa cũ', () => {
+  it('AC-01 & AC-02: Đổi bàn mới qua setTable tự động xóa sessionPin & trạng thái khóa cũ; giữ pinVerified nếu trùng bàn & token', () => {
+    useCartStore
+      .getState()
+      .setTable('00000000-0000-0000-0000-000000000004', 'Bàn 04', 'qr-token-table-4');
+    expect(useCartStore.getState().pinVerified).toBe(true);
+
+    useCartStore
+      .getState()
+      .setTable('00000000-0000-0000-0000-000000000004', 'Bàn 04', null);
+    expect(useCartStore.getState().pinVerified).toBe(false);
+    expect(useCartStore.getState().tableToken).toBeNull();
+
     useCartStore
       .getState()
       .setTable('00000000-0000-0000-0000-000000000009', 'Bàn 09', 'qr-token-9');

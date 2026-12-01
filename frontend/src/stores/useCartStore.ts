@@ -327,10 +327,20 @@ export const useCartStore = create<CartState>()(
       setTable: (tableId, tableNumber, tableToken, activeOrderId) =>
         set((state) => {
           const isDifferentTable = Boolean(state.tableId && state.tableId !== tableId);
+          const nextToken =
+            tableToken !== undefined ? tableToken : state.tableToken;
+          const isTokenCleared = tableToken === null;
+          const isSameVerifiedSession =
+            !isDifferentTable &&
+            !isTokenCleared &&
+            Boolean(nextToken) &&
+            state.tableToken === nextToken &&
+            state.pinVerified;
+
           return {
             tableId,
             tableNumber,
-            tableToken: tableToken !== undefined ? tableToken : state.tableToken,
+            tableToken: nextToken,
             activeOrderId:
               activeOrderId !== undefined
                 ? activeOrderId
@@ -340,9 +350,9 @@ export const useCartStore = create<CartState>()(
             activeOrderCode: isDifferentTable ? null : state.activeOrderCode,
             activeOrderTotal: isDifferentTable ? null : state.activeOrderTotal,
             placedBatches: isDifferentTable ? [] : state.placedBatches,
-            items: isDifferentTable ? [] : state.items,
-            sessionPin: isDifferentTable ? null : state.sessionPin,
-            pinVerified: isDifferentTable ? false : state.pinVerified,
+            items: isDifferentTable || isTokenCleared ? [] : state.items,
+            sessionPin: isDifferentTable || isTokenCleared ? null : state.sessionPin,
+            pinVerified: isSameVerifiedSession,
             isSubmitLocked: isDifferentTable ? false : state.isSubmitLocked,
             submitLockedBy: isDifferentTable ? null : state.submitLockedBy,
             submitLockExpiresAt: isDifferentTable ? null : state.submitLockExpiresAt,

@@ -3,6 +3,8 @@
 import * as React from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useWaiterStore } from '@/stores/useWaiterStore';
+import { useAuthStore } from '@/stores/useAuthStore';
+import { createStaffStompClient } from '@/lib/stomp';
 import { WaiterBottomNav } from '@/components/waiter/WaiterBottomNav';
 import { WaiterFloorPlan } from '@/components/waiter/WaiterFloorPlan';
 import { WaiterOrderView } from '@/components/waiter/WaiterOrderView';
@@ -16,8 +18,49 @@ function WaiterMainContent() {
   const activeTab = useWaiterStore((s) => s.activeTab);
   const setActiveTab = useWaiterStore((s) => s.setActiveTab);
   const setSelectedTable = useWaiterStore((s) => s.setSelectedTable);
+  const showToast = useWaiterStore((s) => s.showToast);
+  const accessToken = useAuthStore((s) => s.staffToken);
 
   const searchParams = useSearchParams();
+
+  // AC-09: Lắng nghe thông báo rung khi khách giục bếp qua /topic/waiter/alerts
+  React.useEffect(() => {
+    if (!accessToken) return;
+    const client = createStaffStompClient(accessToken);
+    client.onConnect = () => {
+      client.subscribe('/topic/waiter/alerts', (message) => {
+        try {
+          const payload = JSON.parse(message.body) as {
+            action?: string;
+            message?: string;
+            tableNumber?: string;
+            dishName?: string;
+          };
+          if (payload?.action === 'WAITER_NUDGE_ALERT') {
+            if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+              try {
+                navigator.vibrate([200, 100, 200]);
+              } catch {
+                // Ignore unsupported devices
+              }
+            }
+            const alertText =
+              payload.message ||
+              `Bàn ${payload.tableNumber || ''} đang đợi món ${payload.dishName || ''}`;
+            showToast(`⚠️ ${alertText}`);
+          }
+        } catch {
+          // Ignore malformed frame
+        }
+      });
+    };
+    client.activate();
+    return () => {
+      if (client.active) {
+        client.deactivate();
+      }
+    };
+  }, [accessToken, showToast]);
 
   // Sync initial URL query params if any
   React.useEffect(() => {

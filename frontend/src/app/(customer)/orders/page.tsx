@@ -47,13 +47,17 @@ export default function CustomerOrdersTrackingPage() {
   }, []);
 
   const {
+    tableId,
     tableNumber,
+    tableToken,
     isTableHost,
+    pinVerified,
     sessionPin,
     activeOrderId,
     activeOrderCode,
     activeOrderTotal,
     placedBatches,
+    connectSharedCart,
     syncOrder,
     recordItemNudge,
     registerDishImages,
@@ -145,6 +149,23 @@ export default function CustomerOrdersTrackingPage() {
       fetchOrderDetails();
     }
   }, [activeOrderId, fetchOrderDetails, registerDishImages]);
+
+  // Đồng bộ ngay khi có thành viên khác trong bàn gửi thêm đợt món mới
+  useEffect(() => {
+    if (!isClientMounted || !tableId || !tableToken) return;
+    if (!isTableHost && !pinVerified) return;
+    connectSharedCart(tableId, tableToken, () => {
+      fetchOrderDetails();
+    });
+  }, [
+    isClientMounted,
+    tableId,
+    tableToken,
+    isTableHost,
+    pinVerified,
+    connectSharedCart,
+    fetchOrderDetails,
+  ]);
 
   // Smart Polling (AC-06 & Rule 04: Chu kỳ 15s, tự ngắt khi 100% SERVED, tạm dừng khi ẩn tab)
   useEffect(() => {

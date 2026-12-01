@@ -164,6 +164,7 @@ function MenuCustomerContent() {
     tableNumber,
     tableToken,
     isTableHost,
+    pinVerified,
     sessionPin,
     connectSharedCart,
     addItem,
@@ -175,13 +176,14 @@ function MenuCustomerContent() {
     registerDishImages,
   } = useCartStore();
 
-  // AC-03 & AC-05: Đồng bộ giỏ hàng nhóm STOMP trực tiếp ngay khi đang xem thực đơn
+  // AC-03 & AC-05: Chỉ đồng bộ giỏ hàng nhóm STOMP khi đã là Host hoặc đã nhập đúng PIN 4 số
   useEffect(() => {
     if (!mounted || !tableId || !tableToken) return;
+    if (!isTableHost && !pinVerified) return;
     connectSharedCart(tableId, tableToken, () => {
       router.push('/orders');
     });
-  }, [mounted, tableId, tableToken, connectSharedCart, router]);
+  }, [mounted, tableId, tableToken, isTableHost, pinVerified, connectSharedCart, router]);
 
   const displayTable = mounted ? (tableNumber || 'Bàn chưa chọn') : 'Bàn...';
   const cartCount = mounted ? getTotalItemCount() : 0;

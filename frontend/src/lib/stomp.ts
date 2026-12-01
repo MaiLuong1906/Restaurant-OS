@@ -45,3 +45,23 @@ export function createTableStompClient(tableToken: string): Client {
     },
   });
 }
+
+/**
+ * Tạo STOMP Client cho nhân viên (Waiter / POS) mang JWT Bearer token.
+ */
+export function createStaffStompClient(accessToken: string): Client {
+  return new Client({
+    webSocketFactory: () => new SockJS(WS_URL),
+    connectHeaders: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+    reconnectDelay: 4000,
+    heartbeatIncoming: 20000,
+    heartbeatOutgoing: 20000,
+    debug: (str) => {
+      if (process.env.NODE_ENV !== 'production') {
+        console.log('[STAFF-STOMP]:', str);
+      }
+    },
+  });
+}

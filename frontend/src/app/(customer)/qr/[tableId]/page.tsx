@@ -99,11 +99,18 @@ function TableQrEntryContent() {
             return;
           }
 
-          setTableInfo(info);
-          setTable(info.id, info.tableNumber, token || null, info.currentOrderId || null);
-
-          // AC-01 & AC-02: Kiểm tra trạng thái phiên bàn (Host vs Member yêu cầu PIN 4 số)
+          // AC-01 & AC-02: Kiểm tra trạng thái phiên bàn trước khi cấp token vào giỏ nhóm
           if (token) {
+            const currentStore = useCartStore.getState();
+            const alreadyVerifiedThisTable =
+              currentStore.pinVerified &&
+              currentStore.tableId === info.id &&
+              currentStore.tableToken === token;
+
+            // Tạm gắn tableId để gửi header X-Table-Token kiểm tra session-status
+            setTable(info.id, info.tableNumber, token, info.currentOrderId || null);
+
+            let canJoinTable = true;
             try {
               const sessionStatus = await customerMenuService.getTableSessionStatus(
                 info.id,
@@ -119,31 +126,45 @@ function TableQrEntryContent() {
                     pinVerified: true,
                   });
                 } else if (sessionStatus.requiresPin) {
-                  setPinLockoutSeconds(sessionStatus.lockoutSecondsLeft ?? 0);
-                  setTableSession({
-                    isHost: false,
-                    sessionPin: null,
-                    pinVerified: false,
-                  });
-                  setRequiresPinModal(true);
+                  if (alreadyVerifiedThisTable) {
+                    setTableSession({
+                      isHost: false,
+                      sessionPin: null,
+                      pinVerified: true,
+                    });
+                  } else {
+                    canJoinTable = false;
+                    // Chưa xác thực PIN: thu hồi token tạm để không thể bypass giỏ nhóm khi bấm "Chỉ xem thực đơn"
+                    setTable(info.id, info.tableNumber, null, null);
+                    setPinLockoutSeconds(sessionStatus.lockoutSecondsLeft ?? 0);
+                    setTableSession({
+                      isHost: false,
+                      sessionPin: null,
+                      pinVerified: false,
+                    });
+                    setRequiresPinModal(true);
+                  }
                 }
               }
             } catch {
               // Nếu backend chưa bật phiên bàn hoặc offline -> vẫn cho phép vào menu bình thường
             }
+
+            if (canJoinTable && info.currentOrderId) {
+              try {
+                const orderDetails = await customerMenuService.getOrderDetails(info.currentOrderId);
+                if (isMounted && orderDetails) {
+                  syncOrder(orderDetails);
+                }
+              } catch {
+                // Tiếp tục luồng vào menu bình thường nếu chưa tải được chi tiết đơn cũ
+              }
+            }
+          } else {
+            setTable(info.id, info.tableNumber, null, null);
           }
 
-          // AC-04: Tự động khôi phục phiên đơn hàng nếu bàn đang có đơn
-          if (info.currentOrderId) {
-            try {
-              const orderDetails = await customerMenuService.getOrderDetails(info.currentOrderId);
-              if (isMounted && orderDetails) {
-                syncOrder(orderDetails);
-              }
-            } catch {
-              // Tiếp tục luồng vào menu bình thường nếu chưa tải được chi tiết đơn cũ
-            }
-          }
+          setTableInfo(info);
         }
       } catch (err: unknown) {
         if (isMounted) {

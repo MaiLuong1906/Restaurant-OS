@@ -67,6 +67,7 @@ export default function CustomerCartPage() {
     tableNumber,
     tableToken,
     isTableHost,
+    pinVerified,
     sessionPin,
     actorName,
     isSharedCartConnected,
@@ -90,17 +91,19 @@ export default function CustomerCartPage() {
     getPlacedItemCount,
   } = useCartStore();
 
-  // AC-03 & AC-05 & AC-06: Kết nối giỏ hàng nhóm STOMP + tự động chuyển /orders khi thành viên khác gửi đơn
+  // AC-03 & AC-05 & AC-06: Chỉ kết nối giỏ nhóm khi là Host hoặc đã xác thực PIN 4 số
   useEffect(() => {
     if (!isMounted || !tableId || !tableToken) return;
+    if (!isTableHost && !pinVerified) return;
     connectSharedCart(tableId, tableToken, () => {
+      setConfirmSubmitOpen(false);
       setIsSubmittedSuccess(true);
       if (navTimerRef.current) clearTimeout(navTimerRef.current);
       navTimerRef.current = setTimeout(() => {
         router.push('/orders');
       }, 650);
     });
-  }, [isMounted, tableId, tableToken, connectSharedCart, router]);
+  }, [isMounted, tableId, tableToken, isTableHost, pinVerified, connectSharedCart, router]);
 
   // Đếm ngược 3 giây trong popup xác nhận gửi đơn nhóm
   useEffect(() => {
@@ -119,16 +122,26 @@ export default function CustomerCartPage() {
     isSubmitLocked && submitLockedBy && submitLockedBy !== actorName
   );
 
+  useEffect(() => {
+    if (isLockedByOther && confirmSubmitOpen) {
+      setConfirmSubmitOpen(false);
+    }
+  }, [isLockedByOther, confirmSubmitOpen]);
+
   const openConfirmSubmitModal = () => {
     if (items.length === 0 || isSubmitting || isLockedByOther) return;
-    if (!tableId) {
+    if (!tableId || !tableToken || (!isTableHost && !pinVerified)) {
       triggerHaptic(20);
       setErrorType('table_locked');
       setErrorMessage(
-        'Quý khách chưa quét mã QR bàn ăn. Vui lòng quét mã QR tại bàn để gửi đơn xuống bếp.'
+        !tableId
+          ? 'Quý khách chưa quét mã QR bàn ăn. Vui lòng quét mã QR tại bàn để gửi đơn xuống bếp.'
+          : 'Quý khách cần nhập mã PIN 4 số từ chủ bàn để tham gia gọi món cho bàn này.'
       );
       return;
     }
+    setNotes(customerNotes, true);
+    setTableAllergyNote(tableAllergyNote, true);
     setConfirmCountdown(3);
     setConfirmSubmitOpen(true);
   };
