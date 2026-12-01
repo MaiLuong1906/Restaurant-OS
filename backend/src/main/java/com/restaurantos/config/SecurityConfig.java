@@ -120,6 +120,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/orders/items/*/serve").hasAuthority("ORDER:ITEM_SERVE_EXPEDITE:UPDATE")
                         .requestMatchers(HttpMethod.POST, "/api/v1/orders").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/orders/*").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/orders/items/*/nudge").permitAll()
+
+                        // 10b. Customer Portal APIs (Xác thực qua X-Table-Token hoặc Table PIN)
+                        .requestMatchers("/api/v1/customer/**").permitAll()
 
                         // 11. Danh sách bàn: GET /api/v1/tables & PATCH /api/v1/tables/*/status bắt buộc đăng nhập đúng quyền; GET /api/v1/tables/{id} mở cho QR bàn
                         .requestMatchers(HttpMethod.GET, "/api/v1/tables").hasAuthority("TABLE:FLOOR_PLAN:VIEW")

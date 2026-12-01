@@ -100,4 +100,30 @@ public class OrderController {
         OrderDtos.OrderItemResponse served = orderService.serveOrderItem(uuid);
         return ResponseEntity.ok(ApiResponse.success(served, "Đã xác nhận giao món thành công"));
     }
+
+    /**
+     * POST /api/v1/orders/items/{itemId}/nudge — Khách giục bếp cho món ăn đang chờ (WAITING).
+     * Yêu cầu header X-Table-Token khớp bàn.
+     */
+    @PostMapping("/items/{itemId}/nudge")
+    public ResponseEntity<ApiResponse<OrderDtos.CustomerNudgeResponse>> nudgeOrderItem(
+            @PathVariable String itemId,
+            @RequestHeader(value = "X-Table-Token", required = false) String tableToken) {
+        if (tableToken == null || tableToken.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Yêu cầu mã QR bàn hợp lệ (X-Table-Token) để nhắc bếp");
+        }
+
+        UUID uuid;
+        try {
+            uuid = UUID.fromString(itemId);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest()
+                    .body(ApiResponse.error("BAD_REQUEST", "Order Item ID không hợp lệ: " + itemId, null));
+        }
+
+        OrderDtos.CustomerNudgeResponse nudgeResponse = orderService.nudgeOrderItem(uuid, tableToken);
+        return ResponseEntity.ok(ApiResponse.success(nudgeResponse, nudgeResponse.message()));
+    }
 }

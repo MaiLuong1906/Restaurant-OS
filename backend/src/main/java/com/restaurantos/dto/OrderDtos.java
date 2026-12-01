@@ -66,8 +66,30 @@ public final class OrderDtos {
             Instant createdAt,
             Instant slaDeadline,
             Instant updatedAt,
-            String imageUrl
+            String imageUrl,
+            Integer nudgeCount,
+            Instant lastNudgedAt,
+            Boolean isExpedited
     ) {
+        public OrderItemResponse(
+                UUID id,
+                UUID dishId,
+                String dishNameSnapshot,
+                UUID portionId,
+                String portionNameSnapshot,
+                int quantity,
+                Long unitPrice,
+                String status,
+                String notes,
+                String allergyNote,
+                Instant createdAt,
+                Instant slaDeadline,
+                Instant updatedAt,
+                String imageUrl
+        ) {
+            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, imageUrl, 0, null, false);
+        }
+
         public OrderItemResponse(
                 UUID id,
                 UUID dishId,
@@ -83,9 +105,17 @@ public final class OrderDtos {
                 Instant slaDeadline,
                 Instant updatedAt
         ) {
-            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, null);
+            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, null, 0, null, false);
         }
     }
+
+    public record CustomerNudgeResponse(
+            UUID orderItemId,
+            int nudgeCount,
+            Instant lastNudgedAt,
+            long cooldownSecondsLeft,
+            String message
+    ) {}
 
     // ─── Table Request / Response ─────────────────────────────────────────────
 

@@ -5,6 +5,7 @@ import com.restaurantos.entity.*;
 import com.restaurantos.enums.TableStatus;
 import com.restaurantos.exception.BusinessException;
 import com.restaurantos.repository.*;
+import com.restaurantos.security.CustomerTableAuthService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -37,7 +38,9 @@ public class OrderService {
     private final TableRepository tableRepository;
     private final DishRepository dishRepository;
     private final DishPortionRepository dishPortionRepository;
+    private final CustomerTableAuthService customerTableAuthService;
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
+    private final ObjectProvider<TableCartService> tableCartServiceProvider;
 
     /**
      * Tạo đơn hàng mới. Idempotent nếu FE truyền idempotencyKey.
@@ -163,6 +166,7 @@ public class OrderService {
                     .portionNameSnapshot(portionName)
                     .slaDeadline(now.plus(Duration.ofMinutes(15)))
                     .isExpedited(false)
+                    .nudgeCount(0)
                     .createdAt(now)
                     .updatedAt(now)
                     .build());
@@ -245,6 +249,18 @@ public class OrderService {
         orderUpdatedEvent.put("tableStatus", resolvedTableStatus.name());
         orderUpdatedEvent.put("timestamp", now);
         publishRealtimeEventAfterCommit(TableService.POS_TABLES_TOPIC, orderUpdatedEvent);
+
+        // 7. Đồng bộ giỏ hàng nhóm: Xóa cart và broadcast ORDER_SUBMITTED để các máy cùng bàn chuyển trang
+        if (tableCartServiceProvider != null) {
+            TableCartService cartService = tableCartServiceProvider.getIfAvailable();
+            if (cartService != null) {
+                try {
+                    cartService.clearCartOnOrderPlaced(tableUuid, orderId);
+                } catch (Exception ex) {
+                    log.warn("Không thể xóa giỏ hàng nhóm cho bàn {}: {}", tableUuid, ex.getMessage());
+                }
+            }
+        }
 
         return toOrderResponse(order, allItems);
     }
@@ -355,6 +371,106 @@ public class OrderService {
         return toOrderItemResponse(item, imageUrl);
     }
 
+    /**
+     * POST /api/v1/customer/orders/items/{itemId}/nudge
+     * Khách giục bếp cho món ăn đang chờ:
+     * - Yêu cầu xác thực X-Table-Token khớp bàn của đơn hàng.
+     * - Trạng thái món phải là WAITING.
+     * - SLA Gatekeeper: Thời gian chờ >= 15 phút (900 giây) từ khi tạo món.
+     * - Cooldown Gatekeeper: Cách lần giục gần nhất >= 5 phút (300 giây).
+     * - Broadcast tới KDS (/topic/kds/orders, /topic/kitchen-orders) và Waiter (/topic/waiter/alerts).
+     */
+    @Transactional
+    public OrderDtos.CustomerNudgeResponse nudgeOrderItem(UUID itemId, String tableToken) {
+        OrderItemEntity item = orderItemRepository.findById(itemId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Không tìm thấy món với ID: " + itemId));
+
+        OrderEntity order = orderRepository.findById(item.getOrderId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Không tìm thấy đơn hàng chứa món này"));
+
+        // 1. Xác thực X-Table-Token thuộc đúng bàn
+        customerTableAuthService.verifyCanViewOrder(order.getTableId(), tableToken, null);
+
+        // 2. Kiểm tra trạng thái món
+        String currentStatus = item.getStatus() != null ? item.getStatus().toUpperCase() : "";
+        if (!"WAITING".equals(currentStatus)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Chỉ có thể nhắc bếp cho món đang ở trạng thái chờ chế biến (WAITING). Trạng thái hiện tại: " + currentStatus);
+        }
+
+        Instant now = Instant.now();
+
+        // 3. SLA Gatekeeper: Phải chờ >= 15 phút (900s)
+        long secondsSinceCreated = java.time.Duration.between(item.getCreatedAt(), now).getSeconds();
+        if (secondsSinceCreated < 900) {
+            long minutesLeft = (900 - secondsSinceCreated + 59) / 60;
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Bếp đang chế biến đúng giờ (~10-15p). Bạn có thể nhắc bếp sau khoảng " + minutesLeft + " phút nữa.");
+        }
+
+        // 4. Anti-Spam 5-minute Cooldown (300s)
+        if (item.getLastNudgedAt() != null) {
+            long secondsSinceLastNudge = java.time.Duration.between(item.getLastNudgedAt(), now).getSeconds();
+            if (secondsSinceLastNudge < 300) {
+                long cooldownLeft = 300 - secondsSinceLastNudge;
+                throw new ResponseStatusException(
+                        HttpStatus.TOO_MANY_REQUESTS,
+                        "Bạn vừa nhắc bếp cho món này. Vui lòng đợi thêm " + cooldownLeft + " giây trước khi nhắc lại.");
+            }
+        }
+
+        // 5. Cập nhật số lần giục và thời gian giục
+        int newNudgeCount = (item.getNudgeCount() != null ? item.getNudgeCount() : 0) + 1;
+        item.setNudgeCount(newNudgeCount);
+        item.setLastNudgedAt(now);
+        item.setUpdatedAt(now);
+        orderItemRepository.save(item);
+
+        // 6. Lấy số bàn để hiển thị trong thông báo KDS và Waiter
+        TableEntity table = tableRepository.findById(order.getTableId()).orElse(null);
+        String tableNumber = table != null ? table.getTableNumber() : "N/A";
+        String dishName = item.getDishNameSnapshot() != null ? item.getDishNameSnapshot() : "Món ăn";
+
+        // 7. Broadcast tới KDS (/topic/kds/orders & /topic/kitchen-orders)
+        Map<String, Object> kdsPayload = new LinkedHashMap<>();
+        kdsPayload.put("action", "ITEM_NUDGED");
+        kdsPayload.put("orderItemId", item.getId().toString());
+        kdsPayload.put("orderId", order.getId().toString());
+        kdsPayload.put("tableId", order.getTableId().toString());
+        kdsPayload.put("tableNumber", tableNumber);
+        kdsPayload.put("dishName", dishName);
+        kdsPayload.put("quantity", item.getQuantity());
+        kdsPayload.put("nudgeCount", newNudgeCount);
+        kdsPayload.put("lastNudgedAt", now.toString());
+        kdsPayload.put("waitingMinutes", secondsSinceCreated / 60);
+
+        publishRealtimeEventAfterCommit("/topic/kds/orders", kdsPayload);
+        publishRealtimeEventAfterCommit("/topic/kitchen-orders", kdsPayload);
+
+        // 8. Broadcast cảnh báo rung cho Waiter (/topic/waiter/alerts)
+        Map<String, Object> waiterPayload = new LinkedHashMap<>();
+        waiterPayload.put("action", "WAITER_NUDGE_ALERT");
+        waiterPayload.put("orderItemId", item.getId().toString());
+        waiterPayload.put("tableId", order.getTableId().toString());
+        waiterPayload.put("tableNumber", tableNumber);
+        waiterPayload.put("dishName", dishName);
+        waiterPayload.put("nudgeCount", newNudgeCount);
+        waiterPayload.put("message", "Bàn " + tableNumber + " đang đợi món " + dishName + " (nhắc lần " + newNudgeCount + ")");
+
+        publishRealtimeEventAfterCommit("/topic/waiter/alerts", waiterPayload);
+
+        return new OrderDtos.CustomerNudgeResponse(
+                item.getId(),
+                newNudgeCount,
+                now,
+                300L,
+                "Đã gửi yêu cầu nhắc bếp thành công.");
+    }
+
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
     private void publishRealtimeEventAfterCommit(String topic, Map<String, Object> payload) {
@@ -406,7 +522,10 @@ public class OrderService {
                 item.getCreatedAt(),
                 item.getSlaDeadline(),
                 item.getUpdatedAt(),
-                imageUrl
+                imageUrl,
+                item.getNudgeCount() != null ? item.getNudgeCount() : 0,
+                item.getLastNudgedAt(),
+                Boolean.TRUE.equals(item.getIsExpedited())
         );
     }
 

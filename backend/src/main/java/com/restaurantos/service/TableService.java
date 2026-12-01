@@ -32,7 +32,6 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class TableService {
 
@@ -47,6 +46,31 @@ public class TableService {
     private final OrderItemRepository orderItemRepository;
     private final ObjectProvider<DiningZoneRepository> diningZoneRepositoryProvider;
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
+    private final ObjectProvider<TableSessionService> tableSessionServiceProvider;
+
+    public TableService(
+            TableRepository tableRepository,
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            ObjectProvider<DiningZoneRepository> diningZoneRepositoryProvider,
+            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider) {
+        this(tableRepository, orderRepository, orderItemRepository, diningZoneRepositoryProvider, messagingTemplateProvider, null);
+    }
+
+    public TableService(
+            TableRepository tableRepository,
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            ObjectProvider<DiningZoneRepository> diningZoneRepositoryProvider,
+            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider,
+            ObjectProvider<TableSessionService> tableSessionServiceProvider) {
+        this.tableRepository = tableRepository;
+        this.orderRepository = orderRepository;
+        this.orderItemRepository = orderItemRepository;
+        this.diningZoneRepositoryProvider = diningZoneRepositoryProvider;
+        this.messagingTemplateProvider = messagingTemplateProvider;
+        this.tableSessionServiceProvider = tableSessionServiceProvider;
+    }
 
     /**
      * Lấy danh sách tất cả bàn trong nhà hàng kèm thông tin phân khu (zoneName) và đơn đang mở (currentOrderId).
@@ -205,6 +229,17 @@ public class TableService {
         table.setStatus(targetStatus);
         table.setOccupiedAt(nextOccupiedAt);
         table.setUpdatedAt(now);
+
+        if ("VACANT".equals(targetStatus) && tableSessionServiceProvider != null) {
+            TableSessionService sessionService = tableSessionServiceProvider.getIfAvailable();
+            if (sessionService != null) {
+                try {
+                    sessionService.closeSessionAndRotateQr(tableId);
+                } catch (Exception ex) {
+                    log.warn("Không thể đóng phiên hoặc xoay QR cho bàn {}: {}", tableId, ex.getMessage());
+                }
+            }
+        }
 
         publishTableStatusEventAfterCommit(table, currentOrderId, now);
 
