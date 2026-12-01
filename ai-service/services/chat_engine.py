@@ -553,7 +553,15 @@ class ChatEngine:
                     live_reply = self._generate_live_reply(
                         full_system, user_message, executed_tools, history=history, session_slots=session_slots
                     )
-                    final_text = live_reply or f"Đã ghi nhận yêu cầu hủy đặt bàn {args.get('booking_code')}. Bàn đã được hoàn lại vào hệ thống ạ."
+                    if live_reply:
+                        final_text = live_reply
+                    elif tool_result.get("status") == "success":
+                        final_text = f"Đã ghi nhận yêu cầu hủy đặt bàn {args.get('booking_code')}. Bàn đã được hoàn lại vào hệ thống ạ."
+                    else:
+                        final_text = tool_result.get("message") or (
+                            f"Dạ hiện chưa thể hủy đặt bàn {args.get('booking_code')} ạ. "
+                            "Bạn vui lòng kiểm tra lại mã đặt bàn và số điện thoại giúp mình nhé!"
+                        )
                     yield {"event": "text", "data": final_text}
                     break
             else:

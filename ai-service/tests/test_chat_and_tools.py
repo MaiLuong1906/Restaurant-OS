@@ -195,3 +195,23 @@ def test_single_turn_booking_without_table_id_asks_for_table_selection():
     assert "booking_card" not in event_names, "Không được phát booking_card khi khách chưa chọn bàn"
     full_text = "\n".join(e["data"] for e in events if e["event"] == "text")
     assert "bàn trống" in full_text.lower() or "chọn bàn" in full_text.lower()
+
+
+def test_cancel_booking_failure_does_not_claim_success():
+    class FailingCancelAdapter(MockBackendAdapter):
+        def cancel_booking(self, booking_code: str, phone: str, idempotency_key=None):
+            return {
+                "is_mock": False,
+                "status": "failed",
+                "message": "Số điện thoại không khớp với thông tin đặt bàn",
+            }
+
+    executor = ToolExecutor(adapter=FailingCancelAdapter())
+    engine = ChatEngine(tool_executor=executor, force_mock_llm=True)
+    session_id = str(uuid.uuid4())
+
+    events = list(engine.process_chat_stream(session_id, "Hủy bàn mã PC-999 giúp mình SĐT 0900000000"))
+    text_chunks = [e["data"] for e in events if e["event"] == "text"]
+    combined = " ".join(text_chunks)
+    assert "không khớp" in combined
+    assert "đã hoàn lại" not in combined.lower()

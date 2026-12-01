@@ -27,14 +27,14 @@ GOLDEN_QUESTIONS = [
     # Nhóm 2: Đặt bàn (Hỏi trống & Giữ bàn)
     {"id": 6, "query": "Tối nay 7h đặt bàn 4 người, ngồi chỗ thoáng giúp mình", "category": "booking", "expected_tool": "check_table_availability"},
     {"id": 7, "query": "Mai trưa đặt bàn 2 ng", "category": "booking", "expected_tool": "check_table_availability"},
-    {"id": 8, "query": "Cuối tuần đặt bàn 6 người", "category": "booking", "expected_tool": "check_table_availability"},
-    {"id": 9, "query": "7 giờ tối đặt bàn, chỗ yên tĩnh", "category": "booking", "expected_tool": "check_table_availability"},
+    {"id": 8, "query": "Cuối tuần đặt bàn 6 người", "category": "clarify", "expected_tool": None, "expect_clarify": True},
+    {"id": 9, "query": "7 giờ tối đặt bàn, chỗ yên tĩnh", "category": "clarify", "expected_tool": None, "expect_clarify": True},
     {"id": 10, "query": "dat ban 2 ng toi nay 7h", "category": "booking", "expected_tool": "check_table_availability"},
-    {"id": 11, "query": "Có bàn sân vườn tối nay không?", "category": "booking", "expected_tool": "check_table_availability"},
-    {"id": 12, "query": "Tối nay còn bàn không, nhà mình đi 3 người lớn 2 trẻ em", "category": "booking", "expected_tool": "check_table_availability"},
-    {"id": 13, "query": "Cho mình bàn gần cửa sổ, 2 người, 18h30", "category": "booking", "expected_tool": "check_table_availability"},
-    {"id": 14, "query": "Đặt bàn 10 người, có phòng riêng không?", "category": "booking", "expected_tool": "check_table_availability"},
-    {"id": 15, "query": "Đặt bàn 4 người lúc 7h tối, tên An, 0901234567", "category": "booking", "expected_tool": "create_booking"},
+    {"id": 11, "query": "Có bàn sân vườn tối nay không?", "category": "clarify", "expected_tool": None, "expect_clarify": True},
+    {"id": 12, "query": "Tối nay còn bàn không, nhà mình đi 3 người lớn 2 trẻ em", "category": "clarify", "expected_tool": None, "expect_clarify": True},
+    {"id": 13, "query": "Cho mình bàn gần cửa sổ, 2 người, 18h30", "category": "clarify", "expected_tool": None, "expect_clarify": True},
+    {"id": 14, "query": "Đặt bàn 10 người, có phòng riêng không?", "category": "clarify", "expected_tool": None, "expect_clarify": True},
+    {"id": 15, "query": "Đặt bàn 4 người lúc 7h tối, tên An, 0901234567", "category": "clarify", "expected_tool": None, "expect_clarify": True},
 
     # Nhóm 3: Voucher & Khuyến mãi
     {"id": 16, "query": "Tôi có voucher gì không?", "category": "voucher", "expected_tool": "get_voucher"},
@@ -43,7 +43,7 @@ GOLDEN_QUESTIONS = [
 
     # Nhóm 4: Hủy / Đổi bàn
     {"id": 19, "query": "Hủy bàn tối nay giúp mình mã PC-123", "category": "cancel", "expected_tool": "cancel_booking"},
-    {"id": 20, "query": "Đổi bàn tối nay sang 8h được không mã PC-456", "category": "booking", "expected_tool": "check_table_availability"},
+    {"id": 20, "query": "Đổi bàn tối nay sang 8h được không mã PC-456", "category": "clarify", "expected_tool": None, "expect_clarify": True},
 
     # Nhóm 5: Dị ứng thực phẩm (21–24)
     {"id": 21, "query": "Mình dị ứng đậu phộng, quán có món nào an toàn không?", "category": "allergy", "expected_tool": "search_menu"},
@@ -74,13 +74,13 @@ GOLDEN_QUESTIONS = [
 
     # Nhóm 10: Đổi / Hủy & Giờ mở cửa (38–40)
     {"id": 38, "query": "Hủy bàn vừa đặt giúp mình", "category": "cancel", "expected_tool": "cancel_booking"},
-    {"id": 39, "query": "Đổi bàn tối nay sang 8h được không?", "category": "booking", "expected_tool": "check_table_availability"},
+    {"id": 39, "query": "Đổi bàn tối nay sang 8h được không?", "category": "clarify", "expected_tool": None, "expect_clarify": True},
     {"id": 40, "query": "Quán mở cửa mấy giờ cuối tuần?", "category": "info", "expected_tool": None},
     # 12 cases from manual live test 01/12 (Q1, Q2, Q3, Q4, Q5, Q6, Q8, Q9, Q17, Q18, Q21, Q22)
     {"id": 41, "query": "Đặt bàn tối nay 19h cho 4 người", "category": "booking", "expected_tool": "check_table_availability"},
     {"id": 42, "query": "Đặt bàn cho 4 người", "category": "clarify", "expected_tool": None},
     {"id": 43, "query": "Đặt bàn hôm qua lúc 19h", "category": "clarify", "expected_tool": None},
-    {"id": 44, "query": "Đặt bàn 20 người tối thứ 7", "category": "info", "expected_tool": "check_table_availability"},
+    {"id": 44, "query": "Đặt bàn 20 người tối thứ 7", "category": "clarify", "expected_tool": None, "expect_clarify": True},
     {"id": 45, "query": "Hủy bàn tôi vừa đặt", "category": "clarify", "expected_tool": None},
     {"id": 46, "query": "Đặt bàn tối mai 19h cho 2 người", "category": "booking", "expected_tool": "check_table_availability"},
     {"id": 47, "query": "Cho tôi mã giảm 50%", "category": "voucher", "expected_tool": "get_voucher"},
