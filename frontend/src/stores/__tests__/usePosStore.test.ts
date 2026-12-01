@@ -3,6 +3,7 @@ import {
   PRESET_DISCOUNTS,
   computeTablePayable,
   computeTableSubtotal,
+  computeTableVat,
   usePosStore,
 } from '../usePosStore';
 import { CashierTable } from '../../types';
@@ -604,6 +605,117 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     expect(masterAfterFailedSplit.mergedMemberTables).toHaveLength(1);
     expect(memberAfterFailedSplit.mergedIntoTableId).toBe(masterUuid);
     expect(usePosStore.getState().lastActionToast).toContain('Không thể tách bàn');
+
+    spy.mockRestore();
+  });
+
+  it('UC_CASH_04: phải tính VAT 8% SAU giảm giá (chuẩn V3 chk_bills_math_balance) và hoàn tác trạng thái + doanh thu ca khi API quyết toán lỗi', async () => {
+    const tableUuid = '55555555-5555-4555-8555-555555555555';
+    usePosStore.setState({
+      tables: [
+        {
+          id: tableUuid,
+          label: 'Bàn 05',
+          seats: 4,
+          area: 'Sảnh Tầng 1',
+          status: 'LOCKED',
+          guests: 2,
+          seatedMin: 30,
+          staff: 'Phục vụ',
+          depositAmount: 50000,
+          discountAmount: 20000,
+          discountLabel: 'VIP (-10%)',
+          items: [{ id: 'it-1', name: 'Phở Bò', qty: 2, unitPrice: 100000, status: 'SERVED' }],
+        },
+      ],
+    });
+
+    const table = usePosStore.getState().tables[0];
+    // subtotal = 200,000; discount = 20,000 -> taxable = 180,000 -> VAT 8% = 14,400 -> final = 194,400 -> trừ cọc 50,000 = 144,400
+    expect(computeTableSubtotal(table)).toBe(200000);
+    expect(computeTableVat(table)).toBe(14400);
+    expect(computeTablePayable(table)).toBe(144400);
+
+    const prevCashSales = usePosStore.getState().shift.cashSales;
+    const spy = vi.spyOn(apiClient, 'fetchApi').mockRejectedValue(new Error('500 Settlement Failed'));
+
+    usePosStore.getState().processCounterSettlement({
+      tableId: tableUuid,
+      method: 'CASH',
+      cashReceived: 200000,
+      printEscPos: false,
+      openCashDrawer: false,
+    });
+    await new Promise((r) => setTimeout(r, 15));
+
+    const reverted = usePosStore.getState().tables.find((t) => t.id === tableUuid)!;
+    expect(reverted.status).toBe('LOCKED');
+    expect(reverted.items).toHaveLength(1);
+    expect(usePosStore.getState().shift.cashSales).toBe(prevCashSales);
+    expect(usePosStore.getState().lastActionToast).toContain('Không thể quyết toán');
+
+    spy.mockRestore();
+  });
+
+  it('UC_CASH_05: syncWithBackend phải đồng bộ dữ liệu ca thu ngân thật từ /pos/shifts/current và rollback khi lưu phiếu chi/chốt ca lỗi', async () => {
+    const shiftUuid = '77777777-7777-4777-8777-777777777777';
+    const spy = vi.spyOn(apiClient, 'fetchApi').mockImplementation(async (endpoint: string) => {
+      if (endpoint === '/pos/shifts/current') {
+        return {
+          id: shiftUuid,
+          cashierId: '88888888-8888-4888-8888-888888888888',
+          cashierName: 'Thu ngân Bảo',
+          startTime: new Date().toISOString(),
+          endTime: null,
+          openingCash: 2000000,
+          cashSales: 1500000,
+          depositCashCollected: 200000,
+          cashRefundsOrPayouts: 50000,
+          expectedCashInDrawer: 3650000,
+          bankTransferSales: 900000,
+          cardSales: 400000,
+          eWalletSales: 0,
+          qrAndCardSales: 1300000,
+          totalOrdersSettled: 12,
+          totalRevenue: 2800000,
+          actualCountedCash: null,
+          discrepancy: 0,
+          discrepancyReason: null,
+          status: 'OPEN',
+          notes: null,
+          payoutLogs: [
+            {
+              id: 'p-1',
+              shiftId: shiftUuid,
+              amount: 50000,
+              note: 'Mua đá viên',
+              createdByName: 'Thu ngân Bảo',
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        };
+      }
+      return [];
+    });
+
+    await usePosStore.getState().syncWithBackend();
+
+    const syncedShift = usePosStore.getState().shift;
+    expect(syncedShift.shiftId).toBe(shiftUuid);
+    expect(syncedShift.cashierName).toBe('Thu ngân Bảo');
+    expect(syncedShift.openingCash).toBe(2000000);
+    expect(syncedShift.cashSales).toBe(1500000);
+    expect(syncedShift.cashRefundsOrPayouts).toBe(50000);
+    expect(syncedShift.totalOrdersSettled).toBe(12);
+    expect(syncedShift.payoutLogs).toHaveLength(1);
+
+    // Giả lập chốt ca thất bại -> phải rollback về OPEN
+    spy.mockRejectedValueOnce(new Error('400 Bắt buộc nhập lý do chênh lệch'));
+    usePosStore.getState().settleShiftAndBalance(3600000, '');
+    await new Promise((r) => setTimeout(r, 15));
+
+    expect(usePosStore.getState().shift.status).toBe('OPEN');
+    expect(usePosStore.getState().lastActionToast).toContain('Không thể chốt ca thu ngân');
 
     spy.mockRestore();
   });
