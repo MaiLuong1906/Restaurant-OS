@@ -6,8 +6,9 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
-import lombok.Data;
+import lombok.Getter;
 import lombok.NoArgsConstructor;
+import lombok.Setter;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -18,7 +19,8 @@ import java.util.UUID;
  */
 @Entity
 @Table(name = "order_tables")
-@Data
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
@@ -42,5 +44,6 @@ public class OrderTableEntity {
     private Boolean isActive = true;
 
     @Column(name = "merged_at", nullable = false)
-    private Instant mergedAt;
+    @Builder.Default
+    private Instant mergedAt = Instant.now();
 }

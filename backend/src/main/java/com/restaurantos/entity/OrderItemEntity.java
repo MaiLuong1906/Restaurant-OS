@@ -76,6 +76,12 @@ public class OrderItemEntity {
     @Column(name = "served_at")
     private Instant servedAt;
 
+    @Column(name = "source_table_id")
+    private UUID sourceTableId;
+
+    @Column(name = "source_order_id")
+    private UUID sourceOrderId;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 

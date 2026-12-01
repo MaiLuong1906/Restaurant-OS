@@ -1,6 +1,8 @@
 package com.restaurantos.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 
 import java.time.Instant;
 import java.util.List;
@@ -66,8 +68,28 @@ public final class OrderDtos {
             Instant createdAt,
             Instant slaDeadline,
             Instant updatedAt,
-            String imageUrl
+            String imageUrl,
+            UUID sourceTableId
     ) {
+        public OrderItemResponse(
+                UUID id,
+                UUID dishId,
+                String dishNameSnapshot,
+                UUID portionId,
+                String portionNameSnapshot,
+                int quantity,
+                Long unitPrice,
+                String status,
+                String notes,
+                String allergyNote,
+                Instant createdAt,
+                Instant slaDeadline,
+                Instant updatedAt,
+                String imageUrl
+        ) {
+            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, imageUrl, null);
+        }
+
         public OrderItemResponse(
                 UUID id,
                 UUID dishId,
@@ -83,7 +105,7 @@ public final class OrderDtos {
                 Instant slaDeadline,
                 Instant updatedAt
         ) {
-            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, null);
+            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, null, null);
         }
     }
 
@@ -102,14 +124,18 @@ public final class OrderDtos {
     ) {}
 
     public record MergeTablesRequest(
-            List<UUID> sourceTableIds,
+            @NotEmpty(message = "Danh sách bàn cần gộp (sourceTableIds) không được để trống")
+            List<@NotNull(message = "ID bàn cần gộp không được để trống") UUID> sourceTableIds,
+            @NotNull(message = "Bàn chính (targetTableId) không được để trống")
             UUID targetTableId,
             String idempotencyKey
     ) {}
 
     public record SplitMergedTablesRequest(
+            @NotNull(message = "Bàn chính (masterTableId) không được để trống")
             UUID masterTableId,
-            List<UUID> memberTableIds,
+            @NotEmpty(message = "Danh sách bàn cần tách (memberTableIds) không được để trống")
+            List<@NotNull(message = "ID bàn cần tách không được để trống") UUID> memberTableIds,
             String idempotencyKey
     ) {}
 

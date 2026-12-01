@@ -94,6 +94,10 @@ public class GlobalExceptionHandler {
             msg = "Email đã tồn tại trong hệ thống";
         } else if (ex.getMessage() != null && ex.getMessage().contains("employee_code")) {
             msg = "Mã nhân viên đã tồn tại trong hệ thống";
+        } else if (detail != null && (detail.contains("uq_active_table_assignment") || detail.contains("uq_order_table_pair"))) {
+            msg = "Xung đột thao tác gộp/tách bàn đồng thời. Vui lòng tải lại sơ đồ bàn và thử lại.";
+        } else if (detail != null && detail.contains("uq_pos_table_operations_idempotency_key")) {
+            msg = "Khóa chống trùng lặp (idempotencyKey) đang được xử lý hoặc đã sử dụng cho thao tác khác.";
         }
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(ApiResponse.error("CONFLICT", msg, detail));
