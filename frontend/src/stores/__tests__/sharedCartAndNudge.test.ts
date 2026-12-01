@@ -159,6 +159,53 @@ describe('useCartStore - Giỏ Hàng Nhóm, Table Session & Customer Nudge', () 
     );
   });
 
+  it('setNotes & setTableAllergyNote đồng bộ ghi chú chung và cảnh báo dị ứng cả bàn realtime', () => {
+    useCartStore.setState({ isSharedCartConnected: true });
+    const spy = vi
+      .spyOn(customerMenuService, 'applySharedCartAction')
+      .mockResolvedValue({
+        tableId: '00000000-0000-0000-0000-000000000004',
+        items: [],
+        totalAmount: 0,
+        isSubmitLocked: false,
+        version: 2,
+      });
+
+    useCartStore.getState().setNotes('Mang nước lên trước', true);
+    useCartStore.getState().setTableAllergyNote('Dị ứng lạc', true);
+
+    expect(spy).toHaveBeenCalledWith(
+      '00000000-0000-0000-0000-000000000004',
+      expect.objectContaining({
+        action: 'UPDATE_CUSTOMER_NOTES',
+        customerNotes: 'Mang nước lên trước',
+      })
+    );
+    expect(spy).toHaveBeenCalledWith(
+      '00000000-0000-0000-0000-000000000004',
+      expect.objectContaining({
+        action: 'UPDATE_ALLERGY_NOTE',
+        tableAllergyNote: 'Dị ứng lạc',
+      })
+    );
+  });
+
+  it('applyRemoteCartSnapshot đồng bộ customerNotes & tableAllergyNote từ thành viên khác', () => {
+    useCartStore.getState().applyRemoteCartSnapshot({
+      tableId: '00000000-0000-0000-0000-000000000004',
+      items: [],
+      totalAmount: 0,
+      isSubmitLocked: false,
+      version: 5,
+      customerNotes: 'Ít cay cho trẻ em',
+      tableAllergyNote: 'Không hải sản',
+    });
+
+    const state = useCartStore.getState();
+    expect(state.customerNotes).toBe('Ít cay cho trẻ em');
+    expect(state.tableAllergyNote).toBe('Không hải sản');
+  });
+
   it('AC-08: recordItemNudge cập nhật số lần nhắc và thời gian nhắc gần nhất cho đúng món', () => {
     useCartStore.setState({
       placedBatches: [

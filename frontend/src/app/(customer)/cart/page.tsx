@@ -649,6 +649,7 @@ export default function CustomerCartPage() {
             type="text"
             value={tableAllergyNote}
             onChange={(e) => setTableAllergyNote(e.target.value)}
+            onBlur={(e) => setTableAllergyNote(e.target.value, true)}
             placeholder="VD: Dị ứng đậu phộng/lạc, hải sản, không ăn cay, kiêng mì chính..."
             className="w-full rounded-lg bg-[#f5ecea] p-2.5 text-xs text-[#1e1b1a] placeholder:text-[#615e5b] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#ba1a1a]"
           />
@@ -672,6 +673,7 @@ export default function CustomerCartPage() {
             rows={2}
             value={customerNotes}
             onChange={(e) => setNotes(e.target.value)}
+            onBlur={(e) => setNotes(e.target.value, true)}
             placeholder="VD: Mang đồ uống lên trước giúp em, làm ít cay cho trẻ nhỏ..."
             className="w-full resize-none rounded-lg bg-[#f5ecea] p-2.5 text-xs text-[#1e1b1a] placeholder:text-[#615e5b] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#9a401c]"
           />
@@ -699,7 +701,7 @@ export default function CustomerCartPage() {
                 <button
                   key={chip.label}
                   type="button"
-                  onClick={() => setNotes(chip.value)}
+                  onClick={() => setNotes(chip.value, true)}
                   className="shrink-0 flex items-center gap-1.5 rounded-full bg-[#f5ecea] hover:bg-[#efe6e4] px-3 py-1 text-[11px] font-medium text-[#56423c] transition-colors"
                 >
                   <ChipIcon className="h-3 w-3 text-[#9a401c]" />

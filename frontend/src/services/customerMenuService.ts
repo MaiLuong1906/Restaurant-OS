@@ -131,12 +131,17 @@ export interface SharedTableCartDto {
   submitLockedBy?: string | null;
   submitLockExpiresAt?: string | null;
   version: number;
+  customerNotes?: string | null;
+  tableAllergyNote?: string | null;
+  lastSubmittedOrderId?: string | null;
 }
 
 export type SharedCartActionType =
   | 'ADD_ITEM'
   | 'UPDATE_QTY'
   | 'UPDATE_NOTE'
+  | 'UPDATE_CUSTOMER_NOTES'
+  | 'UPDATE_ALLERGY_NOTE'
   | 'REMOVE_ITEM'
   | 'LOCK_SUBMIT'
   | 'UNLOCK_SUBMIT'
@@ -148,6 +153,8 @@ export interface SharedCartActionRequest {
   item?: SharedCartItemDto | null;
   delta?: number | null;
   notes?: string | null;
+  customerNotes?: string | null;
+  tableAllergyNote?: string | null;
   deviceId?: string | null;
   actorName?: string | null;
   idempotencyKey?: string | null;

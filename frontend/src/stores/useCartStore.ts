@@ -126,6 +126,10 @@ let activeTableSubscription: StompSubscription | null = null;
 let activeSubscribedTableId: string | null = null;
 let activeVisibilityHandler: (() => void) | null = null;
 let activeOrderSubmittedCallback: ((orderId: string) => void) | null = null;
+let notesSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let allergySyncTimer: ReturnType<typeof setTimeout> | null = null;
+let suppressRemoteNotesUntil = 0;
+let suppressRemoteAllergyUntil = 0;
 
 interface TableSessionPayload {
   isHost: boolean;
@@ -189,8 +193,8 @@ interface CartState {
   removeItem: (lineIdOrDishId: string) => void;
   updateQuantity: (lineIdOrDishId: string, delta: number) => void;
   updateItemNote: (lineIdOrDishId: string, note: string) => void;
-  setNotes: (notes: string) => void;
-  setTableAllergyNote: (note: string) => void;
+  setNotes: (notes: string, immediate?: boolean) => void;
+  setTableAllergyNote: (note: string, immediate?: boolean) => void;
   getOrGenerateIdempotencyKey: () => string;
   setHasMemberPromo: (enabled: boolean) => void;
   recordPayment: (method: CustomerPaymentMethod, total: number) => void;
@@ -570,9 +574,63 @@ export const useCartStore = create<CartState>()(
         }
       },
 
-      setNotes: (notes) => set({ customerNotes: notes }),
+      setNotes: (notes, immediate = false) => {
+        const prevState = get();
+        set({ customerNotes: notes });
+        if (!prevState.isSharedCartConnected || !prevState.tableId) return;
 
-      setTableAllergyNote: (note) => set({ tableAllergyNote: note }),
+        suppressRemoteNotesUntil = immediate ? 0 : Date.now() + 500;
+        if (notesSyncTimer) {
+          clearTimeout(notesSyncTimer);
+          notesSyncTimer = null;
+        }
+        const push = () => {
+          notesSyncTimer = null;
+          const latest = get();
+          if (!latest.isSharedCartConnected || !latest.tableId) return;
+          publishSharedCartAction(latest.tableId, true, {
+            action: 'UPDATE_CUSTOMER_NOTES',
+            customerNotes: latest.customerNotes,
+            deviceId: latest.deviceId,
+            actorName: latest.actorName,
+            idempotencyKey: generateIdempotencyKey(),
+          });
+        };
+        if (immediate) {
+          push();
+        } else {
+          notesSyncTimer = setTimeout(push, 250);
+        }
+      },
+
+      setTableAllergyNote: (note, immediate = false) => {
+        const prevState = get();
+        set({ tableAllergyNote: note });
+        if (!prevState.isSharedCartConnected || !prevState.tableId) return;
+
+        suppressRemoteAllergyUntil = immediate ? 0 : Date.now() + 500;
+        if (allergySyncTimer) {
+          clearTimeout(allergySyncTimer);
+          allergySyncTimer = null;
+        }
+        const push = () => {
+          allergySyncTimer = null;
+          const latest = get();
+          if (!latest.isSharedCartConnected || !latest.tableId) return;
+          publishSharedCartAction(latest.tableId, true, {
+            action: 'UPDATE_ALLERGY_NOTE',
+            tableAllergyNote: latest.tableAllergyNote,
+            deviceId: latest.deviceId,
+            actorName: latest.actorName,
+            idempotencyKey: generateIdempotencyKey(),
+          });
+        };
+        if (immediate) {
+          push();
+        } else {
+          allergySyncTimer = setTimeout(push, 250);
+        }
+      },
 
       getOrGenerateIdempotencyKey: () => {
         const state = get();
@@ -621,19 +679,37 @@ export const useCartStore = create<CartState>()(
         }),
 
       applyRemoteCartSnapshot: (snapshot) => {
+        const nowMs = Date.now();
         set((state) => {
           const mappedItems = Array.isArray(snapshot.items)
             ? snapshot.items.map((dto) =>
                 mapSharedDtoItemToCartItem(dto, state.items, state.dishImageMap)
               )
             : [];
+          const nextCustomerNotes =
+            snapshot.customerNotes !== undefined &&
+            snapshot.customerNotes !== null &&
+            nowMs >= suppressRemoteNotesUntil
+              ? snapshot.customerNotes
+              : state.customerNotes;
+          const nextAllergyNote =
+            snapshot.tableAllergyNote !== undefined &&
+            snapshot.tableAllergyNote !== null &&
+            nowMs >= suppressRemoteAllergyUntil
+              ? snapshot.tableAllergyNote
+              : state.tableAllergyNote;
+
           return {
             items: mappedItems,
+            customerNotes: nextCustomerNotes,
+            tableAllergyNote: nextAllergyNote,
             isSubmitLocked: Boolean(snapshot.isSubmitLocked),
             submitLockedBy: snapshot.submitLockedBy ?? null,
             submitLockExpiresAt: snapshot.submitLockExpiresAt ?? null,
             sharedCartVersion: snapshot.version ?? state.sharedCartVersion + 1,
-            lastSyncedAt: Date.now(),
+            lastSubmittedOrderId:
+              snapshot.lastSubmittedOrderId ?? state.lastSubmittedOrderId,
+            lastSyncedAt: nowMs,
           };
         });
       },
@@ -649,9 +725,45 @@ export const useCartStore = create<CartState>()(
             timeoutPromise,
           ]);
           if (snapshot) {
-            // Chỉ ghi đè nếu giỏ nhóm trên server có dữ liệu hoặc đã đồng bộ trước đó
             const state = get();
-            if (snapshot.items.length > 0 || state.lastSyncedAt !== null || snapshot.isSubmitLocked) {
+            const hasSharedNotes = Boolean(
+              (snapshot.customerNotes && snapshot.customerNotes.length > 0) ||
+                (snapshot.tableAllergyNote && snapshot.tableAllergyNote.length > 0)
+            );
+            const hasNewSubmittedOrder = Boolean(
+              snapshot.items.length === 0 &&
+                snapshot.lastSubmittedOrderId &&
+                snapshot.lastSubmittedOrderId !== state.activeOrderId &&
+                state.items.length > 0
+            );
+
+            if (hasNewSubmittedOrder && snapshot.lastSubmittedOrderId) {
+              const submittedOrderId = snapshot.lastSubmittedOrderId;
+              set({
+                items: [],
+                customerNotes: '',
+                tableAllergyNote: '',
+                isSubmitLocked: false,
+                submitLockedBy: null,
+                submitLockExpiresAt: null,
+                activeOrderId: submittedOrderId,
+                lastSubmittedOrderId: submittedOrderId,
+                lastSyncedAt: Date.now(),
+              });
+              customerMenuService
+                .getOrderDetails(submittedOrderId)
+                .then((order) => get().syncOrder(order))
+                .catch(() => {});
+              activeOrderSubmittedCallback?.(submittedOrderId);
+              return snapshot;
+            }
+
+            if (
+              snapshot.items.length > 0 ||
+              hasSharedNotes ||
+              state.lastSyncedAt !== null ||
+              snapshot.isSubmitLocked
+            ) {
               get().applyRemoteCartSnapshot(snapshot);
             } else {
               set({ lastSyncedAt: Date.now() });
@@ -668,11 +780,12 @@ export const useCartStore = create<CartState>()(
         if (!tableId || !tableToken) return;
         activeOrderSubmittedCallback = onOrderSubmitted ?? null;
 
-        // Nếu đã kết nối đúng bàn này rồi -> chỉ cập nhật callback và đồng bộ nhẹ
+        // Nếu đã kết nối đúng bàn này rồi -> cập nhật callback & sync nhẹ từ REST để không lỡ thay đổi mới
         if (
           activeSubscribedTableId === tableId &&
           activeTableStompClient?.active
         ) {
+          get().syncSharedCartFromRest(tableId);
           return;
         }
 
@@ -690,10 +803,20 @@ export const useCartStore = create<CartState>()(
             (message) => {
               try {
                 const payload = JSON.parse(message.body);
-                // AC-05: Xử lý sự kiện cả bàn gửi đơn thành công -> chuyển trang /orders
+                // AC-05: Xử lý sự kiện cả bàn gửi đơn thành công -> xóa sạch giỏ & chuyển trang /orders
                 if (payload?.action === 'ORDER_SUBMITTED' && payload?.orderId) {
+                  if (notesSyncTimer) {
+                    clearTimeout(notesSyncTimer);
+                    notesSyncTimer = null;
+                  }
+                  if (allergySyncTimer) {
+                    clearTimeout(allergySyncTimer);
+                    allergySyncTimer = null;
+                  }
                   set({
                     items: [],
+                    customerNotes: '',
+                    tableAllergyNote: '',
                     isSubmitLocked: false,
                     submitLockedBy: null,
                     submitLockExpiresAt: null,
@@ -701,6 +824,10 @@ export const useCartStore = create<CartState>()(
                     lastSubmittedOrderId: payload.orderId,
                     lastSyncedAt: Date.now(),
                   });
+                  customerMenuService
+                    .getOrderDetails(payload.orderId)
+                    .then((order) => get().syncOrder(order))
+                    .catch(() => {});
                   activeOrderSubmittedCallback?.(payload.orderId);
                   return;
                 }
@@ -758,6 +885,16 @@ export const useCartStore = create<CartState>()(
           document.removeEventListener('visibilitychange', activeVisibilityHandler);
           activeVisibilityHandler = null;
         }
+        if (notesSyncTimer) {
+          clearTimeout(notesSyncTimer);
+          notesSyncTimer = null;
+        }
+        if (allergySyncTimer) {
+          clearTimeout(allergySyncTimer);
+          allergySyncTimer = null;
+        }
+        suppressRemoteNotesUntil = 0;
+        suppressRemoteAllergyUntil = 0;
         activeTableSubscription?.unsubscribe();
         activeTableSubscription = null;
         if (activeTableStompClient?.active) {
