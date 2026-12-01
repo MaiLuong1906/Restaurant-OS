@@ -28,7 +28,7 @@ public class StockAuditSessionEntity {
     private LocalDate sessionDate;
 
     @Column(name = "shift_type", nullable = false, length = 30)
-    private String shiftType; // 'ADHOC'
+    private String shiftType; // 'END_OF_DAY' cho kiểm kê cuối ca; 'ADHOC' dùng cho kiểm lẻ
 
     @Column(name = "audited_by", nullable = false)
     private UUID auditedBy;
