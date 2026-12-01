@@ -1,6 +1,6 @@
 import type { OrderItemStatus } from '@/types';
 
-/** Ngưỡng SLA tối thiểu (15 phút = 900 giây) trước khi khách được nhắc bếp (AC-07) */
+/** Ngưỡng SLA mặc định (15 phút = 900 giây) khi món không có slaDeadline riêng (AC-07) */
 export const NUDGE_SLA_THRESHOLD_SECONDS = 900;
 
 /** Thời gian khóa chống spam (5 phút = 300 giây) sau mỗi lần nhắc bếp (AC-08) */
@@ -21,6 +21,7 @@ export interface NudgeEligibilityResult {
 export interface NudgeableItemInput {
   status: OrderItemStatus | string;
   createdAt?: string | null;
+  slaDeadline?: string | null;
   lastNudgedAt?: string | null;
   nudgeCount?: number | null;
 }
@@ -38,7 +39,8 @@ export function formatCooldownTimer(totalSeconds: number): string {
 /**
  * Tính toán điều kiện được phép bấm "Nhắc bếp" (Customer Nudge) bám sát AC-07 & AC-08:
  * - Chỉ áp dụng cho món ở trạng thái WAITING.
- * - Thời gian chờ từ createdAt >= 15 phút (900s).
+ * - Ưu tiên mốc SLA linh hoạt theo từng món (item.slaDeadline: VD đồ uống 5p, khai vị 10p, món chính 15p, lẩu 20p).
+ * - Fallback về createdAt + 15 phút nếu không có slaDeadline.
  * - Cách lần nhắc gần nhất (lastNudgedAt) >= 5 phút (300s).
  */
 export function getNudgeEligibility(
@@ -64,9 +66,27 @@ export function getNudgeEligibility(
     : 0;
   const waitingMinutes = Math.floor(waitingSeconds / 60);
 
-  // AC-07: Chưa đủ 15 phút -> mờ nút
-  if (waitingSeconds < NUDGE_SLA_THRESHOLD_SECONDS) {
-    const secondsUntilSla = NUDGE_SLA_THRESHOLD_SECONDS - waitingSeconds;
+  const explicitDeadlineMs = item.slaDeadline
+    ? new Date(item.slaDeadline).getTime()
+    : NaN;
+  const hasExplicitSla = Number.isFinite(explicitDeadlineMs);
+  const effectiveDeadlineMs = hasExplicitSla
+    ? explicitDeadlineMs
+    : Number.isFinite(createdMs)
+    ? createdMs + NUDGE_SLA_THRESHOLD_SECONDS * 1000
+    : nowMs + NUDGE_SLA_THRESHOLD_SECONDS * 1000;
+
+  // AC-07: Chưa đạt mốc SLA chế biến của món -> mờ nút
+  if (nowMs < effectiveDeadlineMs) {
+    const secondsUntilSla = Math.max(1, Math.ceil((effectiveDeadlineMs - nowMs) / 1000));
+    const expectedPrepMin =
+      hasExplicitSla && Number.isFinite(createdMs)
+        ? Math.max(1, Math.round((effectiveDeadlineMs - createdMs) / 60_000))
+        : null;
+    const label = expectedPrepMin
+      ? `Bếp đang chế biến đúng giờ (~${expectedPrepMin}p)`
+      : 'Bếp đang chế biến đúng giờ (~10-15p)';
+
     return {
       canNudge: false,
       reason: 'BEFORE_SLA',
@@ -74,7 +94,7 @@ export function getNudgeEligibility(
       waitingMinutes,
       secondsUntilSla,
       cooldownSecondsLeft: 0,
-      label: 'Bếp đang chế biến đúng giờ (~10-15p)',
+      label,
     };
   }
 

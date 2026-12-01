@@ -155,6 +155,7 @@ export function syncOrderResponseToBatches(
         etaText: getEtaText(frontendStatus, item.slaDeadline),
         expedited: Boolean(item.isExpedited),
         createdAt: item.createdAt,
+        slaDeadline: item.slaDeadline ?? null,
         nudgeCount: item.nudgeCount ?? 0,
         lastNudgedAt: item.lastNudgedAt ?? null,
       };

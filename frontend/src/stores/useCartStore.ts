@@ -357,7 +357,7 @@ export const useCartStore = create<CartState>()(
             : state.actorName || 'Thành viên',
         })),
 
-      setActorName: (name) => set({ actorName: name.trim() || 'Khách bàn' }),
+      setActorName: (name) => set({ actorName: name.trim() || 'Khách' }),
 
       setActiveOrderId: (activeOrderId) => set({ activeOrderId }),
 
@@ -543,12 +543,31 @@ export const useCartStore = create<CartState>()(
       },
 
       updateItemNote: (lineIdOrDishId, note) => {
+        const prevState = get();
+        const targetItem = prevState.items.find((it) =>
+          matchesTargetLine(it, lineIdOrDishId)
+        );
+        const resolvedKey = targetItem
+          ? getCartLineId(targetItem.dish.id, targetItem.selectedModifiers)
+          : lineIdOrDishId;
+
         set((state) => ({
           currentIdempotencyKey: null,
           items: state.items.map((item) =>
             matchesTargetLine(item, lineIdOrDishId) ? { ...item, note } : item
           ),
         }));
+
+        if (prevState.isSharedCartConnected && prevState.tableId) {
+          publishSharedCartAction(prevState.tableId, true, {
+            action: 'UPDATE_NOTE',
+            itemKey: resolvedKey,
+            notes: note,
+            deviceId: prevState.deviceId,
+            actorName: prevState.actorName,
+            idempotencyKey: generateIdempotencyKey(),
+          });
+        }
       },
 
       setNotes: (notes) => set({ customerNotes: notes }),

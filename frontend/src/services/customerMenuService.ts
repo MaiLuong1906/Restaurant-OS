@@ -90,6 +90,7 @@ export interface TableSessionStatusResponse {
   isHost: boolean;
   sessionPin?: string | null;
   requiresPin: boolean;
+  lockoutSecondsLeft?: number;
 }
 
 export interface JoinTableSessionRequest {
@@ -103,6 +104,7 @@ export interface JoinTableSessionResponse {
   tableId: string;
   tableNumber: string;
   sessionToken: string;
+  assignedName?: string | null;
   message: string;
 }
 
@@ -134,6 +136,7 @@ export interface SharedTableCartDto {
 export type SharedCartActionType =
   | 'ADD_ITEM'
   | 'UPDATE_QTY'
+  | 'UPDATE_NOTE'
   | 'REMOVE_ITEM'
   | 'LOCK_SUBMIT'
   | 'UNLOCK_SUBMIT'
@@ -144,6 +147,7 @@ export interface SharedCartActionRequest {
   itemKey?: string | null;
   item?: SharedCartItemDto | null;
   delta?: number | null;
+  notes?: string | null;
   deviceId?: string | null;
   actorName?: string | null;
   idempotencyKey?: string | null;

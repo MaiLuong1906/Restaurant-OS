@@ -28,15 +28,24 @@ function TableQrEntryContent() {
   const router = useRouter();
   const setTable = useCartStore((state) => state.setTable);
   const setTableSession = useCartStore((state) => state.setTableSession);
+  const setActorName = useCartStore((state) => state.setActorName);
   const syncOrder = useCartStore((state) => state.syncOrder);
   const deviceId = useCartStore((state) => state.deviceId);
+  const savedActorName = useCartStore((state) => state.actorName);
 
   const [tableInfo, setTableInfo] = useState<TableInfoDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [countdown, setCountdown] = useState(3);
   const [requiresPinModal, setRequiresPinModal] = useState(false);
+  const [pinLockoutSeconds, setPinLockoutSeconds] = useState(0);
   const [hostPin, setHostPin] = useState<string | null>(null);
+  const [hostDisplayName, setHostDisplayName] = useState(
+    savedActorName && savedActorName !== 'Chủ bàn' && savedActorName !== 'Khách'
+      ? savedActorName
+      : ''
+  );
+  const [isEditingHostName, setIsEditingHostName] = useState(false);
 
   // 3D Tilt calculation strictly limited to ±8 degrees (Performance Budget: Rule 04)
   const cardRef = useRef<HTMLDivElement>(null);
@@ -105,12 +114,14 @@ function TableQrEntryContent() {
               if (isMounted && sessionStatus) {
                 if (sessionStatus.isHost) {
                   setHostPin(sessionStatus.sessionPin ?? null);
+                  setPinLockoutSeconds(0);
                   setTableSession({
                     isHost: true,
                     sessionPin: sessionStatus.sessionPin ?? null,
                     pinVerified: true,
                   });
                 } else if (sessionStatus.requiresPin) {
+                  setPinLockoutSeconds(sessionStatus.lockoutSecondsLeft ?? 0);
                   setTableSession({
                     isHost: false,
                     sessionPin: null,
@@ -160,22 +171,28 @@ function TableQrEntryContent() {
     };
   }, [tableId, token, deviceId, setTable, setTableSession, syncOrder]);
 
-  // Auto redirect countdown: tạm dừng nếu thành viên thứ 2 cần nhập PIN 4 số
+  const enterMenuAsHost = () => {
+    setActorName(hostDisplayName.trim() || 'Chủ bàn');
+    router.push('/menu');
+  };
+
+  // Auto redirect countdown: tạm dừng nếu thành viên thứ 2 cần nhập PIN hoặc Host đang nhập tên
   useEffect(() => {
-    if (!loading && !error && tableInfo && !requiresPinModal) {
+    if (!loading && !error && tableInfo && !requiresPinModal && !isEditingHostName) {
       const interval = setInterval(() => {
         setCountdown((prev) => (prev > 0 ? prev - 1 : 0));
       }, 1000);
       return () => clearInterval(interval);
     }
-  }, [loading, error, tableInfo, requiresPinModal]);
+  }, [loading, error, tableInfo, requiresPinModal, isEditingHostName]);
 
   // Navigate cleanly in an effect when countdown reaches 0
   useEffect(() => {
-    if (!loading && !error && tableInfo && !requiresPinModal && countdown === 0) {
+    if (!loading && !error && tableInfo && !requiresPinModal && !isEditingHostName && countdown === 0) {
+      setActorName(hostDisplayName.trim() || 'Chủ bàn');
       router.push('/menu');
     }
-  }, [loading, error, tableInfo, requiresPinModal, countdown, router]);
+  }, [loading, error, tableInfo, requiresPinModal, isEditingHostName, countdown, hostDisplayName, setActorName, router]);
 
   return (
     <div className="min-h-screen bg-[#fff8f6] text-[#1e1b1a] flex flex-col items-center justify-center p-6 text-center select-none">
@@ -267,28 +284,53 @@ function TableQrEntryContent() {
             </div>
 
             {hostPin && (
-              <div className="mb-4 w-full rounded-2xl bg-amber-50 border border-amber-300/80 px-4 py-3 text-center">
-                <p className="flex items-center justify-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-800">
-                  <KeyRound className="h-3.5 w-3.5 text-amber-600" />
-                  <span>Bạn là Chủ Bàn · Mã mời nhóm</span>
-                </p>
-                <p className="ops-nums mt-1 font-display text-2xl font-extrabold tracking-[0.25em] text-[#9a401c]">
-                  {hostPin}
-                </p>
-                <p className="mt-0.5 text-[11px] text-amber-700">
-                  Chia sẻ 4 số này để bạn bè cùng bàn tham gia giỏ hàng nhóm
-                </p>
+              <div className="mb-4 w-full rounded-2xl bg-amber-50 border border-amber-300/80 px-4 py-3 text-center space-y-2.5">
+                <div>
+                  <p className="flex items-center justify-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-800">
+                    <KeyRound className="h-3.5 w-3.5 text-amber-600" />
+                    <span>Bạn là Chủ Bàn · Mã mời nhóm</span>
+                  </p>
+                  <p className="ops-nums mt-1 font-display text-2xl font-extrabold tracking-[0.25em] text-[#9a401c]">
+                    {hostPin}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-amber-700">
+                    Chia sẻ 4 số này để bạn bè cùng bàn tham gia giỏ hàng nhóm
+                  </p>
+                </div>
+
+                {/* Thu thập tên Chủ bàn tùy chọn để minh bạch giỏ hàng nhóm */}
+                <div className="pt-1 text-left">
+                  <label
+                    htmlFor="host-display-name"
+                    className="block text-[11px] font-semibold text-amber-900 mb-1"
+                  >
+                    Tên của bạn trên giỏ nhóm (tùy chọn)
+                  </label>
+                  <input
+                    id="host-display-name"
+                    type="text"
+                    maxLength={30}
+                    value={hostDisplayName}
+                    onFocus={() => setIsEditingHostName(true)}
+                    onChange={(e) => {
+                      setIsEditingHostName(true);
+                      setHostDisplayName(e.target.value);
+                    }}
+                    placeholder="VD: Anh Lượng, Minh..."
+                    className="w-full min-h-[40px] rounded-xl border border-amber-300 bg-white px-3 text-xs text-[#1e1b1a] placeholder:text-[#89726a] focus:border-[#9a401c] focus:outline-none"
+                  />
+                </div>
               </div>
             )}
 
-            <p className="text-xs text-[#56423c] leading-relaxed mb-6">
+            <p className="text-xs text-[#56423c] leading-relaxed mb-5">
               Quý khách vui lòng chọn món ăn trên thực đơn điện tử Phố Cổ. Đơn gọi
               món sẽ được chuyển thẳng tới Bếp &amp; Quầy bar ngay tức thì.
             </p>
 
             <button
               type="button"
-              onClick={() => router.push('/menu')}
+              onClick={enterMenuAsHost}
               className="w-full min-h-[48px] py-3.5 px-6 rounded-full bg-[#9a401c] hover:bg-[#ba5831] text-white font-bold text-sm shadow-md flex items-center justify-center gap-2 transition-transform active:scale-95"
             >
               <span>Khám Phá Thực Đơn Ngay</span>
@@ -296,13 +338,15 @@ function TableQrEntryContent() {
             </button>
 
             {/* Countdown info */}
-            <p className="mt-3 text-xs font-medium text-[#89726a] flex items-center justify-center gap-1">
-              <span>Tự động vào thực đơn sau</span>
-              <span className="font-bold text-[#9a401c] px-1 py-0.5 rounded bg-[#faebe6] ops-nums">
-                {countdown}s
-              </span>
-              <span>hoặc bấm nút ở trên</span>
-            </p>
+            {!isEditingHostName && (
+              <p className="mt-3 text-xs font-medium text-[#89726a] flex items-center justify-center gap-1">
+                <span>Tự động vào thực đơn sau</span>
+                <span className="font-bold text-[#9a401c] px-1 py-0.5 rounded bg-[#faebe6] ops-nums">
+                  {countdown}s
+                </span>
+                <span>hoặc bấm nút ở trên</span>
+              </p>
+            )}
 
             <p className="mt-3 text-xs font-medium text-[#56423c]">
               Đặc sản hôm nay: Bún chả than hoa • Chả cá Lã Vọng • Lẩu riêu cua
@@ -317,6 +361,7 @@ function TableQrEntryContent() {
           tableId={tableInfo.id}
           tableNumber={tableInfo.tableNumber}
           deviceId={deviceId}
+          initialLockoutSeconds={pinLockoutSeconds}
           onSuccess={({ sessionToken, customerName }) => {
             setTable(tableInfo.id, tableInfo.tableNumber, sessionToken, tableInfo.currentOrderId || null);
             setTableSession({

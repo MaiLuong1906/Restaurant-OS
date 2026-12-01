@@ -116,6 +116,49 @@ describe('useCartStore - Giỏ Hàng Nhóm, Table Session & Customer Nudge', () 
     expect(state.isSubmitLocked).toBe(false);
   });
 
+  it('updateItemNote cập nhật ghi chú cục bộ và gửi UPDATE_NOTE qua REST/STOMP khi đang kết nối giỏ nhóm', () => {
+    useCartStore.setState({ isSharedCartConnected: true });
+    useCartStore.getState().applyRemoteCartSnapshot({
+      tableId: '00000000-0000-0000-0000-000000000004',
+      items: [
+        {
+          itemKey: 'dish-wagyu::[]',
+          dishId: 'dish-wagyu',
+          dishName: 'Bò Lúc Lắc',
+          unitPrice: 520000,
+          quantity: 1,
+          modifiers: '[]',
+          addedByName: 'Khách 2',
+        },
+      ],
+      totalAmount: 520000,
+      isSubmitLocked: false,
+      version: 1,
+    });
+
+    const spy = vi
+      .spyOn(customerMenuService, 'applySharedCartAction')
+      .mockResolvedValueOnce({
+        tableId: '00000000-0000-0000-0000-000000000004',
+        items: [],
+        totalAmount: 0,
+        isSubmitLocked: false,
+        version: 2,
+      });
+
+    useCartStore.getState().updateItemNote('dish-wagyu::[]', 'Chín vừa medium rare');
+
+    expect(useCartStore.getState().items[0].note).toBe('Chín vừa medium rare');
+    expect(spy).toHaveBeenCalledWith(
+      '00000000-0000-0000-0000-000000000004',
+      expect.objectContaining({
+        action: 'UPDATE_NOTE',
+        itemKey: 'dish-wagyu::[]',
+        notes: 'Chín vừa medium rare',
+      })
+    );
+  });
+
   it('AC-08: recordItemNudge cập nhật số lần nhắc và thời gian nhắc gần nhất cho đúng món', () => {
     useCartStore.setState({
       placedBatches: [

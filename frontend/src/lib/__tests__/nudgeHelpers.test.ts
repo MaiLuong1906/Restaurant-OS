@@ -81,6 +81,28 @@ describe('nudgeHelpers - SLA 15 phút & Cooldown 5 phút (AC-07, AC-08)', () => 
     expect(res.label).toBe('Nhắc bếp lại (lần 2)');
   });
 
+  it('SLA linh hoạt: Món đồ uống (slaDeadline 5p) hiện ~5p khi mới đặt và mở nút nhắc sau 6p', () => {
+    const created3MinAgo = new Date(BASE_NOW - 3 * 60 * 1000).toISOString();
+    const sla5Min = new Date(BASE_NOW + 2 * 60 * 1000).toISOString();
+    const before = getNudgeEligibility(
+      { status: 'WAITING', createdAt: created3MinAgo, slaDeadline: sla5Min },
+      BASE_NOW
+    );
+    expect(before.canNudge).toBe(false);
+    expect(before.reason).toBe('BEFORE_SLA');
+    expect(before.label).toBe('Bếp đang chế biến đúng giờ (~5p)');
+
+    const created6MinAgo = new Date(BASE_NOW - 6 * 60 * 1000).toISOString();
+    const slaPassed = new Date(BASE_NOW - 1 * 60 * 1000).toISOString();
+    const after = getNudgeEligibility(
+      { status: 'WAITING', createdAt: created6MinAgo, slaDeadline: slaPassed },
+      BASE_NOW
+    );
+    expect(after.canNudge).toBe(true);
+    expect(after.reason).toBe('READY');
+    expect(after.label).toBe('Nhắc bếp');
+  });
+
   it('Trả về NOT_WAITING khi món đã READY, SERVED hoặc REJECTED', () => {
     const created30MinAgo = new Date(BASE_NOW - 30 * 60 * 1000).toISOString();
     for (const status of ['READY', 'SERVED', 'REJECTED'] as const) {

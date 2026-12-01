@@ -9,21 +9,68 @@ export interface TablePinModalProps {
   tableId: string;
   tableNumber: string;
   deviceId: string;
+  /** Số giây khóa còn lại trả về từ GET /session-status (giữ đồng bộ ngay cả sau F5) */
+  initialLockoutSeconds?: number;
   onSuccess: (params: { sessionToken: string; customerName: string }) => void;
   onCancel?: () => void;
 }
 
+function getLockoutStorageKey(tableId: string, deviceId: string): string {
+  return `pho-co-pin-lockout:${tableId}:${deviceId}`;
+}
+
+function readStoredLockoutSeconds(tableId: string, deviceId: string): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.sessionStorage.getItem(getLockoutStorageKey(tableId, deviceId));
+    if (!raw) return 0;
+    const untilMs = Number(raw);
+    if (!Number.isFinite(untilMs)) return 0;
+    const left = Math.ceil((untilMs - Date.now()) / 1000);
+    if (left <= 0) {
+      window.sessionStorage.removeItem(getLockoutStorageKey(tableId, deviceId));
+      return 0;
+    }
+    return left;
+  } catch {
+    return 0;
+  }
+}
+
+function writeStoredLockoutSeconds(tableId: string, deviceId: string, seconds: number) {
+  if (typeof window === 'undefined') return;
+  try {
+    const key = getLockoutStorageKey(tableId, deviceId);
+    if (seconds > 0) {
+      window.sessionStorage.setItem(key, String(Date.now() + seconds * 1000));
+    } else {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage error
+  }
+}
+
+function extractSecondsFromMessage(message?: string | null): number | null {
+  if (!message) return null;
+  const match = message.match(/(\d+)\s*giây/i);
+  if (!match) return null;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
 /**
  * Modal nhập mã PIN 4 số dành cho thành viên thứ 2 trở đi quét QR cùng bàn (AC-02).
- * - Hỗ trợ nhập 4 ô số rõ ràng (touch-friendly >= 48px).
- * - Hỗ trợ nhập tên hiển thị ngắn gọn để gắn nhãn người thêm món (AC-04).
- * - Tự động đếm ngược khóa 30 giây khi backend trả về 429 Too Many Requests.
+ * - Đồng bộ chính xác thời gian khóa (lockoutSeconds) từ Backend + sessionStorage sau khi F5.
+ * - Chỉ hiển thị 1 bộ đếm giây duy nhất, không lệch thời gian giữa thông báo và nút bấm.
+ * - Nếu để trống tên, Backend tự cấp tên ngắn gọn "Khách 2", "Khách 3"...
  */
 export function TablePinModal({
   isOpen,
   tableId,
   tableNumber,
   deviceId,
+  initialLockoutSeconds = 0,
   onSuccess,
   onCancel,
 }: TablePinModalProps) {
@@ -35,23 +82,42 @@ export function TablePinModal({
 
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
+  // Khi mở Modal hoặc nhận initialLockoutSeconds từ /session-status: khóa ngay nếu còn thời gian chờ
   useEffect(() => {
-    if (isOpen) {
-      setDigits(['', '', '', '']);
+    if (!isOpen) return;
+
+    const storedLeft = readStoredLockoutSeconds(tableId, deviceId);
+    const effectiveLockout = Math.max(initialLockoutSeconds || 0, storedLeft);
+
+    setDigits(['', '', '', '']);
+    if (effectiveLockout > 0) {
+      setLockoutSeconds(effectiveLockout);
+      writeStoredLockoutSeconds(tableId, deviceId, effectiveLockout);
+      setErrorMessage(null);
+    } else {
+      setLockoutSeconds(0);
       setErrorMessage(null);
       setTimeout(() => {
         inputRefs.current[0]?.focus();
       }, 100);
     }
-  }, [isOpen]);
+  }, [isOpen, tableId, deviceId, initialLockoutSeconds]);
 
+  // Đếm ngược duy nhất từng giây
   useEffect(() => {
     if (lockoutSeconds <= 0) return;
     const timer = setInterval(() => {
-      setLockoutSeconds((prev) => (prev > 1 ? prev - 1 : 0));
+      setLockoutSeconds((prev) => {
+        if (prev <= 1) {
+          writeStoredLockoutSeconds(tableId, deviceId, 0);
+          setTimeout(() => inputRefs.current[0]?.focus(), 50);
+          return 0;
+        }
+        return prev - 1;
+      });
     }, 1000);
     return () => clearInterval(timer);
-  }, [lockoutSeconds]);
+  }, [lockoutSeconds, tableId, deviceId]);
 
   if (!isOpen) return null;
 
@@ -68,7 +134,6 @@ export function TablePinModal({
       return;
     }
 
-    // Hỗ trợ dán 4 chữ số cùng lúc (paste)
     if (cleaned.length >= 4) {
       const next = cleaned.slice(0, 4).split('');
       setDigits(next);
@@ -100,36 +165,38 @@ export function TablePinModal({
     setSubmitting(true);
     setErrorMessage(null);
 
-    const resolvedName = customerName.trim() || 'Khách bàn';
+    const trimmedName = customerName.trim();
 
     try {
       const res = await customerMenuService.joinTableSession(tableId, {
         pin: pinValue,
         deviceId,
-        customerName: resolvedName,
+        customerName: trimmedName || undefined,
       });
 
       if (res.success) {
+        writeStoredLockoutSeconds(tableId, deviceId, 0);
         onSuccess({
           sessionToken: res.sessionToken,
-          customerName: resolvedName,
+          customerName: res.assignedName || trimmedName || 'Khách',
         });
       }
     } catch (err: unknown) {
       const apiErr = err as { status?: number; message?: string };
       if (apiErr.status === 429) {
-        setLockoutSeconds(30);
-        setErrorMessage(
-          apiErr.message ||
-            'Bạn đã nhập sai mã PIN quá 3 lần. Vui lòng thử lại sau 30 giây.'
-        );
+        const parsedSec = extractSecondsFromMessage(apiErr.message) ?? 30;
+        setLockoutSeconds(parsedSec);
+        writeStoredLockoutSeconds(tableId, deviceId, parsedSec);
+        setErrorMessage(null);
       } else {
         setErrorMessage(
           apiErr.message || 'Mã PIN không chính xác. Vui lòng hỏi người mở bàn.'
         );
       }
       setDigits(['', '', '', '']);
-      setTimeout(() => inputRefs.current[0]?.focus(), 50);
+      if (apiErr.status !== 429) {
+        setTimeout(() => inputRefs.current[0]?.focus(), 50);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -206,27 +273,30 @@ export function TablePinModal({
             />
           </div>
 
-          {/* Error or Lockout Banner */}
-          {errorMessage && (
+          {/* Unified Lockout Banner (1 bộ đếm duy nhất) hoặc Error Banner */}
+          {isLocked ? (
             <div
               role="alert"
               className="flex items-start gap-2 rounded-xl bg-rose-50 border border-rose-200 p-3 text-left text-xs text-rose-800"
             >
-              {isLocked ? (
-                <Lock className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
-              ) : (
-                <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
-              )}
-              <div className="space-y-0.5">
-                <p className="font-semibold leading-snug">{errorMessage}</p>
-                {isLocked && (
-                  <p className="ops-nums text-[11px] font-bold text-rose-700">
-                    Mở khóa sau: {lockoutSeconds}s
-                  </p>
-                )}
-              </div>
+              <Lock className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+              <p className="ops-nums font-semibold leading-snug">
+                Bạn đã nhập sai mã PIN quá 3 lần. Vui lòng thử lại sau{' '}
+                <span className="font-extrabold text-rose-700">
+                  {lockoutSeconds} giây
+                </span>
+                .
+              </p>
             </div>
-          )}
+          ) : errorMessage ? (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl bg-rose-50 border border-rose-200 p-3 text-left text-xs text-rose-800"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+              <p className="font-semibold leading-snug">{errorMessage}</p>
+            </div>
+          ) : null}
 
           <div className="flex flex-col gap-2 pt-1">
             <button

@@ -41,6 +41,7 @@ export interface PlacedBatchItem {
   etaText?: string;
   expedited?: boolean;
   createdAt?: string;
+  slaDeadline?: string | null;
   nudgeCount?: number;
   lastNudgedAt?: string | null;
 }
