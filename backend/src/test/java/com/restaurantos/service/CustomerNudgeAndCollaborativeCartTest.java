@@ -923,5 +923,122 @@ class CustomerNudgeAndCollaborativeCartTest {
             orderService.createOrder(customerOrderReq);
             assertThat(tableCartService.getCart(tableId).items()).isEmpty();
         }
+
+        @Test
+        @DisplayName("NEW-MF-1: Chặn khởi tạo phiên bàn khi deviceId null/rỗng và chuẩn hóa trim khi nhận diện Host")
+        void testGetSessionStatus_RejectsBlankDeviceIdOnCreateAndTrimsHostId() {
+            TableEntity table = TableEntity.builder()
+                    .id(tableId)
+                    .tableNumber("Bàn 10")
+                    .qrCodeToken("token-10")
+                    .status("SERVING")
+                    .build();
+
+            when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table));
+            when(tableSessionRepository.findByTableIdAndIsActiveTrue(tableId)).thenReturn(Optional.empty());
+
+            // 1. deviceId null hoặc rỗng -> 400 Bad Request, tuyệt đối không lưu phiên mồ côi
+            assertThatThrownBy(() -> tableSessionService.getSessionStatus(tableId, null, "token-10"))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .hasFieldOrPropertyWithValue("status", HttpStatus.BAD_REQUEST);
+
+            assertThatThrownBy(() -> tableSessionService.getSessionStatus(tableId, "   ", "token-10"))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .hasFieldOrPropertyWithValue("status", HttpStatus.BAD_REQUEST);
+
+            verify(tableSessionRepository, never()).saveAndFlush(any());
+
+            // 2. Tạo phiên với deviceId có khoảng trắng -> lưu bản đã trim và reload có khoảng trắng vẫn nhận đúng Host
+            when(tableSessionRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+            TableSessionDtos.TableSessionStatusResponse created =
+                    tableSessionService.getSessionStatus(tableId, "  host-dev-10  ", "token-10");
+            assertThat(created.isHost()).isTrue();
+
+            TableSessionEntity savedSession = TableSessionEntity.builder()
+                    .id(UUID.randomUUID())
+                    .tableId(tableId)
+                    .sessionPin(created.sessionPin())
+                    .hostDeviceId("host-dev-10")
+                    .isActive(true)
+                    .build();
+            when(tableSessionRepository.findByTableIdAndIsActiveTrue(tableId)).thenReturn(Optional.of(savedSession));
+
+            // Người lạ gửi deviceId="" KHÔNG bao giờ được coi là Host và bị ẩn PIN
+            TableSessionDtos.TableSessionStatusResponse emptyCaller =
+                    tableSessionService.getSessionStatus(tableId, "", "token-10");
+            assertThat(emptyCaller.isHost()).isFalse();
+            assertThat(emptyCaller.sessionPin()).isNull();
+            assertThat(emptyCaller.requiresPin()).isTrue();
+        }
+
+        @Test
+        @DisplayName("NEW-MF-2: Món Combo chưa có định lượng (portion) bị từ chối 400 ngay lúc thêm vào giỏ, đồng nhất OrderService")
+        void testCartAddItem_RejectsComboWithoutPortion() {
+            UUID comboDishId = UUID.randomUUID();
+            DishEntity comboWithoutPortion = DishEntity.builder()
+                    .id(comboDishId)
+                    .name("Combo Gia Đình")
+                    .price(299000L)
+                    .category("COMBO")
+                    .isAvailable(true)
+                    .isCombo(true)
+                    .build();
+
+            when(dishRepository.findById(comboDishId)).thenReturn(Optional.of(comboWithoutPortion));
+            when(dishPortionRepository.findByDishIdAndIsDefaultTrue(comboDishId)).thenReturn(Optional.empty());
+            when(dishPortionRepository.findByDishId(comboDishId)).thenReturn(List.of());
+
+            CartDtos.CartItemDto comboItem = new CartDtos.CartItemDto(
+                    "combo-key", comboDishId, "Combo Gia Đình", null, null, 299000L, 1, null, "[]", "dev-1", "Chủ bàn", Instant.now());
+
+            assertThatThrownBy(() -> tableCartService.applyAction(tableId,
+                    new CartDtos.CartActionRequest("ADD_ITEM", "combo-key", comboItem, 1, "dev-1", "Chủ bàn", "idemp-combo")))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .hasFieldOrPropertyWithValue("status", HttpStatus.BAD_REQUEST)
+                    .hasMessageContaining("định lượng");
+        }
+
+        @Test
+        @DisplayName("NEW-MF-3: Chặn ghi đè món khác qua itemKey trùng và chặn người khác mở khóa UNLOCK_SUBMIT")
+        void testCartAddItem_RejectsItemKeySpoofingAndForeignUnlock() {
+            // 1. Thêm 2 tô Phở vào itemKey "shared-line"
+            CartDtos.CartItemDto phoItem = new CartDtos.CartItemDto(
+                    "shared-line", dishId, "Phở Bò Tái", portionId, "Bát Lớn", 65000L, 2, null, "[]", "dev-1", "Khách 1", Instant.now());
+            tableCartService.applyAction(tableId,
+                    new CartDtos.CartActionRequest("ADD_ITEM", "shared-line", phoItem, 2, "dev-1", "Khách 1", "idemp-pho-1"));
+
+            // 2. Client khác gửi trùng itemKey "shared-line" nhưng với dishId Trà Đá (5.000đ) -> 400 Bad Request
+            UUID teaDishId = UUID.randomUUID();
+            UUID teaPortionId = UUID.randomUUID();
+            when(dishRepository.findById(teaDishId)).thenReturn(Optional.of(
+                    DishEntity.builder().id(teaDishId).name("Trà Đá").price(5000L).category("DRINK").isAvailable(true).isCombo(false).build()));
+            when(dishPortionRepository.findById(teaPortionId)).thenReturn(Optional.of(
+                    DishPortionEntity.builder().id(teaPortionId).dishId(teaDishId).portionName("Ly").price(5000L).isDefault(true).build()));
+
+            CartDtos.CartItemDto spoofedTea = new CartDtos.CartItemDto(
+                    "shared-line", teaDishId, "Trà Đá", teaPortionId, "Ly", 5000L, 1, null, "[]", "dev-2", "Khách 2", Instant.now());
+            assertThatThrownBy(() -> tableCartService.applyAction(tableId,
+                    new CartDtos.CartActionRequest("ADD_ITEM", "shared-line", spoofedTea, 1, "dev-2", "Khách 2", "idemp-spoof-tea")))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .hasFieldOrPropertyWithValue("status", HttpStatus.BAD_REQUEST);
+
+            // Giỏ vẫn giữ nguyên 2 tô Phở (130.000đ)
+            assertThat(tableCartService.getCart(tableId).totalAmount()).isEqualTo(130000L);
+
+            // 3. dev-1 khóa LOCK_SUBMIT; dev-2 (kể cả trùng tên "Khách 1") gọi UNLOCK_SUBMIT -> 409 Conflict
+            tableCartService.applyAction(tableId,
+                    new CartDtos.CartActionRequest("LOCK_SUBMIT", null, null, null, "dev-1", "Khách 1", "idemp-lock-owner"));
+
+            assertThatThrownBy(() -> tableCartService.applyAction(tableId,
+                    new CartDtos.CartActionRequest("UNLOCK_SUBMIT", null, null, null, "dev-2", "Khách 1", "idemp-foreign-unlock")))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .hasFieldOrPropertyWithValue("status", HttpStatus.CONFLICT);
+            assertThat(tableCartService.getCart(tableId).isSubmitLocked()).isTrue();
+
+            // 4. Đúng dev-1 gọi UNLOCK_SUBMIT -> Mở khóa thành công
+            CartDtos.TableCartDto unlocked = tableCartService.applyAction(tableId,
+                    new CartDtos.CartActionRequest("UNLOCK_SUBMIT", null, null, null, "dev-1", "Khách 1", "idemp-owner-unlock"));
+            assertThat(unlocked.isSubmitLocked()).isFalse();
+        }
     }
 }

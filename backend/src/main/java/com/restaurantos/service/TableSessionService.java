@@ -72,17 +72,24 @@ public class TableSessionService {
     @Transactional
     public TableSessionDtos.TableSessionStatusResponse getSessionStatus(UUID tableId, String deviceId, String tableToken) {
         TableEntity table = verifyTableForUpdate(tableId, tableToken);
+        // NEW-MF-1: Chuẩn hóa deviceId thống nhất (.trim()), không chấp nhận chuỗi rỗng/khoảng trắng
+        String normalizedDeviceId = (deviceId != null && !deviceId.isBlank()) ? deviceId.trim() : null;
 
         Optional<TableSessionEntity> activeSessionOpt = tableSessionRepository.findByTableIdAndIsActiveTrue(tableId);
 
         if (activeSessionOpt.isEmpty()) {
+            if (normalizedDeviceId == null) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Yêu cầu mã thiết bị (deviceId) hợp lệ để khởi tạo phiên bàn mới.");
+            }
             String newPin = String.format("%04d", secureRandom.nextInt(10000));
             Instant now = Instant.now();
 
             TableSessionEntity session = TableSessionEntity.builder()
                     .tableId(tableId)
                     .sessionPin(newPin)
-                    .hostDeviceId(deviceId)
+                    .hostDeviceId(normalizedDeviceId)
                     .isActive(true)
                     .createdAt(now)
                     .updatedAt(now)
@@ -90,7 +97,7 @@ public class TableSessionService {
 
             try {
                 tableSessionRepository.saveAndFlush(session);
-                log.info("Khởi tạo phiên bàn mới thành công: Table={}, HostDevice={}", table.getTableNumber(), deviceId);
+                log.info("Khởi tạo phiên bàn mới thành công: Table={}, HostDevice={}", table.getTableNumber(), normalizedDeviceId);
 
                 return new TableSessionDtos.TableSessionStatusResponse(
                         tableId,
@@ -112,8 +119,12 @@ public class TableSessionService {
         }
 
         TableSessionEntity session = activeSessionOpt.get();
-        boolean isHost = deviceId != null && deviceId.equals(session.getHostDeviceId());
-        String resolvedDeviceId = (deviceId != null && !deviceId.isBlank()) ? deviceId.trim() : "anonymous";
+        String storedHostDeviceId = session.getHostDeviceId() != null ? session.getHostDeviceId().trim() : null;
+        boolean isHost = normalizedDeviceId != null
+                && storedHostDeviceId != null
+                && !storedHostDeviceId.isEmpty()
+                && normalizedDeviceId.equals(storedHostDeviceId);
+        String resolvedDeviceId = normalizedDeviceId != null ? normalizedDeviceId : "anonymous";
         long lockoutSecondsLeft = isHost ? 0L : getLockoutSecondsLeft(tableId, resolvedDeviceId);
 
         return new TableSessionDtos.TableSessionStatusResponse(

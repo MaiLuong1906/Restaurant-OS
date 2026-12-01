@@ -38,6 +38,8 @@ public class TableCartService {
     private final Map<UUID, Object> tableLocks = new ConcurrentHashMap<>();
     // Lưu vết idempotencyKey gần nhất theo từng bàn (giới hạn 1000 keys/bàn) để chống nhân đôi thao tác
     private final Map<UUID, Set<String>> processedIdempotencyKeys = new ConcurrentHashMap<>();
+    // NEW-MF-3: Lưu danh tính (deviceId, fallback actorName) của người đang giữ khóa LOCK_SUBMIT theo bàn
+    private final Map<UUID, String> submitLockOwnerByTable = new ConcurrentHashMap<>();
 
     private static final int SUBMIT_LOCK_TTL_SECONDS = 10;
     private static final int MAX_ITEM_QUANTITY = 99;
@@ -68,6 +70,7 @@ public class TableCartService {
                             cart.lastSubmittedOrderId()
                     );
                     cartCache.put(tableId, cart);
+                    submitLockOwnerByTable.remove(tableId);
                 }
             }
             return cart;
@@ -103,10 +106,12 @@ public class TableCartService {
             String action = request.action().trim().toUpperCase(Locale.ROOT);
             Instant now = Instant.now();
 
-            // 1. Thao tác Khóa gửi bếp (Distributed Submit Lock - AC-05 & SF-4)
+            // 1. Thao tác Khóa gửi bếp (Distributed Submit Lock - AC-05, SF-4 & NEW-MF-3)
+            String requesterLockOwner = resolveLockOwner(request);
             if ("LOCK_SUBMIT".equals(action)) {
                 if (current.isSubmitLocked() && current.submitLockExpiresAt() != null && now.isBefore(current.submitLockExpiresAt())) {
-                    if (!Objects.equals(current.submitLockedBy(), request.actorName())) {
+                    String currentOwner = submitLockOwnerByTable.get(tableId);
+                    if (currentOwner != null && !currentOwner.equals(requesterLockOwner)) {
                         throw new ResponseStatusException(
                                 HttpStatus.CONFLICT,
                                 "Giỏ hàng đang được gửi bởi " + current.submitLockedBy() + ". Vui lòng chờ trong giây lát.");
@@ -126,13 +131,22 @@ public class TableCartService {
                         current.lastSubmittedOrderId()
                 );
                 cartCache.put(tableId, updatedCart);
+                submitLockOwnerByTable.put(tableId, requesterLockOwner);
                 recordIdempotencyKey(tableId, idempotencyKey);
                 broadcastCart(tableId, updatedCart);
                 return updatedCart;
             }
 
-            // 2. Thao tác Mở khóa gửi bếp (SF-4)
+            // 2. Thao tác Mở khóa gửi bếp (SF-4 & NEW-MF-3: chỉ đúng người đang giữ khóa mới được mở)
             if ("UNLOCK_SUBMIT".equals(action)) {
+                if (current.isSubmitLocked() && current.submitLockExpiresAt() != null && now.isBefore(current.submitLockExpiresAt())) {
+                    String currentOwner = submitLockOwnerByTable.get(tableId);
+                    if (currentOwner != null && !currentOwner.equals(requesterLockOwner)) {
+                        throw new ResponseStatusException(
+                                HttpStatus.CONFLICT,
+                                "Chỉ " + current.submitLockedBy() + " mới có thể hủy khóa gửi đơn hiện tại.");
+                    }
+                }
                 updatedCart = new CartDtos.TableCartDto(
                         tableId,
                         current.items(),
@@ -146,6 +160,7 @@ public class TableCartService {
                         current.lastSubmittedOrderId()
                 );
                 cartCache.put(tableId, updatedCart);
+                submitLockOwnerByTable.remove(tableId);
                 recordIdempotencyKey(tableId, idempotencyKey);
                 broadcastCart(tableId, updatedCart);
                 return updatedCart;
@@ -195,6 +210,13 @@ public class TableCartService {
 
                     if (existingIndex >= 0) {
                         CartDtos.CartItemDto old = newItems.get(existingIndex);
+                        // NEW-MF-3: Chặn client gửi trùng itemKey kèm dishId/portionId khác để ghi đè món cũ
+                        if (!Objects.equals(old.dishId(), verifiedItem.dishId())
+                                || !Objects.equals(old.portionId(), verifiedItem.portionId())) {
+                            throw new ResponseStatusException(
+                                    HttpStatus.BAD_REQUEST,
+                                    "itemKey '" + key + "' không khớp với món hoặc phần ăn đã tồn tại trong giỏ.");
+                        }
                         int mergedQty = old.quantity() + verifiedItem.quantity();
                         if (mergedQty > MAX_ITEM_QUANTITY) {
                             throw new ResponseStatusException(
@@ -367,16 +389,17 @@ public class TableCartService {
                     .or(() -> dishPortionRepository.findByDishId(dish.getId()).stream().findFirst())
                     .orElse(null);
 
-            if (resolvedPortion == null && !Boolean.TRUE.equals(dish.getIsCombo())) {
+            // NEW-MF-2: Đồng nhất với OrderService (order_items.portion_id NOT NULL) — mọi món kể cả Combo đều phải có portion
+            if (resolvedPortion == null) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
                         "Món '" + dish.getName() + "' hiện chưa có định lượng phục vụ");
             }
         }
 
-        UUID portionId = resolvedPortion != null ? resolvedPortion.getId() : null;
-        String portionName = resolvedPortion != null ? resolvedPortion.getPortionName() : "Mặc định";
-        Long serverUnitPrice = resolvedPortion != null ? resolvedPortion.getPrice() : dish.getPrice();
+        UUID portionId = resolvedPortion.getId();
+        String portionName = resolvedPortion.getPortionName();
+        Long serverUnitPrice = resolvedPortion.getPrice();
 
         if (Boolean.TRUE.equals(dish.getIsCombo())) {
             if (dish.getPrice() != null && dish.getPrice() > 0) {
@@ -427,6 +450,16 @@ public class TableCartService {
         tableKeys.add(idempotencyKey.trim());
     }
 
+    private String resolveLockOwner(CartDtos.CartActionRequest request) {
+        if (request.deviceId() != null && !request.deviceId().isBlank()) {
+            return "DEV:" + request.deviceId().trim();
+        }
+        if (request.actorName() != null && !request.actorName().isBlank()) {
+            return "ACTOR:" + request.actorName().trim();
+        }
+        return "ANONYMOUS";
+    }
+
     /**
      * Dọn sạch giỏ hàng nhóm và lịch sử idempotency khi phiên bàn đóng (VACANT).
      */
@@ -435,6 +468,7 @@ public class TableCartService {
         synchronized (lock) {
             cartCache.remove(tableId);
             processedIdempotencyKeys.remove(tableId);
+            submitLockOwnerByTable.remove(tableId);
         }
     }
 
@@ -444,6 +478,7 @@ public class TableCartService {
     public void clearCartOnOrderPlaced(UUID tableId, UUID orderId) {
         Object lock = tableLocks.computeIfAbsent(tableId, k -> new Object());
         synchronized (lock) {
+            submitLockOwnerByTable.remove(tableId);
             CartDtos.TableCartDto clearedCart = new CartDtos.TableCartDto(
                     tableId,
                     Collections.emptyList(),
