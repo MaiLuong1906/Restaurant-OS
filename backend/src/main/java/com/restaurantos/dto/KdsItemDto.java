@@ -12,6 +12,21 @@ public record KdsItemDto(
         String allergy,
         String status,
         Instant slaDeadline,
-        Boolean isExpedited
+        Boolean isExpedited,
+        Integer nudgeCount,
+        Instant lastNudgedAt
 ) {
+    public KdsItemDto(
+            UUID id,
+            UUID dishId,
+            String dishName,
+            Integer quantity,
+            String notes,
+            String allergy,
+            String status,
+            Instant slaDeadline,
+            Boolean isExpedited
+    ) {
+        this(id, dishId, dishName, quantity, notes, allergy, status, slaDeadline, isExpedited, 0, null);
+    }
 }
