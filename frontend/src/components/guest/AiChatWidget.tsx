@@ -182,7 +182,7 @@ export function AiChatWidget() {
         message: trimmed,
         onEvent: (event: ChatStreamEvent) => {
           if (event.type === 'text') {
-            textAccumulator = textAccumulator ? `${textAccumulator}\n${event.text}` : event.text;
+            textAccumulator += event.text;
           } else if (event.type === 'dish_card') {
             cardsAccumulator.push({ type: 'dish', data: event.dish });
           } else if (event.type === 'booking_card') {

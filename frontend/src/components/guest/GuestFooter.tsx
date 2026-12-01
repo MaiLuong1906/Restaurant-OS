@@ -1,13 +1,13 @@
 import * as React from 'react';
 
 const MOCK_HOURS = [
-  { day: 'Thứ Hai', lunch: '12-300pm', dinner: '6-10pm' },
-  { day: 'Thứ Ba', lunch: '12-300pm', dinner: '6-10pm' },
-  { day: 'Thứ Tư', lunch: '12-300pm', dinner: '6-10pm' },
-  { day: 'Thứ Năm', lunch: '12-300pm', dinner: '6-10pm' },
-  { day: 'Thứ Sáu', lunch: '12-300pm', dinner: '6-10pm' },
-  { day: 'Thứ Bảy', lunch: '12-300pm', dinner: '6-10pm' },
-  { day: 'Chủ Nhật', lunch: '12-300pm', dinner: '6-10pm' },
+  { day: 'Thứ Hai', lunch: '12-3:00pm', dinner: '6-10pm' },
+  { day: 'Thứ Ba', lunch: '12-3:00pm', dinner: '6-10pm' },
+  { day: 'Thứ Tư', lunch: '12-3:00pm', dinner: '6-10pm' },
+  { day: 'Thứ Năm', lunch: '12-3:00pm', dinner: '6-10pm' },
+  { day: 'Thứ Sáu', lunch: '12-3:00pm', dinner: '6-10pm' },
+  { day: 'Thứ Bảy', lunch: '12-3:00pm', dinner: '6-10pm' },
+  { day: 'Chủ Nhật', lunch: '12-3:00pm', dinner: '6-10pm' },
 ];
 
 export function SocialIconRow({ className = '' }: { className?: string }) {
@@ -88,14 +88,14 @@ export function GuestFooter() {
             </p>
             <p className="text-sm leading-relaxed">
               <a
-                href="mailto:info@bombay-palace.co.uk"
+                href="#"
                 className="text-[#8C1D2C] underline hover:text-[#6F1623] transition-colors"
               >
                 info@bombay-palace.co.uk
               </a>
               <br />
               <a
-                href="tel:+442077238855"
+                href="#"
                 className="text-[#8C1D2C] underline hover:text-[#6F1623] transition-colors"
               >
                 +44 20 7723 8855

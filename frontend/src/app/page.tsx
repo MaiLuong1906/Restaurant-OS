@@ -9,6 +9,7 @@ import { FeaturedDishes } from '@/components/guest/FeaturedDishes';
 import { AboutSection } from '@/components/guest/AboutSection';
 import { GuestFooter, SocialIconRow } from '@/components/guest/GuestFooter';
 import { AiChatWidget } from '@/components/guest/AiChatWidget';
+import { FALLBACK_DISH_IMAGE } from '@/lib/customer-menu-data';
 
 const interTight = Inter_Tight({
   subsets: ['latin', 'vietnamese'],
@@ -261,7 +262,13 @@ export default function GuestHomePage() {
                     src={item.image}
                     alt={item.caption}
                     className="w-full h-full object-cover"
-                    loading="eager"
+                    loading="lazy"
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (img.src !== FALLBACK_DISH_IMAGE) {
+                        img.src = FALLBACK_DISH_IMAGE;
+                      }
+                    }}
                   />
                 </div>
                 <figcaption className="p-3.5 text-xs text-[#7A6A58] leading-relaxed">

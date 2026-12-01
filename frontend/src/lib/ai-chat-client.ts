@@ -80,12 +80,13 @@ export function parseSseBlock(block: string): ChatStreamEvent | null {
   let eventType = '';
   const dataLines: string[] = [];
 
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('event:')) {
-      eventType = trimmed.slice(6).trim();
-    } else if (trimmed.startsWith('data:')) {
-      dataLines.push(trimmed.slice(5).trim());
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/\r$/, '');
+    if (line.startsWith('event:')) {
+      eventType = line.slice(6).trim();
+    } else if (line.startsWith('data:')) {
+      const value = line.startsWith('data: ') ? line.slice(6) : line.slice(5);
+      dataLines.push(value);
     }
   }
 

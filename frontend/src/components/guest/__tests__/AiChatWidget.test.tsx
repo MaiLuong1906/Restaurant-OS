@@ -367,6 +367,36 @@ describe('AiChatWidget & AI Client Tests', () => {
         message: 'Lỗi hệ thống',
       });
     });
+
+    it('preserves leading and trailing spaces in SSE text tokens and concatenates chunks directly', () => {
+      // SSE spec: strip at most 1 space after "data:", preserve remaining spaces
+      expect(parseSseBlock('event: text\ndata:  hello')).toEqual({
+        type: 'text',
+        text: ' hello',
+      });
+      expect(parseSseBlock('event: text\ndata: world ')).toEqual({
+        type: 'text',
+        text: 'world ',
+      });
+      expect(parseSseBlock('event: text\ndata:no-space')).toEqual({
+        type: 'text',
+        text: 'no-space',
+      });
+
+      // Concatenating streamed text chunks directly without inserting newline
+      const chunks = [
+        parseSseBlock('event: text\ndata: Phở '),
+        parseSseBlock('event: text\ndata: bò '),
+        parseSseBlock('event: text\ndata: tái'),
+      ];
+      let combined = '';
+      for (const evt of chunks) {
+        if (evt && evt.type === 'text') {
+          combined += evt.text;
+        }
+      }
+      expect(combined).toBe('Phở bò tái');
+    });
   });
 
   describe('Group B: Source-inspection assertions on AiChatWidget.tsx', () => {
@@ -413,6 +443,11 @@ describe('AiChatWidget & AI Client Tests', () => {
       expect(widgetSource).toContain('role="dialog"');
       expect(widgetSource).toContain('aria-modal="true"');
       expect(widgetSource).toContain('aria-label="Trợ lý ẩm thực Phố Cổ"');
+    });
+
+    it('asserts SSE text chunks concatenate directly without newline in source', () => {
+      expect(widgetSource).toContain('textAccumulator += event.text;');
+      expect(widgetSource).not.toContain('`${textAccumulator}\\n${event.text}`');
     });
   });
 });
