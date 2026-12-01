@@ -25,6 +25,9 @@ import {
   Coffee,
   Leaf,
   AlertCircle,
+  Users,
+  Lock,
+  Wifi,
 } from 'lucide-react';
 
 export default function CustomerCartPage() {
@@ -41,6 +44,9 @@ export default function CustomerCartPage() {
   const [errorType, setErrorType] = useState<
     'sold_out' | 'table_locked' | 'general' | null
   >(null);
+  // Risk Matrix #4: Popup xác nhận đếm ngược 3 giây khi gửi bếp cho cả bàn
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
+  const [confirmCountdown, setConfirmCountdown] = useState(3);
 
   const submitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -56,9 +62,19 @@ export default function CustomerCartPage() {
   const {
     tableId,
     tableNumber,
+    tableToken,
+    isTableHost,
+    sessionPin,
+    actorName,
+    isSharedCartConnected,
+    isSubmitLocked,
+    submitLockedBy,
     items,
     customerNotes,
     tableAllergyNote,
+    connectSharedCart,
+    lockSubmitForTable,
+    unlockSubmitForTable,
     updateQuantity,
     removeItem,
     updateItemNote,
@@ -71,13 +87,52 @@ export default function CustomerCartPage() {
     getPlacedItemCount,
   } = useCartStore();
 
+  // AC-03 & AC-05 & AC-06: Kết nối giỏ hàng nhóm STOMP + tự động chuyển /orders khi thành viên khác gửi đơn
+  useEffect(() => {
+    if (!isMounted || !tableId || !tableToken) return;
+    connectSharedCart(tableId, tableToken, () => {
+      setIsSubmittedSuccess(true);
+      if (navTimerRef.current) clearTimeout(navTimerRef.current);
+      navTimerRef.current = setTimeout(() => {
+        router.push('/orders');
+      }, 650);
+    });
+  }, [isMounted, tableId, tableToken, connectSharedCart, router]);
+
+  // Đếm ngược 3 giây trong popup xác nhận gửi đơn nhóm
+  useEffect(() => {
+    if (!confirmSubmitOpen || confirmCountdown <= 0) return;
+    const t = setInterval(() => {
+      setConfirmCountdown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [confirmSubmitOpen, confirmCountdown]);
+
   const displayTable = tableNumber || 'Bàn chưa chọn';
   const cartCount = getTotalItemCount();
   const cartTotal = getTotalAmount();
   const placedCount = getPlacedItemCount();
+  const isLockedByOther = Boolean(
+    isSubmitLocked && submitLockedBy && submitLockedBy !== actorName
+  );
+
+  const openConfirmSubmitModal = () => {
+    if (items.length === 0 || isSubmitting || isLockedByOther) return;
+    if (!tableId) {
+      triggerHaptic(20);
+      setErrorType('table_locked');
+      setErrorMessage(
+        'Quý khách chưa quét mã QR bàn ăn. Vui lòng quét mã QR tại bàn để gửi đơn xuống bếp.'
+      );
+      return;
+    }
+    setConfirmCountdown(3);
+    setConfirmSubmitOpen(true);
+  };
 
   const handleSubmitKitchen = async () => {
-    if (items.length === 0 || isSubmitting) return;
+    if (items.length === 0 || isSubmitting || isLockedByOther) return;
+    setConfirmSubmitOpen(false);
     if (!tableId) {
       triggerHaptic(20);
       setErrorType('table_locked');
@@ -92,6 +147,17 @@ export default function CustomerCartPage() {
     setErrorType(null);
     const idempotencyKey = getOrGenerateIdempotencyKey();
 
+    // AC-05: Khóa giỏ hàng nhóm LOCK_SUBMIT trong 10s để chống Race Condition
+    const lockAcquired = await lockSubmitForTable();
+    if (!lockAcquired) {
+      setIsSubmitting(false);
+      setErrorType('table_locked');
+      setErrorMessage(
+        'Một thành viên khác trong bàn đang gửi đơn xuống bếp. Vui lòng chờ trong giây lát.'
+      );
+      return;
+    }
+
     try {
       await submitOrderToKitchen(idempotencyKey);
       setIsSubmitting(false);
@@ -101,6 +167,7 @@ export default function CustomerCartPage() {
         router.push('/orders');
       }, 850);
     } catch (err: unknown) {
+      await unlockSubmitForTable();
       setIsSubmitting(false);
       const apiErr = err as { status?: number; message?: string; code?: string };
       const rawMessage = apiErr.message || '';
@@ -165,8 +232,10 @@ export default function CustomerCartPage() {
     <div className="min-h-screen bg-[#fff8f6] text-[#1e1b1a] pb-28">
       <CustomerHeader
         title="Giỏ Hàng"
-        subtitle="Đơn tạm tính tại bàn"
+        subtitle={isSharedCartConnected ? 'Giỏ hàng nhóm thời gian thực' : 'Đơn tạm tính tại bàn'}
         tableNumber={displayTable}
+        sessionPin={sessionPin}
+        isHost={isTableHost}
         showBack
         onOpenCallStaff={() => setIsCallStaffOpen(true)}
       />
@@ -176,15 +245,28 @@ export default function CustomerCartPage() {
         <div className="flex items-center justify-between rounded-xl bg-[#f5ecea] p-3.5 shadow-2xs border border-[#dcc1b8]/40">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#ffdbcf] text-[#380d00]">
-              <Utensils className="h-5 w-5 text-[#9a401c]" />
+              {isSharedCartConnected ? (
+                <Users className="h-5 w-5 text-[#9a401c]" />
+              ) : (
+                <Utensils className="h-5 w-5 text-[#9a401c]" />
+              )}
             </div>
             <div className="min-w-0">
               <p className="truncate font-display text-sm font-bold text-[#1e1b1a]">
-                {displayTable} • Đơn tạm tính
+                {displayTable} • {isSharedCartConnected ? 'Giỏ hàng nhóm' : 'Đơn tạm tính'}
               </p>
               <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[#56423c]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#00873a]" />
-                <span>Kết nối POS bếp trực tiếp</span>
+                <span className={`h-1.5 w-1.5 rounded-full ${isSharedCartConnected ? 'bg-[#00873a] animate-pulse' : 'bg-[#00873a]'}`} />
+                <span className="inline-flex items-center gap-1">
+                  {isSharedCartConnected ? (
+                    <>
+                      <Wifi className="h-3 w-3 text-[#00873a]" />
+                      Đồng bộ trực tiếp cả bàn
+                    </>
+                  ) : (
+                    'Kết nối POS bếp trực tiếp'
+                  )}
+                </span>
               </p>
             </div>
           </div>
@@ -192,6 +274,22 @@ export default function CustomerCartPage() {
             {cartCount} món
           </span>
         </div>
+
+        {/* AC-05: Distributed Submit Lock Banner khi thành viên khác đang bấm gửi bếp */}
+        {isLockedByOther && (
+          <div
+            role="status"
+            className="flex items-center gap-2.5 rounded-xl bg-amber-50 border border-amber-300 p-3.5 text-xs text-amber-900 shadow-2xs"
+          >
+            <Lock className="h-4 w-4 shrink-0 text-amber-600 animate-pulse" />
+            <div className="min-w-0 flex-1">
+              <p className="font-bold">Đang gửi đơn xuống bếp...</p>
+              <p className="text-[11px] text-amber-800">
+                <strong>{submitLockedBy}</strong> đang xác nhận gửi giỏ nhóm xuống bếp. Giỏ hàng tạm khóa trong giây lát để tránh trùng đơn.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Error Alert UX: AC-07 */}
         {errorMessage && (
@@ -319,6 +417,16 @@ export default function CustomerCartPage() {
                       <div className="ops-nums mt-0.5 font-display text-sm font-extrabold text-[#9a401c]">
                         {formatVND(lineTotal)}
                       </div>
+
+                      {/* AC-04: Hiển thị nhãn người thêm món trong giỏ nhóm */}
+                      {item.addedByName && (
+                        <div className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-[#f5ecea] px-2 py-0.5 text-[10px] font-semibold text-[#56423c]">
+                          <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#9a401c] text-[9px] font-bold text-white uppercase">
+                            {item.addedByName.charAt(0)}
+                          </span>
+                          <span>{item.addedByName} đã thêm</span>
+                        </div>
+                      )}
 
                       {item.quantity > 1 && (
                         <div className="ops-nums text-[11px] text-[#615e5b]">
@@ -504,15 +612,20 @@ export default function CustomerCartPage() {
           {/* Primary Confirm & Send to Kitchen Button */}
           <button
             type="button"
-            disabled={items.length === 0 || isSubmitting}
-            onClick={handleSubmitKitchen}
+            disabled={items.length === 0 || isSubmitting || isLockedByOther}
+            onClick={openConfirmSubmitModal}
             className={`flex min-h-[58px] w-full items-center justify-between rounded-full px-5 py-2.5 text-white shadow-md transition-all active:scale-[0.98] disabled:opacity-50 ${
               isSubmittedSuccess
                 ? 'bg-[#00873a]'
                 : 'bg-[#9a401c] hover:bg-[#ba5831]'
             }`}
           >
-            {isSubmitting ? (
+            {isLockedByOther ? (
+              <div className="flex w-full items-center justify-center gap-2 text-xs font-bold">
+                <Lock className="h-4 w-4" />
+                <span>Đang gửi đơn xuống bếp...</span>
+              </div>
+            ) : isSubmitting ? (
               <div className="flex w-full items-center justify-center gap-2 text-xs font-bold">
                 <RefreshCw className="h-4 w-4 animate-spin" />
                 <span>Đang gửi tới Bếp &amp; Quầy bar...</span>
@@ -586,6 +699,49 @@ export default function CustomerCartPage() {
           </p>
         </div>
       </main>
+
+      {/* Risk Matrix #4: Popup xác nhận đếm ngược 3 giây khi gửi bếp cho cả bàn */}
+      {confirmSubmitOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+        >
+          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl border border-[#dcc1b8]/60 space-y-4 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#ffdbcf] text-[#9a401c]">
+              <Utensils className="h-6 w-6" />
+            </div>
+            <h3 className="font-display text-base font-bold text-[#1e1b1a]">
+              Xác nhận gửi đơn xuống bếp?
+            </h3>
+            <p className="text-xs leading-relaxed text-[#56423c]">
+              Bạn đang gửi <strong>{cartCount} món</strong> ({formatVND(cartTotal)}) cho cả{' '}
+              <strong>{displayTable}</strong>. Bấm xác nhận để chuyển thẳng tới Bếp &amp; Quầy bar.
+            </p>
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                type="button"
+                disabled={confirmCountdown > 0 || isSubmitting}
+                onClick={handleSubmitKitchen}
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#9a401c] hover:bg-[#ba5831] px-5 py-3 text-sm font-bold text-white shadow-md active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+              >
+                {confirmCountdown > 0 ? (
+                  <span className="ops-nums">Xác nhận gửi bếp ({confirmCountdown}s)</span>
+                ) : (
+                  <span>Xác nhận gửi bếp ngay</span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmSubmitOpen(false)}
+                className="min-h-[40px] w-full rounded-full text-xs font-semibold text-[#56423c] hover:bg-[#f5ecea]"
+              >
+                Chờ bạn chọn thêm
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <CallStaffSheet
         isOpen={isCallStaffOpen}

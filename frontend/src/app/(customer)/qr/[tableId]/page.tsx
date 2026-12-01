@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState, useRef } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
 import { useCartStore } from '@/stores/useCartStore';
 import { customerMenuService, TableInfoDto } from '@/services/customerMenuService';
+import { TablePinModal } from '@/components/customer/TablePinModal';
 import {
   QrCode,
   ArrowRight,
@@ -13,6 +14,7 @@ import {
   Users,
   Loader2,
   RefreshCw,
+  KeyRound,
 } from 'lucide-react';
 
 function TableQrEntryContent() {
@@ -25,12 +27,16 @@ function TableQrEntryContent() {
 
   const router = useRouter();
   const setTable = useCartStore((state) => state.setTable);
+  const setTableSession = useCartStore((state) => state.setTableSession);
   const syncOrder = useCartStore((state) => state.syncOrder);
+  const deviceId = useCartStore((state) => state.deviceId);
 
   const [tableInfo, setTableInfo] = useState<TableInfoDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [countdown, setCountdown] = useState(3);
+  const [requiresPinModal, setRequiresPinModal] = useState(false);
+  const [hostPin, setHostPin] = useState<string | null>(null);
 
   // 3D Tilt calculation strictly limited to ±8 degrees (Performance Budget: Rule 04)
   const cardRef = useRef<HTMLDivElement>(null);
@@ -89,6 +95,35 @@ function TableQrEntryContent() {
           setTableInfo(info);
           setTable(info.id, info.tableNumber, token || null, info.currentOrderId || null);
 
+          // AC-01 & AC-02: Kiểm tra trạng thái phiên bàn (Host vs Member yêu cầu PIN 4 số)
+          if (token) {
+            try {
+              const sessionStatus = await customerMenuService.getTableSessionStatus(
+                info.id,
+                deviceId
+              );
+              if (isMounted && sessionStatus) {
+                if (sessionStatus.isHost) {
+                  setHostPin(sessionStatus.sessionPin ?? null);
+                  setTableSession({
+                    isHost: true,
+                    sessionPin: sessionStatus.sessionPin ?? null,
+                    pinVerified: true,
+                  });
+                } else if (sessionStatus.requiresPin) {
+                  setTableSession({
+                    isHost: false,
+                    sessionPin: null,
+                    pinVerified: false,
+                  });
+                  setRequiresPinModal(true);
+                }
+              }
+            } catch {
+              // Nếu backend chưa bật phiên bàn hoặc offline -> vẫn cho phép vào menu bình thường
+            }
+          }
+
           // AC-04: Tự động khôi phục phiên đơn hàng nếu bàn đang có đơn
           if (info.currentOrderId) {
             try {
@@ -123,24 +158,24 @@ function TableQrEntryContent() {
     return () => {
       isMounted = false;
     };
-  }, [tableId, token, setTable, syncOrder]);
+  }, [tableId, token, deviceId, setTable, setTableSession, syncOrder]);
 
-  // Auto redirect countdown: 3s timer with visible countdown
+  // Auto redirect countdown: tạm dừng nếu thành viên thứ 2 cần nhập PIN 4 số
   useEffect(() => {
-    if (!loading && !error && tableInfo) {
+    if (!loading && !error && tableInfo && !requiresPinModal) {
       const interval = setInterval(() => {
         setCountdown((prev) => (prev > 0 ? prev - 1 : 0));
       }, 1000);
       return () => clearInterval(interval);
     }
-  }, [loading, error, tableInfo]);
+  }, [loading, error, tableInfo, requiresPinModal]);
 
   // Navigate cleanly in an effect when countdown reaches 0
   useEffect(() => {
-    if (!loading && !error && tableInfo && countdown === 0) {
+    if (!loading && !error && tableInfo && !requiresPinModal && countdown === 0) {
       router.push('/menu');
     }
-  }, [loading, error, tableInfo, countdown, router]);
+  }, [loading, error, tableInfo, requiresPinModal, countdown, router]);
 
   return (
     <div className="min-h-screen bg-[#fff8f6] text-[#1e1b1a] flex flex-col items-center justify-center p-6 text-center select-none">
@@ -231,6 +266,21 @@ function TableQrEntryContent() {
               <span className="text-[#00873a] font-bold">Trực tiếp tại bàn</span>
             </div>
 
+            {hostPin && (
+              <div className="mb-4 w-full rounded-2xl bg-amber-50 border border-amber-300/80 px-4 py-3 text-center">
+                <p className="flex items-center justify-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-800">
+                  <KeyRound className="h-3.5 w-3.5 text-amber-600" />
+                  <span>Bạn là Chủ Bàn · Mã mời nhóm</span>
+                </p>
+                <p className="ops-nums mt-1 font-display text-2xl font-extrabold tracking-[0.25em] text-[#9a401c]">
+                  {hostPin}
+                </p>
+                <p className="mt-0.5 text-[11px] text-amber-700">
+                  Chia sẻ 4 số này để bạn bè cùng bàn tham gia giỏ hàng nhóm
+                </p>
+              </div>
+            )}
+
             <p className="text-xs text-[#56423c] leading-relaxed mb-6">
               Quý khách vui lòng chọn món ăn trên thực đơn điện tử Phố Cổ. Đơn gọi
               món sẽ được chuyển thẳng tới Bếp &amp; Quầy bar ngay tức thì.
@@ -260,6 +310,30 @@ function TableQrEntryContent() {
           </>
         )}
       </div>
+
+      {tableInfo && (
+        <TablePinModal
+          isOpen={requiresPinModal}
+          tableId={tableInfo.id}
+          tableNumber={tableInfo.tableNumber}
+          deviceId={deviceId}
+          onSuccess={({ sessionToken, customerName }) => {
+            setTable(tableInfo.id, tableInfo.tableNumber, sessionToken, tableInfo.currentOrderId || null);
+            setTableSession({
+              isHost: false,
+              sessionPin: null,
+              pinVerified: true,
+              actorName: customerName,
+            });
+            setRequiresPinModal(false);
+            router.push('/menu');
+          }}
+          onCancel={() => {
+            setRequiresPinModal(false);
+            router.push('/menu');
+          }}
+        />
+      )}
     </div>
   );
 }

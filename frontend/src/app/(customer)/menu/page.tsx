@@ -160,7 +160,12 @@ function MenuCustomerContent() {
   }, [urlTab]);
 
   const {
+    tableId,
     tableNumber,
+    tableToken,
+    isTableHost,
+    sessionPin,
+    connectSharedCart,
     addItem,
     updateQuantity,
     getTotalAmount,
@@ -169,6 +174,14 @@ function MenuCustomerContent() {
     getPlacedItemCount,
     registerDishImages,
   } = useCartStore();
+
+  // AC-03 & AC-05: Đồng bộ giỏ hàng nhóm STOMP trực tiếp ngay khi đang xem thực đơn
+  useEffect(() => {
+    if (!mounted || !tableId || !tableToken) return;
+    connectSharedCart(tableId, tableToken, () => {
+      router.push('/orders');
+    });
+  }, [mounted, tableId, tableToken, connectSharedCart, router]);
 
   const displayTable = mounted ? (tableNumber || 'Bàn chưa chọn') : 'Bàn...';
   const cartCount = mounted ? getTotalItemCount() : 0;
@@ -359,6 +372,8 @@ function MenuCustomerContent() {
         title="Phố Cổ"
         subtitle={activeTab === 'search' ? 'Tìm & Gợi Ý Món' : 'Thực Đơn'}
         tableNumber={displayTable}
+        sessionPin={mounted ? sessionPin : null}
+        isHost={mounted ? isTableHost : false}
         onOpenCallStaff={() => setIsCallStaffOpen(true)}
       />
 

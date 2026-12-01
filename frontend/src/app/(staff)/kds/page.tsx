@@ -195,6 +195,21 @@ export default function KitchenDisplayScreen() {
               setTickets((prev) =>
                 applyKdsOrderStatusEvent(prev, payload.data.id, payload.data.status)
               );
+            } else if (payload?.action === 'ITEM_NUDGED' && payload?.orderItemId) {
+              setTickets((prev) =>
+                prev.map((ticket) => ({
+                  ...ticket,
+                  items: ticket.items.map((item) =>
+                    item.id === payload.orderItemId
+                      ? {
+                          ...item,
+                          nudgeCount: payload.nudgeCount ?? (item.nudgeCount ?? 0) + 1,
+                          lastNudgedAt: payload.lastNudgedAt ?? new Date().toISOString(),
+                        }
+                      : item
+                  ),
+                }))
+              );
             } else if (payload?.action === 'CREATE_ITEM') {
               fetchTickets(true);
             }

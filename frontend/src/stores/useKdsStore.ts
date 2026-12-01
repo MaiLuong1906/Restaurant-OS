@@ -66,6 +66,18 @@ export const useKdsStore = create<KdsState>((set, get) => ({
                 it.id === payload.data.id ? { ...it, status: payload.data.status } : it
               ),
             }));
+          } else if (payload.action === 'ITEM_NUDGED' && payload.orderItemId) {
+            set((state) => ({
+              items: state.items.map((it) =>
+                it.id === payload.orderItemId
+                  ? {
+                      ...it,
+                      nudgeCount: payload.nudgeCount ?? (it.nudgeCount ?? 0) + 1,
+                      lastNudgedAt: payload.lastNudgedAt ?? new Date().toISOString(),
+                    }
+                  : it
+              ),
+            }));
           }
         } catch (e) {
           console.error('[KDS STOMP] Parse message error:', e);

@@ -69,6 +69,84 @@ export interface CustomerOrderItemResponse {
   slaDeadline?: string | null;
   updatedAt?: string | null;
   imageUrl?: string | null;
+  nudgeCount?: number | null;
+  lastNudgedAt?: string | null;
+  isExpedited?: boolean | null;
+}
+
+export interface CustomerNudgeResponse {
+  orderItemId: string;
+  nudgeCount: number;
+  lastNudgedAt: string;
+  cooldownSecondsLeft: number;
+  message: string;
+}
+
+export interface TableSessionStatusResponse {
+  tableId: string;
+  tableNumber: string;
+  tableStatus: string;
+  hasActiveSession: boolean;
+  isHost: boolean;
+  sessionPin?: string | null;
+  requiresPin: boolean;
+}
+
+export interface JoinTableSessionRequest {
+  pin: string;
+  deviceId?: string;
+  customerName?: string;
+}
+
+export interface JoinTableSessionResponse {
+  success: boolean;
+  tableId: string;
+  tableNumber: string;
+  sessionToken: string;
+  message: string;
+}
+
+export interface SharedCartItemDto {
+  itemKey: string;
+  dishId: string;
+  dishName: string;
+  portionId?: string | null;
+  portionName?: string | null;
+  unitPrice: number; // VND integer
+  quantity: number;
+  notes?: string | null;
+  modifiers?: string | null;
+  addedByDeviceId?: string | null;
+  addedByName?: string | null;
+  addedAt?: string | null;
+}
+
+export interface SharedTableCartDto {
+  tableId: string;
+  items: SharedCartItemDto[];
+  totalAmount: number; // VND integer
+  isSubmitLocked: boolean;
+  submitLockedBy?: string | null;
+  submitLockExpiresAt?: string | null;
+  version: number;
+}
+
+export type SharedCartActionType =
+  | 'ADD_ITEM'
+  | 'UPDATE_QTY'
+  | 'REMOVE_ITEM'
+  | 'LOCK_SUBMIT'
+  | 'UNLOCK_SUBMIT'
+  | 'CLEAR';
+
+export interface SharedCartActionRequest {
+  action: SharedCartActionType;
+  itemKey?: string | null;
+  item?: SharedCartItemDto | null;
+  delta?: number | null;
+  deviceId?: string | null;
+  actorName?: string | null;
+  idempotencyKey?: string | null;
 }
 
 export interface CustomerOrderResponse {
@@ -265,5 +343,89 @@ export const customerMenuService = {
       throw new ApiError('INVALID_ORDER_ID', 'Mã đơn hàng không hợp lệ', 400);
     }
     return await fetchApi<CustomerOrderResponse>(`/orders/${orderId}`);
+  },
+
+  /**
+   * Giai đoạn 1: Khách giục bếp cho món đang chờ >= 15 phút (cooldown 5 phút)
+   * Endpoint: POST /api/v1/customer/orders/items/{itemId}/nudge
+   */
+  async nudgeOrderItem(itemId: string): Promise<CustomerNudgeResponse> {
+    if (!isUuid(itemId)) {
+      throw new ApiError('INVALID_ITEM_ID', 'Mã món ăn không hợp lệ', 400);
+    }
+    return await fetchApi<CustomerNudgeResponse>(
+      `/customer/orders/items/${itemId}/nudge`,
+      { method: 'POST' }
+    );
+  },
+
+  /**
+   * Giai đoạn 2: Kiểm tra trạng thái phiên bàn (Host / Member & PIN 4 số)
+   * Endpoint: GET /api/v1/customer/tables/{tableId}/session-status
+   */
+  async getTableSessionStatus(
+    tableId: string,
+    deviceId?: string
+  ): Promise<TableSessionStatusResponse> {
+    if (!isUuid(tableId)) {
+      throw new ApiError('INVALID_TABLE_ID', 'Mã bàn không hợp lệ', 400);
+    }
+    const qs = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : '';
+    return await fetchApi<TableSessionStatusResponse>(
+      `/customer/tables/${tableId}/session-status${qs}`
+    );
+  },
+
+  /**
+   * Giai đoạn 2: Khách thứ 2 nhập mã PIN 4 số để gia nhập phiên bàn
+   * Endpoint: POST /api/v1/customer/tables/{tableId}/join-session
+   */
+  async joinTableSession(
+    tableId: string,
+    req: JoinTableSessionRequest
+  ): Promise<JoinTableSessionResponse> {
+    if (!isUuid(tableId)) {
+      throw new ApiError('INVALID_TABLE_ID', 'Mã bàn không hợp lệ', 400);
+    }
+    return await fetchApi<JoinTableSessionResponse>(
+      `/customer/tables/${tableId}/join-session`,
+      {
+        method: 'POST',
+        body: JSON.stringify(req),
+      }
+    );
+  },
+
+  /**
+   * Giai đoạn 3: Lấy snapshot giỏ hàng nhóm (Reconnect REST Sync - AC-06)
+   * Endpoint: GET /api/v1/customer/tables/{tableId}/cart
+   */
+  async getSharedTableCart(tableId: string): Promise<SharedTableCartDto> {
+    if (!isUuid(tableId)) {
+      throw new ApiError('INVALID_TABLE_ID', 'Mã bàn không hợp lệ', 400);
+    }
+    return await fetchApi<SharedTableCartDto>(
+      `/customer/tables/${tableId}/cart`
+    );
+  },
+
+  /**
+   * Giai đoạn 3: Thao tác giỏ hàng nhóm qua REST fallback
+   * Endpoint: POST /api/v1/customer/tables/{tableId}/cart/action
+   */
+  async applySharedCartAction(
+    tableId: string,
+    req: SharedCartActionRequest
+  ): Promise<SharedTableCartDto> {
+    if (!isUuid(tableId)) {
+      throw new ApiError('INVALID_TABLE_ID', 'Mã bàn không hợp lệ', 400);
+    }
+    return await fetchApi<SharedTableCartDto>(
+      `/customer/tables/${tableId}/cart/action`,
+      {
+        method: 'POST',
+        body: JSON.stringify(req),
+      }
+    );
   },
 };

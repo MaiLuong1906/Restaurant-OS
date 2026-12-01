@@ -1,0 +1,154 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { useCartStore } from '../useCartStore';
+import { customerMenuService } from '../../services/customerMenuService';
+
+describe('useCartStore - Giỏ Hàng Nhóm, Table Session & Customer Nudge', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    useCartStore.getState().disconnectSharedCart();
+    useCartStore.getState().clearCart();
+    useCartStore.getState().clearPlacedBatches();
+    useCartStore.setState({
+      tableId: '00000000-0000-0000-0000-000000000004',
+      tableNumber: 'Bàn 04',
+      tableToken: 'qr-token-table-4',
+      isTableHost: true,
+      sessionPin: '8492',
+      pinVerified: true,
+      isSubmitLocked: false,
+      submitLockedBy: null,
+      submitLockExpiresAt: null,
+      lastSyncedAt: null,
+    });
+  });
+
+  it('AC-03 & AC-04: applyRemoteCartSnapshot đồng bộ danh sách món, tên người thêm và tổng tiền nguyên VND', () => {
+    const store = useCartStore.getState();
+
+    store.applyRemoteCartSnapshot({
+      tableId: '00000000-0000-0000-0000-000000000004',
+      items: [
+        {
+          itemKey: 'dish-pho::[]',
+          dishId: 'dish-pho',
+          dishName: 'Phở Bò Tái Lăn',
+          unitPrice: 75000,
+          quantity: 2,
+          notes: 'Ít hành',
+          modifiers: '[]',
+          addedByDeviceId: 'dev-member-2',
+          addedByName: 'Mai Lượng',
+          addedAt: '2026-12-01T12:00:00.000Z',
+        },
+      ],
+      totalAmount: 150000,
+      isSubmitLocked: false,
+      submitLockedBy: null,
+      submitLockExpiresAt: null,
+      version: 3,
+    });
+
+    const next = useCartStore.getState();
+    expect(next.items).toHaveLength(1);
+    expect(next.items[0].dish.name).toBe('Phở Bò Tái Lăn');
+    expect(next.items[0].addedByName).toBe('Mai Lượng');
+    expect(next.getTotalAmount()).toBe(150000);
+    expect(next.sharedCartVersion).toBe(3);
+  });
+
+  it('AC-05: applyRemoteCartSnapshot cập nhật trạng thái khóa gửi bếp LOCK_SUBMIT từ thành viên khác', () => {
+    const store = useCartStore.getState();
+    const expiresAt = new Date(Date.now() + 10_000).toISOString();
+
+    store.applyRemoteCartSnapshot({
+      tableId: '00000000-0000-0000-0000-000000000004',
+      items: [],
+      totalAmount: 0,
+      isSubmitLocked: true,
+      submitLockedBy: 'Khách 2',
+      submitLockExpiresAt: expiresAt,
+      version: 4,
+    });
+
+    const next = useCartStore.getState();
+    expect(next.isSubmitLocked).toBe(true);
+    expect(next.submitLockedBy).toBe('Khách 2');
+    expect(next.submitLockExpiresAt).toBe(expiresAt);
+  });
+
+  it('AC-06: syncSharedCartFromRest gọi REST GET cart và reconcile state', async () => {
+    const spy = vi.spyOn(customerMenuService, 'getSharedTableCart').mockResolvedValueOnce({
+      tableId: '00000000-0000-0000-0000-000000000004',
+      items: [
+        {
+          itemKey: 'dish-bun-cha::[]',
+          dishId: 'dish-bun-cha',
+          dishName: 'Bún Chả Than Hoa',
+          unitPrice: 65000,
+          quantity: 1,
+          modifiers: '[]',
+          addedByName: 'Chủ bàn',
+        },
+      ],
+      totalAmount: 65000,
+      isSubmitLocked: false,
+      version: 2,
+    });
+
+    await useCartStore
+      .getState()
+      .syncSharedCartFromRest('00000000-0000-0000-0000-000000000004');
+
+    expect(spy).toHaveBeenCalledWith('00000000-0000-0000-0000-000000000004');
+    expect(useCartStore.getState().items).toHaveLength(1);
+    expect(useCartStore.getState().getTotalAmount()).toBe(65000);
+  });
+
+  it('AC-01 & AC-02: Đổi bàn mới qua setTable tự động xóa sessionPin & trạng thái khóa cũ', () => {
+    useCartStore
+      .getState()
+      .setTable('00000000-0000-0000-0000-000000000009', 'Bàn 09', 'qr-token-9');
+
+    const state = useCartStore.getState();
+    expect(state.tableNumber).toBe('Bàn 09');
+    expect(state.sessionPin).toBeNull();
+    expect(state.pinVerified).toBe(false);
+    expect(state.isSubmitLocked).toBe(false);
+  });
+
+  it('AC-08: recordItemNudge cập nhật số lần nhắc và thời gian nhắc gần nhất cho đúng món', () => {
+    useCartStore.setState({
+      placedBatches: [
+        {
+          id: 'batch-1',
+          batchNumber: 1,
+          title: 'Đợt 1',
+          submittedAt: '12:00',
+          isCompleted: false,
+          items: [
+            {
+              id: 'item-1',
+              dishId: 'dish-1',
+              dishName: 'Phở Bò',
+              description: 'Nóng',
+              imageUrl: '',
+              unitLabel: '1 phần',
+              quantity: 1,
+              unitPrice: 70000,
+              status: 'WAITING',
+              nudgeCount: 0,
+              lastNudgedAt: null,
+            },
+          ],
+        },
+      ],
+    });
+
+    const nudgedAt = '2026-12-01T12:20:00.000Z';
+    useCartStore.getState().recordItemNudge('item-1', 1, nudgedAt);
+
+    const updatedItem = useCartStore.getState().placedBatches[0].items[0];
+    expect(updatedItem.nudgeCount).toBe(1);
+    expect(updatedItem.lastNudgedAt).toBe(nudgedAt);
+  });
+});
