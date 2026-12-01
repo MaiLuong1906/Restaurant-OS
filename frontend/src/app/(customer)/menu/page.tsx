@@ -166,6 +166,8 @@ function MenuCustomerContent() {
     isTableHost,
     pinVerified,
     sessionPin,
+    sharedCartError,
+    clearSharedCartError,
     connectSharedCart,
     addItem,
     updateQuantity,
@@ -380,6 +382,27 @@ function MenuCustomerContent() {
       />
 
       <main className="mx-auto w-full max-w-md">
+        {mounted && sharedCartError && (
+          <div className="px-4 pt-3">
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-2 rounded-xl bg-[#fff0eb] border border-[#ffb4a2] p-3 text-xs text-[#3e1308] shadow-2xs"
+            >
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-[#ba5831]" />
+                <p className="leading-relaxed">{sharedCartError}</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng thông báo"
+                onClick={clearSharedCartError}
+                className="shrink-0 rounded-full p-1 text-[#89726a] hover:bg-[#ffdbcf]/60"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
         {activeTab === 'menu' ? (
           <>
             {/* Quick Search Bar & Vegetarian Toggle */}

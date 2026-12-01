@@ -252,4 +252,75 @@ describe('useCartStore - Giỏ Hàng Nhóm, Table Session & Customer Nudge', () 
     expect(updatedItem.nudgeCount).toBe(1);
     expect(updatedItem.lastNudgedAt).toBe(nudgedAt);
   });
+
+  it('SF-5: submitOrderToKitchen gửi kèm cờ fromSharedCart = true để Backend chỉ xóa giỏ cho đơn từ khách', async () => {
+    useCartStore.getState().applyRemoteCartSnapshot({
+      tableId: '00000000-0000-0000-0000-000000000004',
+      items: [
+        {
+          itemKey: 'dish-1::[]',
+          dishId: '00000000-0000-0000-0000-000000000099',
+          dishName: 'Phở Gà',
+          unitPrice: 60000,
+          quantity: 1,
+          modifiers: '[]',
+        },
+      ],
+      totalAmount: 60000,
+      isSubmitLocked: false,
+      version: 1,
+    });
+
+    const createOrderSpy = vi
+      .spyOn(customerMenuService, 'createOrder')
+      .mockResolvedValueOnce({
+        id: '00000000-0000-0000-0000-000000000777',
+        tableId: '00000000-0000-0000-0000-000000000004',
+        orderCode: 'ORD-777',
+        status: 'PLACED',
+        totalAmount: 60000,
+        createdAt: '2026-12-01T12:00:00.000Z',
+        items: [],
+      });
+
+    await useCartStore.getState().submitOrderToKitchen('idem-shared-1');
+
+    expect(createOrderSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tableId: '00000000-0000-0000-0000-000000000004',
+        idempotencyKey: 'idem-shared-1',
+        fromSharedCart: true,
+      })
+    );
+  });
+
+  it('SF-8: khi thao tác giỏ hàng bị từ chối 4xx sẽ ghi nhận sharedCartError và tự đồng bộ lại giỏ từ REST', async () => {
+    useCartStore.setState({ isSharedCartConnected: true, sharedCartError: null });
+
+    vi.spyOn(customerMenuService, 'applySharedCartAction').mockRejectedValueOnce({
+      status: 423,
+      message: 'Giỏ hàng đang được gửi xuống bếp bởi Khách 1.',
+    });
+    const syncSpy = vi
+      .spyOn(customerMenuService, 'getSharedTableCart')
+      .mockResolvedValueOnce({
+        tableId: '00000000-0000-0000-0000-000000000004',
+        items: [],
+        totalAmount: 0,
+        isSubmitLocked: true,
+        submitLockedBy: 'Khách 1',
+        version: 9,
+      });
+
+    useCartStore.getState().clearCart();
+
+    // Đợi microtask xử lý catch bất đồng bộ
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(useCartStore.getState().sharedCartError).toContain('Khách 1');
+    expect(syncSpy).toHaveBeenCalledWith('00000000-0000-0000-0000-000000000004');
+
+    useCartStore.getState().clearSharedCartError();
+    expect(useCartStore.getState().sharedCartError).toBeNull();
+  });
 });

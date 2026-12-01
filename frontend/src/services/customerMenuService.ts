@@ -52,6 +52,7 @@ export interface CreateCustomerOrderRequest {
   items: CreateCustomerOrderItemRequest[];
   customerNotes?: string | null;
   idempotencyKey?: string | null;
+  fromSharedCart?: boolean;
 }
 
 export interface CustomerOrderItemResponse {
@@ -158,6 +159,17 @@ export interface SharedCartActionRequest {
   deviceId?: string | null;
   actorName?: string | null;
   idempotencyKey?: string | null;
+}
+
+export interface SharedCartErrorEvent {
+  action?: string | null;
+  deviceId?: string | null;
+  actorName?: string | null;
+  idempotencyKey?: string | null;
+  status?: number;
+  code?: string | null;
+  message?: string | null;
+  timestamp?: string | null;
 }
 
 export interface CustomerOrderResponse {
@@ -357,7 +369,7 @@ export const customerMenuService = {
   },
 
   /**
-   * Giai đoạn 1: Khách giục bếp cho món đang chờ >= 15 phút (cooldown 5 phút)
+   * Giai đoạn 1: Khách giục bếp cho món đang chờ khi quá SLA của món (cooldown 5 phút)
    * Endpoint: POST /api/v1/customer/orders/items/{itemId}/nudge
    */
   async nudgeOrderItem(itemId: string): Promise<CustomerNudgeResponse> {
@@ -376,14 +388,18 @@ export const customerMenuService = {
    */
   async getTableSessionStatus(
     tableId: string,
-    deviceId?: string
+    deviceId?: string,
+    tableToken?: string
   ): Promise<TableSessionStatusResponse> {
     if (!isUuid(tableId)) {
       throw new ApiError('INVALID_TABLE_ID', 'Mã bàn không hợp lệ', 400);
     }
     const qs = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : '';
     return await fetchApi<TableSessionStatusResponse>(
-      `/customer/tables/${tableId}/session-status${qs}`
+      `/customer/tables/${tableId}/session-status${qs}`,
+      tableToken
+        ? { headers: { 'X-Table-Token': tableToken } }
+        : {}
     );
   },
 
@@ -393,7 +409,8 @@ export const customerMenuService = {
    */
   async joinTableSession(
     tableId: string,
-    req: JoinTableSessionRequest
+    req: JoinTableSessionRequest,
+    tableToken?: string
   ): Promise<JoinTableSessionResponse> {
     if (!isUuid(tableId)) {
       throw new ApiError('INVALID_TABLE_ID', 'Mã bàn không hợp lệ', 400);
@@ -403,6 +420,7 @@ export const customerMenuService = {
       {
         method: 'POST',
         body: JSON.stringify(req),
+        ...(tableToken ? { headers: { 'X-Table-Token': tableToken } } : {}),
       }
     );
   },

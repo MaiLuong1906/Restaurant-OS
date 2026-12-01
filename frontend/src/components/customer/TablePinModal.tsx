@@ -9,6 +9,7 @@ export interface TablePinModalProps {
   tableId: string;
   tableNumber: string;
   deviceId: string;
+  tableToken?: string;
   /** Số giây khóa còn lại trả về từ GET /session-status (giữ đồng bộ ngay cả sau F5) */
   initialLockoutSeconds?: number;
   onSuccess: (params: { sessionToken: string; customerName: string }) => void;
@@ -70,6 +71,7 @@ export function TablePinModal({
   tableId,
   tableNumber,
   deviceId,
+  tableToken,
   initialLockoutSeconds = 0,
   onSuccess,
   onCancel,
@@ -168,11 +170,15 @@ export function TablePinModal({
     const trimmedName = customerName.trim();
 
     try {
-      const res = await customerMenuService.joinTableSession(tableId, {
-        pin: pinValue,
-        deviceId,
-        customerName: trimmedName || undefined,
-      });
+      const res = await customerMenuService.joinTableSession(
+        tableId,
+        {
+          pin: pinValue,
+          deviceId,
+          customerName: trimmedName || undefined,
+        },
+        tableToken
+      );
 
       if (res.success) {
         writeStoredLockoutSeconds(tableId, deviceId, 0);

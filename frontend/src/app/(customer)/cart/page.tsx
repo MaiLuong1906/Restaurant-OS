@@ -28,6 +28,7 @@ import {
   Users,
   Lock,
   Wifi,
+  X,
 } from 'lucide-react';
 
 export default function CustomerCartPage() {
@@ -73,6 +74,8 @@ export default function CustomerCartPage() {
     isSharedCartConnected,
     isSubmitLocked,
     submitLockedBy,
+    sharedCartError,
+    clearSharedCartError,
     items,
     customerNotes,
     tableAllergyNote,
@@ -382,6 +385,27 @@ export default function CustomerCartPage() {
                 <strong>{submitLockedBy}</strong> đang xác nhận gửi giỏ nhóm xuống bếp. Giỏ hàng tạm khóa trong giây lát để tránh trùng đơn.
               </p>
             </div>
+          </div>
+        )}
+
+        {/* SF-8: Thông báo lỗi đồng bộ thao tác giỏ hàng nhóm từ STOMP/REST */}
+        {sharedCartError && (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-2.5 rounded-xl bg-[#fff0eb] border border-[#ffb4a2] p-3.5 text-xs text-[#3e1308] shadow-2xs"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-[#ba5831]" />
+              <p className="leading-relaxed">{sharedCartError}</p>
+            </div>
+            <button
+              type="button"
+              aria-label="Đóng thông báo"
+              onClick={clearSharedCartError}
+              className="shrink-0 rounded-full p-1 text-[#89726a] hover:bg-[#ffdbcf]/60"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 

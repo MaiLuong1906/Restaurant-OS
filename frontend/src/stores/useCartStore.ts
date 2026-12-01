@@ -14,6 +14,7 @@ import {
   type SharedTableCartDto,
   type SharedCartItemDto,
   type SharedCartActionRequest,
+  type SharedCartErrorEvent,
 } from '../services/customerMenuService';
 
 export type CustomerPaymentMethod = 'vietqr' | 'cash' | 'pos';
@@ -123,6 +124,7 @@ function mapSharedDtoItemToCartItem(
 // Quản lý phiên STOMP duy nhất ngoài Zustand state để không bị serialize vào localStorage
 let activeTableStompClient: Client | null = null;
 let activeTableSubscription: StompSubscription | null = null;
+let activeTableErrorSubscription: StompSubscription | null = null;
 let activeSubscribedTableId: string | null = null;
 let activeVisibilityHandler: (() => void) | null = null;
 let activeOrderSubmittedCallback: ((orderId: string) => void) | null = null;
@@ -171,7 +173,9 @@ interface CartState {
   sharedCartVersion: number;
   lastSyncedAt: number | null;
   lastSubmittedOrderId: string | null;
+  sharedCartError: string | null;
 
+  clearSharedCartError: () => void;
   registerDishImages: (dishes: { id: string; imageUrl?: string | null }[]) => void;
   setTable: (
     tableId: string,
@@ -250,8 +254,14 @@ function publishSharedCartAction(
   // Chỉ gọi REST fallback khi đã kết nối phiên bàn có token hợp lệ
   const state = useCartStore.getState();
   if (state.tableToken && state.isSharedCartConnected) {
-    customerMenuService.applySharedCartAction(tableId, request).catch(() => {
-      // Degrade êm về LocalStorage nếu server/Redis tạm thời không phản hồi
+    customerMenuService.applySharedCartAction(tableId, request).catch((err: unknown) => {
+      const apiErr = err as { status?: number; message?: string };
+      if (apiErr.status && apiErr.status >= 400 && apiErr.status < 500) {
+        useCartStore.setState({
+          sharedCartError: apiErr.message || 'Không thể cập nhật giỏ hàng nhóm lúc này.',
+        });
+        useCartStore.getState().syncSharedCartFromRest(tableId);
+      }
     });
   }
 }
@@ -289,6 +299,9 @@ export const useCartStore = create<CartState>()(
       sharedCartVersion: 0,
       lastSyncedAt: null,
       lastSubmittedOrderId: null,
+      sharedCartError: null,
+
+      clearSharedCartError: () => set({ sharedCartError: null }),
 
       registerDishImages: (dishes) => {
         set((state) => {
@@ -808,6 +821,8 @@ export const useCartStore = create<CartState>()(
 
         const subscribeTableCart = () => {
           activeTableSubscription?.unsubscribe();
+          activeTableErrorSubscription?.unsubscribe();
+
           activeTableSubscription = client.subscribe(
             `/topic/table/${tableId}/cart`,
             (message) => {
@@ -830,6 +845,7 @@ export const useCartStore = create<CartState>()(
                     isSubmitLocked: false,
                     submitLockedBy: null,
                     submitLockExpiresAt: null,
+                    sharedCartError: null,
                     activeOrderId: payload.orderId,
                     lastSubmittedOrderId: payload.orderId,
                     lastSyncedAt: Date.now(),
@@ -847,6 +863,27 @@ export const useCartStore = create<CartState>()(
                 }
               } catch {
                 // Bỏ qua frame không hợp lệ
+              }
+            }
+          );
+
+          // SF-8: Lắng nghe phản hồi lỗi thao tác giỏ hàng STOMP để báo người dùng và đồng bộ lại giỏ chuẩn từ REST
+          activeTableErrorSubscription = client.subscribe(
+            `/topic/table/${tableId}/cart/errors`,
+            (message) => {
+              try {
+                const errPayload = JSON.parse(message.body) as SharedCartErrorEvent;
+                const myDeviceId = get().deviceId;
+                if (!errPayload.deviceId || errPayload.deviceId === myDeviceId) {
+                  set({
+                    sharedCartError:
+                      errPayload.message ||
+                      'Không thể cập nhật giỏ hàng lúc này. Đã đồng bộ lại trạng thái mới nhất của bàn.',
+                  });
+                  get().syncSharedCartFromRest(tableId);
+                }
+              } catch {
+                // Bỏ qua frame lỗi không hợp lệ
               }
             }
           );
@@ -907,6 +944,8 @@ export const useCartStore = create<CartState>()(
         suppressRemoteAllergyUntil = 0;
         activeTableSubscription?.unsubscribe();
         activeTableSubscription = null;
+        activeTableErrorSubscription?.unsubscribe();
+        activeTableErrorSubscription = null;
         if (activeTableStompClient?.active) {
           activeTableStompClient.deactivate();
         }
@@ -1009,6 +1048,7 @@ export const useCartStore = create<CartState>()(
           items: reqItems,
           customerNotes: state.customerNotes || null,
           idempotencyKey: keyToUse,
+          fromSharedCart: true,
         };
 
         const order = await customerMenuService.createOrder(req);

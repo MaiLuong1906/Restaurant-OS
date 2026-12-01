@@ -39,7 +39,7 @@ export function formatCooldownTimer(totalSeconds: number): string {
 /**
  * Tính toán điều kiện được phép bấm "Nhắc bếp" (Customer Nudge) bám sát AC-07 & AC-08:
  * - Chỉ áp dụng cho món ở trạng thái WAITING.
- * - Ưu tiên mốc SLA linh hoạt theo từng món (item.slaDeadline: VD đồ uống 5p, khai vị 10p, món chính 15p, lẩu 20p).
+ * - Ưu tiên mốc SLA theo nhóm DishCategory của món (item.slaDeadline: DRINK/DESSERT 5p, APPETIZER/SIDE_DISH 10p, MAIN/COMBO 15p).
  * - Fallback về createdAt + 15 phút nếu không có slaDeadline.
  * - Cách lần nhắc gần nhất (lastNudgedAt) >= 5 phút (300s).
  */
