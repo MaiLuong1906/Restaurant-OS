@@ -95,6 +95,7 @@ public interface TableReservationRepository
               AND r.status = :status
               AND r.checkedInAt IS NOT NULL
               AND r.checkedInAt >= :since
+              AND r.depositAppliedBillId IS NULL
             ORDER BY r.checkedInAt DESC
             """)
     List<TableReservationEntity> findRecentByTableIdsAndStatus(
