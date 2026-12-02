@@ -112,7 +112,9 @@ public class SecurityConfig {
                         // 8. Quản lý ca mở, Đơn xin nghỉ phép & Phiếu lương/Tip nhân viên (kết hợp @PreAuthorize & chống IDOR)
                         .requestMatchers("/api/v1/staff/schedule/**", "/api/v1/staff/leaves/**", "/api/v1/staff/payroll/**", "/api/v1/admin/leaves/**").authenticated()
 
-                        // 9. Đặt bàn & Check-in POS (kết hợp @PreAuthorize chi tiết theo từng method)
+                        // 9. Đặt bàn & Check-in POS: mở riêng kiểm tra bàn trống, tạo đặt bàn & hủy theo mã+SĐT cho khách (không đăng nhập)
+                        .requestMatchers(HttpMethod.GET, "/api/v1/reservations/available-tables").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/reservations", "/api/v1/reservations/cancel-by-code").permitAll()
                         .requestMatchers("/api/v1/reservations/**").authenticated()
 
                         // 10. Đơn hàng: /active & /items/*/serve bắt buộc đăng nhập đúng quyền; POST /orders & GET /orders/{id} hỗ trợ thêm Customer QR Token
@@ -120,6 +122,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/orders/items/*/serve").hasAuthority("ORDER:ITEM_SERVE_EXPEDITE:UPDATE")
                         .requestMatchers(HttpMethod.POST, "/api/v1/orders").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/orders/*").permitAll()
+
+                        // 10b. Customer Portal APIs (Xác thực qua X-Table-Token hoặc Table PIN)
+                        .requestMatchers("/api/v1/customer/**").permitAll()
 
                         // 11. Danh sách bàn: GET /api/v1/tables & PATCH /api/v1/tables/*/status bắt buộc đăng nhập đúng quyền; GET /api/v1/tables/{id} mở cho QR bàn
                         .requestMatchers(HttpMethod.GET, "/api/v1/tables").hasAuthority("TABLE:FLOOR_PLAN:VIEW")
@@ -129,6 +134,11 @@ public class SecurityConfig {
                         // 12. Kho nguyên vật liệu: xem tồn kho & nhập kho
                         .requestMatchers(HttpMethod.GET, "/api/v1/inventory/**").hasAuthority("INVENTORY:STOCK:VIEW")
                         .requestMatchers(HttpMethod.POST, "/api/v1/inventory/stock-in").hasAuthority("INVENTORY:PO_INBOUND:APPROVE")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/inventory/purchase-orders/*/receive").hasAuthority("INVENTORY:PO_INBOUND:APPROVE")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/inventory/purchase-orders", "/api/v1/inventory/purchase-orders/*/order", "/api/v1/inventory/purchase-orders/*/cancel").hasAuthority("INVENTORY:PO:CREATE_APPROVE")
+
+                        // 13. Nghiệp vụ Thu ngân POS (Gộp bàn / Tách bàn, Thanh toán & Ca thu ngân - kết hợp @PreAuthorize chi tiết theo từng method)
+                        .requestMatchers("/api/v1/pos/**").authenticated()
 
                         // Mọi endpoint nghiệp vụ còn lại bắt buộc phải xác thực Token
                         .anyRequest().authenticated());

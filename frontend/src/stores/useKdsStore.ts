@@ -66,6 +66,24 @@ export const useKdsStore = create<KdsState>((set, get) => ({
                 it.id === payload.data.id ? { ...it, status: payload.data.status } : it
               ),
             }));
+          } else if (
+            payload.action === 'ITEM_NUDGED' &&
+            payload.orderItemId &&
+            typeof payload.nudgeCount === 'number' &&
+            typeof payload.lastNudgedAt === 'string'
+          ) {
+            // S3: Chỉ tin số liệu server gửi; bỏ qua event thiếu số liệu hoặc trùng/cũ (nudgeCount không tăng)
+            set((state) => ({
+              items: state.items.map((it) =>
+                it.id === payload.orderItemId && payload.nudgeCount > (it.nudgeCount ?? 0)
+                  ? {
+                      ...it,
+                      nudgeCount: payload.nudgeCount,
+                      lastNudgedAt: payload.lastNudgedAt,
+                    }
+                  : it
+              ),
+            }));
           }
         } catch (e) {
           console.error('[KDS STOMP] Parse message error:', e);

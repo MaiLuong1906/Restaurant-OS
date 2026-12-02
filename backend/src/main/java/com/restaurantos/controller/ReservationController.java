@@ -36,7 +36,6 @@ public class ReservationController {
     }
 
     @GetMapping("/available-tables")
-    @PreAuthorize("hasAuthority('TABLE:RESERVATION:VIEW')")
     @Operation(summary = "Kiểm tra bàn trống khả dụng (UC_CASH_01 <<include>>)")
     public ResponseEntity<ApiResponse<List<AvailableTableResponse>>> getAvailableTables(
             @RequestParam("time") Instant reservationTime,
@@ -49,7 +48,6 @@ public class ReservationController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAuthority('TABLE:RESERVATION:CREATE')")
     @Operation(summary = "Tạo đơn đặt bàn mới & thu cọc (UC_CASH_01)")
     public ResponseEntity<ApiResponse<ReservationResponse>> createReservation(
             @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey,
@@ -98,6 +96,16 @@ public class ReservationController {
     public ResponseEntity<ApiResponse<ReservationResponse>> checkInReservation(@PathVariable UUID id) {
         ReservationResponse checkedIn = reservationService.checkInReservation(id);
         return ResponseEntity.ok(ApiResponse.success(checkedIn, "Check-in nhận bàn thành công"));
+    }
+
+    @PostMapping("/cancel-by-code")
+    @Operation(summary = "Khách hủy đơn đặt bàn theo mã đặt bàn và SĐT đối chiếu")
+    public ResponseEntity<ApiResponse<ReservationResponse>> cancelReservationByCode(
+            @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody GuestCancelReservationRequest request
+    ) {
+        ReservationResponse cancelled = reservationService.cancelReservationByCode(request, idempotencyKey);
+        return ResponseEntity.ok(ApiResponse.success(cancelled, "Hủy đặt bàn thành công"));
     }
 
     @PostMapping("/{id}/cancel")

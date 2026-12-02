@@ -73,8 +73,21 @@ public class OrderItemEntity {
     @Column(name = "expedited_at")
     private Instant expeditedAt;
 
+    @Builder.Default
+    @Column(name = "nudge_count", nullable = false)
+    private Integer nudgeCount = 0;
+
+    @Column(name = "last_nudged_at")
+    private Instant lastNudgedAt;
+
     @Column(name = "served_at")
     private Instant servedAt;
+
+    @Column(name = "source_table_id")
+    private UUID sourceTableId;
+
+    @Column(name = "source_order_id")
+    private UUID sourceOrderId;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;

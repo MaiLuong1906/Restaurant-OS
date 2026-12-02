@@ -1,13 +1,16 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCartStore } from '@/stores/useCartStore';
+import { useTableSessionGuard } from '@/lib/useTableSessionGuard';
 import { customerMenuService } from '@/services/customerMenuService';
-import { formatVND } from '@/lib/utils';
+import { formatVND, generateIdempotencyKey } from '@/lib/utils';
 import {
   FALLBACK_DISH_IMAGE,
+  triggerHaptic,
 } from '@/lib/customer-menu-data';
+import { getNudgeEligibility } from '@/lib/nudgeHelpers';
 import { CustomerHeader } from '@/components/customer/CustomerHeader';
 import { CustomerBottomNav } from '@/components/customer/CustomerBottomNav';
 import { CallStaffSheet } from '@/components/customer/CallStaffSheet';
@@ -24,24 +27,40 @@ import {
   Receipt,
   ChevronRight,
   AlertCircle,
+  BellRing,
+  Loader2,
 } from 'lucide-react';
 
 export default function CustomerOrdersTrackingPage() {
   const router = useRouter();
   const [isClientMounted, setIsClientMounted] = useState(false);
   const [isCallStaffOpen, setIsCallStaffOpen] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [nudgingItemId, setNudgingItemId] = useState<string | null>(null);
+  const [nudgeFeedback, setNudgeFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     setIsClientMounted(true);
+    setNowMs(Date.now());
   }, []);
 
   const {
+    tableId,
     tableNumber,
+    tableToken,
+    isTableHost,
+    pinVerified,
+    sessionPin,
     activeOrderId,
     activeOrderCode,
     activeOrderTotal,
     placedBatches,
+    connectSharedCart,
     syncOrder,
+    recordItemNudge,
     registerDishImages,
     clearPlacedBatches,
     getTotalItemCount,
@@ -64,6 +83,51 @@ export default function CustomerOrdersTrackingPage() {
     totalOrderedItems > 0 &&
     allItems.length > 0 &&
     allItems.every((i) => i.status === 'SERVED' || i.status === 'REJECTED');
+
+  const hasWaitingItems = allItems.some((i) => i.status === 'WAITING');
+
+  // Đồng hồ tick mỗi 1 giây phục vụ đếm ngược SLA 15 phút & Cooldown 5 phút (AC-07, AC-08)
+  useEffect(() => {
+    if (!isClientMounted || !hasWaitingItems) return;
+    const tick = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(tick);
+  }, [isClientMounted, hasWaitingItems]);
+
+  const nudgeIdempotencyKeysRef = useRef<Record<string, string>>({});
+
+  const handleNudgeItem = async (itemId: string) => {
+    if (nudgingItemId) return;
+    triggerHaptic(20);
+    setNudgingItemId(itemId);
+    setNudgeFeedback(null);
+    // S1: Giữ 1 UUID idempotencyKey cố định cho mỗi lần bấm nhắc tới khi call kết thúc
+    const idempotencyKey =
+      nudgeIdempotencyKeysRef.current[itemId] || generateIdempotencyKey();
+    nudgeIdempotencyKeysRef.current[itemId] = idempotencyKey;
+    try {
+      const res = await customerMenuService.nudgeOrderItem(itemId, idempotencyKey);
+      delete nudgeIdempotencyKeysRef.current[itemId];
+      recordItemNudge(itemId, res.nudgeCount, res.lastNudgedAt);
+      setNowMs(Date.now());
+      setNudgeFeedback({
+        type: 'success',
+        message: res.message || `Đã gửi thông báo nhắc bếp (lần ${res.nudgeCount}).`,
+      });
+    } catch (err: unknown) {
+      delete nudgeIdempotencyKeysRef.current[itemId];
+      const apiErr = err as { message?: string };
+      setNudgeFeedback({
+        type: 'error',
+        message:
+          apiErr.message ||
+          'Chưa thể nhắc bếp cho món này lúc này. Vui lòng thử lại sau.',
+      });
+    } finally {
+      setNudgingItemId(null);
+    }
+  };
 
   const fetchOrderDetails = useCallback(async () => {
     if (!activeOrderId) return;
@@ -94,6 +158,23 @@ export default function CustomerOrdersTrackingPage() {
       fetchOrderDetails();
     }
   }, [activeOrderId, fetchOrderDetails, registerDishImages]);
+
+  // Đồng bộ ngay khi có thành viên khác trong bàn gửi thêm đợt món mới
+  useEffect(() => {
+    if (!isClientMounted || !tableId || !tableToken) return;
+    if (!isTableHost && !pinVerified) return;
+    connectSharedCart(tableId, tableToken, () => {
+      fetchOrderDetails();
+    });
+  }, [
+    isClientMounted,
+    tableId,
+    tableToken,
+    isTableHost,
+    pinVerified,
+    connectSharedCart,
+    fetchOrderDetails,
+  ]);
 
   // Smart Polling (AC-06 & Rule 04: Chu kỳ 15s, tự ngắt khi 100% SERVED, tạm dừng khi ẩn tab)
   useEffect(() => {
@@ -134,6 +215,8 @@ export default function CustomerOrdersTrackingPage() {
   const latestBatchTime =
     placedBatches.length > 0 ? placedBatches[0].submittedAt : '--:--';
 
+  useTableSessionGuard(isClientMounted);
+
   if (!isClientMounted) {
     return (
       <div className="min-h-screen bg-[#fff8f6] text-[#1e1b1a] pb-28">
@@ -160,11 +243,32 @@ export default function CustomerOrdersTrackingPage() {
         title="Đơn Đã Đặt"
         subtitle="Tiến độ bếp thời gian thực"
         tableNumber={displayTable}
+        sessionPin={sessionPin}
+        isHost={isTableHost}
         showBack
         onOpenCallStaff={() => setIsCallStaffOpen(true)}
       />
 
       <main className="mx-auto w-full max-w-md px-4 pt-4 space-y-5">
+        {nudgeFeedback && (
+          <div
+            role="status"
+            className={`flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold border shadow-2xs ${
+              nudgeFeedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            <span className="leading-snug">{nudgeFeedback.message}</span>
+            <button
+              type="button"
+              onClick={() => setNudgeFeedback(null)}
+              className="shrink-0 text-[11px] font-bold underline"
+            >
+              Đóng
+            </button>
+          </div>
+        )}
         {/* Banner cảnh báo dữ liệu cũ chưa đồng bộ từ QR */}
         {!activeOrderId && placedBatches.length > 0 && (
           <div className="flex items-center justify-between gap-2.5 rounded-xl bg-[#fff5e6] p-3 text-xs text-[#663c00] border border-[#ffd599]/60 shadow-2xs">
@@ -173,10 +277,17 @@ export default function CustomerOrdersTrackingPage() {
             </span>
             <button
               type="button"
-              onClick={() => clearPlacedBatches()}
-              className="shrink-0 rounded-full bg-[#d97706] hover:bg-[#b45309] px-3 py-1 font-bold text-white active:scale-95 transition-all text-[11px]"
+              onClick={() => {
+                if (
+                  typeof window === 'undefined' ||
+                  window.confirm('Xóa dữ liệu đơn lưu tạm cũ trên trình duyệt này?')
+                ) {
+                  clearPlacedBatches();
+                }
+              }}
+              className="shrink-0 min-h-[44px] rounded-full bg-[#d97706] hover:bg-[#b45309] px-3.5 py-2 font-bold text-white active:scale-95 transition-all text-xs"
             >
-              Làm mới dữ liệu
+              Xóa dữ liệu cũ
             </button>
           </div>
         )}
@@ -383,7 +494,7 @@ export default function CustomerOrdersTrackingPage() {
                               <div className="flex items-center gap-1 rounded-full bg-[#ba5831]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#9a401c]">
                                 <Clock className="h-3.5 w-3.5" />
                                 <span>
-                                  {item.etaText || 'Chờ bếp (~5-7p)'}
+                                  {item.etaText || 'Bếp đang chế biến'}
                                 </span>
                               </div>
                             ) : item.status === 'READY' ? (
@@ -416,6 +527,55 @@ export default function CustomerOrdersTrackingPage() {
                           </span>
                         </div>
                       )}
+
+                      {/* AC-07 & AC-08: Nút Khách giục bếp (SLA >= 15p & Cooldown 5p) */}
+                      {item.status === 'WAITING' && (() => {
+                        const eligibility = getNudgeEligibility(item, nowMs);
+                        const isNudgingThis = nudgingItemId === item.id;
+
+                        return (
+                          <div className="flex items-center justify-between gap-2 pt-0.5">
+                            {eligibility.reason === 'BEFORE_SLA' ? (
+                              <button
+                                type="button"
+                                disabled
+                                className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#f5ecea] px-3 py-2 text-xs font-semibold text-[#89726a] cursor-not-allowed"
+                              >
+                                <Clock className="h-3.5 w-3.5 shrink-0" />
+                                <span>{eligibility.label}</span>
+                              </button>
+                            ) : eligibility.reason === 'COOLDOWN' ? (
+                              <button
+                                type="button"
+                                disabled
+                                className="ops-nums flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs font-bold text-amber-800 cursor-not-allowed"
+                              >
+                                <BellRing className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                                <span>{eligibility.label}</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isNudgingThis || Boolean(nudgingItemId)}
+                                onClick={() => handleNudgeItem(item.id)}
+                                className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 px-3 py-2.5 text-xs font-bold text-white shadow-xs active:scale-[0.98] disabled:opacity-60 transition-all"
+                              >
+                                {isNudgingThis ? (
+                                  <>
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    <span>Đang gửi nhắc bếp...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <BellRing className="h-3.5 w-3.5" />
+                                    <span>{eligibility.label}</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })}
