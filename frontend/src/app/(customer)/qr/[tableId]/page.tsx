@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState, useRef } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
 import { useCartStore } from '@/stores/useCartStore';
 import { customerMenuService, TableInfoDto } from '@/services/customerMenuService';
+import { TablePinModal } from '@/components/customer/TablePinModal';
 import {
   QrCode,
   ArrowRight,
@@ -13,6 +14,7 @@ import {
   Users,
   Loader2,
   RefreshCw,
+  KeyRound,
 } from 'lucide-react';
 
 function TableQrEntryContent() {
@@ -25,12 +27,23 @@ function TableQrEntryContent() {
 
   const router = useRouter();
   const setTable = useCartStore((state) => state.setTable);
+  const setTableSession = useCartStore((state) => state.setTableSession);
+  const setActorName = useCartStore((state) => state.setActorName);
   const syncOrder = useCartStore((state) => state.syncOrder);
+  const deviceId = useCartStore((state) => state.deviceId);
+  const savedActorName = useCartStore((state) => state.actorName);
 
   const [tableInfo, setTableInfo] = useState<TableInfoDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [countdown, setCountdown] = useState(3);
+  const [requiresPinModal, setRequiresPinModal] = useState(false);
+  const [pinLockoutSeconds, setPinLockoutSeconds] = useState(0);
+  const [hostPin, setHostPin] = useState<string | null>(null);
+  const [hostDisplayName, setHostDisplayName] = useState(
+    savedActorName && savedActorName !== 'Chủ bàn' && savedActorName !== 'Khách'
+      ? savedActorName
+      : ''
+  );
 
   // 3D Tilt calculation strictly limited to ±8 degrees (Performance Budget: Rule 04)
   const cardRef = useRef<HTMLDivElement>(null);
@@ -86,20 +99,83 @@ function TableQrEntryContent() {
             return;
           }
 
-          setTableInfo(info);
-          setTable(info.id, info.tableNumber, token || null, info.currentOrderId || null);
+          // AC-01 & AC-02: Kiểm tra trạng thái phiên bàn trước khi cấp token vào giỏ nhóm
+          if (token) {
+            const currentStore = useCartStore.getState();
+            // Chỉ tin trạng thái xác thực trong bộ nhớ của phiên làm việc hiện tại (không persist qua F5)
+            const alreadyVerifiedThisTable =
+              currentStore.pinVerified &&
+              currentStore.tableId === info.id &&
+              currentStore.tableToken === token;
 
-          // AC-04: Tự động khôi phục phiên đơn hàng nếu bàn đang có đơn
-          if (info.currentOrderId) {
+            let canJoinTable = true;
             try {
-              const orderDetails = await customerMenuService.getOrderDetails(info.currentOrderId);
-              if (isMounted && orderDetails) {
-                syncOrder(orderDetails);
+              const sessionStatus = await customerMenuService.getTableSessionStatus(
+                info.id,
+                deviceId,
+                token
+              );
+              if (isMounted && sessionStatus) {
+                if (sessionStatus.isHost) {
+                  setTable(info.id, info.tableNumber, token, info.currentOrderId || null);
+                  setHostPin(sessionStatus.sessionPin ?? null);
+                  setPinLockoutSeconds(0);
+                  setTableSession({
+                    isHost: true,
+                    sessionPin: sessionStatus.sessionPin ?? null,
+                    pinVerified: true,
+                  });
+                } else if (sessionStatus.requiresPin) {
+                  if (alreadyVerifiedThisTable) {
+                    setTable(info.id, info.tableNumber, token, info.currentOrderId || null);
+                    setTableSession({
+                      isHost: false,
+                      sessionPin: null,
+                      pinVerified: true,
+                    });
+                  } else {
+                    canJoinTable = false;
+                    // Chưa xác thực PIN: giữ tableToken = null trong store để không thể bypass khi bấm "Chỉ xem thực đơn"
+                    setTable(info.id, info.tableNumber, null, null);
+                    setPinLockoutSeconds(sessionStatus.lockoutSecondsLeft ?? 0);
+                    setTableSession({
+                      isHost: false,
+                      sessionPin: null,
+                      pinVerified: false,
+                    });
+                    setRequiresPinModal(true);
+                  }
+                } else {
+                  setTable(info.id, info.tableNumber, token, info.currentOrderId || null);
+                }
               }
             } catch {
-              // Tiếp tục luồng vào menu bình thường nếu chưa tải được chi tiết đơn cũ
+              // Fail-closed: không xác định được phiên bàn thì KHÔNG cấp token, hiện lỗi + nút Thử lại
+              if (isMounted) {
+                canJoinTable = false;
+                setTable(info.id, info.tableNumber, null, null);
+                setTableSession({ isHost: false, sessionPin: null, pinVerified: false });
+                setError(
+                  'Không thể xác thực phiên bàn lúc này. Quý khách vui lòng bấm Thử Lại hoặc liên hệ nhân viên phục vụ.'
+                );
+              }
             }
+
+            if (canJoinTable && info.currentOrderId) {
+              try {
+                const orderDetails = await customerMenuService.getOrderDetails(info.currentOrderId);
+                if (isMounted && orderDetails) {
+                  syncOrder(orderDetails);
+                }
+              } catch {
+                // Tiếp tục luồng vào menu bình thường nếu chưa tải được chi tiết đơn cũ
+              }
+            }
+          } else {
+            setTable(info.id, info.tableNumber, null, null);
           }
+
+          setTableInfo(info);
         }
       } catch (err: unknown) {
         if (isMounted) {
@@ -123,24 +199,15 @@ function TableQrEntryContent() {
     return () => {
       isMounted = false;
     };
-  }, [tableId, token, setTable, syncOrder]);
+  }, [tableId, token, deviceId, setTable, setTableSession, syncOrder]);
 
-  // Auto redirect countdown: 3s timer with visible countdown
-  useEffect(() => {
-    if (!loading && !error && tableInfo) {
-      const interval = setInterval(() => {
-        setCountdown((prev) => (prev > 0 ? prev - 1 : 0));
-      }, 1000);
-      return () => clearInterval(interval);
+  const enterMenuAsHost = () => {
+    // NEW-FE-MF-2b: Chỉ ghi đè tên Chủ bàn khi đúng là Host đang hiển thị mã mời (hostPin != null)
+    if (hostPin) {
+      setActorName(hostDisplayName.trim() || 'Chủ bàn');
     }
-  }, [loading, error, tableInfo]);
-
-  // Navigate cleanly in an effect when countdown reaches 0
-  useEffect(() => {
-    if (!loading && !error && tableInfo && countdown === 0) {
-      router.push('/menu');
-    }
-  }, [loading, error, tableInfo, countdown, router]);
+    router.push('/menu');
+  };
 
   return (
     <div className="min-h-screen bg-[#fff8f6] text-[#1e1b1a] flex flex-col items-center justify-center p-6 text-center select-none">
@@ -231,28 +298,61 @@ function TableQrEntryContent() {
               <span className="text-[#00873a] font-bold">Trực tiếp tại bàn</span>
             </div>
 
-            <p className="text-xs text-[#56423c] leading-relaxed mb-6">
+            {hostPin && (
+              <div className="mb-4 w-full rounded-2xl bg-amber-50 border border-amber-300/80 px-4 py-3 text-center space-y-2.5">
+                <div>
+                  <p className="flex items-center justify-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-800">
+                    <KeyRound className="h-3.5 w-3.5 text-amber-600" />
+                    <span>Bạn là Chủ Bàn · Mã mời nhóm</span>
+                  </p>
+                  <p className="ops-nums mt-1 font-display text-2xl font-extrabold tracking-[0.25em] text-[#9a401c]">
+                    {hostPin}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-amber-700">
+                    Chia sẻ 4 số này để bạn bè cùng bàn tham gia giỏ hàng nhóm
+                  </p>
+                </div>
+
+                {/* Thu thập tên Chủ bàn tùy chọn để minh bạch giỏ hàng nhóm */}
+                <div className="pt-1 text-left">
+                  <label
+                    htmlFor="host-display-name"
+                    className="block text-[11px] font-semibold text-amber-900 mb-1"
+                  >
+                    Tên của bạn trên giỏ nhóm (tùy chọn)
+                  </label>
+                  <input
+                    id="host-display-name"
+                    type="text"
+                    maxLength={30}
+                    value={hostDisplayName}
+                    onChange={(e) => setHostDisplayName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        enterMenuAsHost();
+                      }
+                    }}
+                    placeholder="VD: Anh Lượng, Minh..."
+                    className="w-full min-h-[40px] rounded-xl border border-amber-300 bg-white px-3 text-xs text-[#1e1b1a] placeholder:text-[#89726a] focus:border-[#9a401c] focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            <p className="text-xs text-[#56423c] leading-relaxed mb-5">
               Quý khách vui lòng chọn món ăn trên thực đơn điện tử Phố Cổ. Đơn gọi
               món sẽ được chuyển thẳng tới Bếp &amp; Quầy bar ngay tức thì.
             </p>
 
             <button
               type="button"
-              onClick={() => router.push('/menu')}
+              onClick={enterMenuAsHost}
               className="w-full min-h-[48px] py-3.5 px-6 rounded-full bg-[#9a401c] hover:bg-[#ba5831] text-white font-bold text-sm shadow-md flex items-center justify-center gap-2 transition-transform active:scale-95"
             >
               <span>Khám Phá Thực Đơn Ngay</span>
               <ArrowRight className="h-4 w-4" />
             </button>
-
-            {/* Countdown info */}
-            <p className="mt-3 text-xs font-medium text-[#89726a] flex items-center justify-center gap-1">
-              <span>Tự động vào thực đơn sau</span>
-              <span className="font-bold text-[#9a401c] px-1 py-0.5 rounded bg-[#faebe6] ops-nums">
-                {countdown}s
-              </span>
-              <span>hoặc bấm nút ở trên</span>
-            </p>
 
             <p className="mt-3 text-xs font-medium text-[#56423c]">
               Đặc sản hôm nay: Bún chả than hoa • Chả cá Lã Vọng • Lẩu riêu cua
@@ -260,6 +360,32 @@ function TableQrEntryContent() {
           </>
         )}
       </div>
+
+      {tableInfo && (
+        <TablePinModal
+          isOpen={requiresPinModal}
+          tableId={tableInfo.id}
+          tableNumber={tableInfo.tableNumber}
+          deviceId={deviceId}
+          tableToken={token}
+          initialLockoutSeconds={pinLockoutSeconds}
+          onSuccess={({ sessionToken, customerName }) => {
+            setTable(tableInfo.id, tableInfo.tableNumber, sessionToken, tableInfo.currentOrderId || null);
+            setTableSession({
+              isHost: false,
+              sessionPin: null,
+              pinVerified: true,
+              actorName: customerName,
+            });
+            setRequiresPinModal(false);
+            router.push('/menu');
+          }}
+          onCancel={() => {
+            setRequiresPinModal(false);
+            router.push('/menu');
+          }}
+        />
+      )}
     </div>
   );
 }

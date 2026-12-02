@@ -4,7 +4,7 @@ import * as React from 'react';
 import { Ticket } from '@/types';
 import { SlaTimer } from './SlaTimer';
 import { AllergyBanner } from './AllergyBanner';
-import { Check, Lock } from 'lucide-react';
+import { Check, Lock, BellRing, Flame } from 'lucide-react';
 
 interface KdsTicketCardProps {
   ticket: Ticket;
@@ -30,15 +30,43 @@ export function KdsTicketCard({
   const allRejected = actionableItems.length === 0;
   const allReady = !allRejected && actionableItems.every((i) => i.status === 'READY');
 
+  // AC-09: Kiểm tra món đang WAITING có bị khách nhắc bếp không (nudgeCount > 0)
+  const maxNudgeCount = ticket.items.reduce((max, item) => {
+    if (item.status === 'WAITING' && (item.nudgeCount ?? 0) > max) {
+      return item.nudgeCount ?? 0;
+    }
+    return max;
+  }, 0);
+  const hasCustomerNudge = maxNudgeCount > 0;
+  const hasStaffExpedite = ticket.items.some(
+    (i) => i.status === 'WAITING' && Boolean(i.isExpedited)
+  );
+
+  const cardBorderClass = hasPendingAlert
+    ? 'border-danger-400 ring-1 ring-danger-400'
+    : hasStaffExpedite
+    ? 'border-rose-500 ring-2 ring-rose-500/70'
+    : hasCustomerNudge
+    ? 'border-amber-500 ring-2 ring-amber-400/80'
+    : 'border-ops-border';
+
   return (
     <div
       onClick={() => onSelect && onSelect(ticket)}
-      className={`bg-white rounded-lg border shadow-warm p-4 flex flex-col justify-between transition-all cursor-pointer hover:border-ops-brand/40 ${
-        hasPendingAlert ? 'border-danger-400 ring-1 ring-danger-400' : 'border-ops-border'
-      }`}
+      className={`bg-white rounded-lg border shadow-warm p-4 flex flex-col justify-between transition-all cursor-pointer hover:border-ops-brand/40 ${cardBorderClass}`}
     >
       <div>
         <AllergyBanner allergy={allergy} />
+
+        {hasCustomerNudge && !hasPendingAlert && (
+          <div className="flex items-center justify-between bg-amber-50 text-amber-800 px-3 py-1.5 rounded mb-3 border border-amber-300">
+            <span className="text-xs font-black tracking-wider uppercase flex items-center gap-1.5">
+              <BellRing className="h-3.5 w-3.5 text-amber-600" />
+              KHÁCH NHẮC LẦN {maxNudgeCount}
+            </span>
+            <span className="text-[11px] font-bold text-amber-700">Đang đợi món</span>
+          </div>
+        )}
 
         {hasPendingAlert && (
           <div className="flex items-center justify-between bg-danger-50 text-danger-700 px-3 py-1.5 rounded mb-3 border border-danger-200">
@@ -87,9 +115,20 @@ export function KdsTicketCard({
                 }`}
               >
                 <div>
-                  <div className="font-bold text-ops-ink flex items-center gap-1.5">
+                  <div className="font-bold text-ops-ink flex items-center flex-wrap gap-1.5">
                     <span className="text-ops-brand font-black text-base">{item.quantity}×</span>
                     <span>{item.dishName}</span>
+                    {!isDone && !isRejected && item.isExpedited && (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-black uppercase text-white">
+                        <Flame className="h-3 w-3" /> ƯU TIÊN
+                      </span>
+                    )}
+                    {!isDone && !isRejected && (item.nudgeCount ?? 0) > 0 && (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-800 border border-amber-300">
+                        <BellRing className="h-3 w-3 text-amber-600" />
+                        Khách nhắc lần {item.nudgeCount}
+                      </span>
+                    )}
                   </div>
                   {item.notes && (
                     <p className="text-xs text-ops-muted mt-0.5">&bull; {item.notes}</p>

@@ -47,6 +47,8 @@ export default function CustomerCheckoutPage() {
 
   const {
     tableNumber,
+    isTableHost,
+    sessionPin,
     activeOrderCode,
     activeOrderTotal,
     placedBatches,
@@ -96,6 +98,8 @@ export default function CustomerCheckoutPage() {
         title="Hóa Đơn"
         subtitle="Xác nhận thanh toán"
         tableNumber={displayTable}
+        sessionPin={sessionPin}
+        isHost={isTableHost}
         showBack
         onOpenCallStaff={() => setIsCallStaffOpen(true)}
       />

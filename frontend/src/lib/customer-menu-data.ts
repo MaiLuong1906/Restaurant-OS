@@ -40,6 +40,10 @@ export interface PlacedBatchItem {
   cookingNote?: string;
   etaText?: string;
   expedited?: boolean;
+  createdAt?: string;
+  slaDeadline?: string | null;
+  nudgeCount?: number;
+  lastNudgedAt?: string | null;
 }
 
 export interface PlacedBatch {
