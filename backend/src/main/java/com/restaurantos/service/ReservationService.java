@@ -2,6 +2,7 @@ package com.restaurantos.service;
 
 import com.restaurantos.dto.reservation.AvailableTableResponse;
 import com.restaurantos.dto.reservation.CancelReservationRequest;
+import com.restaurantos.dto.reservation.GuestCancelReservationRequest;
 import com.restaurantos.dto.reservation.CreateReservationRequest;
 import com.restaurantos.dto.reservation.DiningZoneResponse;
 import com.restaurantos.dto.reservation.ReservationResponse;
@@ -30,6 +31,8 @@ public interface ReservationService {
     ReservationResponse checkInReservation(UUID id);
 
     ReservationResponse cancelReservation(UUID id, CancelReservationRequest request);
+
+    ReservationResponse cancelReservationByCode(GuestCancelReservationRequest request, String idempotencyKey);
 
     ReservationResponse markNoShow(UUID id);
 }

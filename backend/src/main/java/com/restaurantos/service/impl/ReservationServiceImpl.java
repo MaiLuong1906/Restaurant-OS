@@ -2,6 +2,7 @@ package com.restaurantos.service.impl;
 
 import com.restaurantos.dto.reservation.AvailableTableResponse;
 import com.restaurantos.dto.reservation.CancelReservationRequest;
+import com.restaurantos.dto.reservation.GuestCancelReservationRequest;
 import com.restaurantos.dto.reservation.CreateReservationRequest;
 import com.restaurantos.dto.reservation.DiningZoneResponse;
 import com.restaurantos.dto.reservation.PosTableEvent;
@@ -26,6 +27,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -345,6 +350,46 @@ public class ReservationServiceImpl implements ReservationService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public ReservationResponse cancelReservationByCode(GuestCancelReservationRequest request, String idempotencyKey) {
+        UUID reservationId;
+        try {
+            reservationId = UUID.fromString(request.bookingCode().trim());
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "INVALID_BOOKING_CODE", "Mã đặt bàn không hợp lệ");
+        }
+
+        TableReservationEntity reservation = reservationRepository.findByIdWithTableAndZone(reservationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn đặt bàn với mã: " + request.bookingCode()));
+
+        String storedPhone = reservation.getCustomerPhone() != null ? reservation.getCustomerPhone().replaceAll("\\s+", "") : "";
+        String providedPhone = request.phone().replaceAll("\\s+", "");
+        if (storedPhone.isEmpty() || !storedPhone.equals(providedPhone)) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "PHONE_MISMATCH", "Số điện thoại không khớp với thông tin đặt bàn");
+        }
+
+        if (reservation.getStatus() == ReservationStatus.CANCELLED) {
+            return toResponse(reservation);
+        }
+
+        ensureEditableStatus(reservation);
+
+        reservation.setStatus(ReservationStatus.CANCELLED);
+        reservation.setCancelledAt(Instant.now());
+        String reason = normalizeBlankToNull(request.reason());
+        reservation.setCancelReason(reason != null ? reason : "Khách hủy qua trợ lý AI");
+
+        TableReservationEntity saved = reservationRepository.save(reservation);
+        RestaurantTableEntity lockedTable = releaseAssociatedTable(reservation);
+
+        if (lockedTable != null) {
+            publishPosTableEventAfterCommit("RESERVATION_CANCELLED", lockedTable, saved);
+        }
+        log.info("Guest cancelled reservation id={} idempotencyKey={}", saved.getId(), idempotencyKey);
+        return toResponse(saved);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public ReservationResponse markNoShow(UUID id) {
         TableReservationEntity reservation = reservationRepository.findByIdWithTableAndZone(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn đặt bàn với ID: " + id));
@@ -491,6 +536,17 @@ public class ReservationServiceImpl implements ReservationService {
         }
     }
 
+    private boolean canViewQrCodeToken() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null
+                || !authentication.isAuthenticated()
+                || authentication instanceof AnonymousAuthenticationToken) {
+            return false;
+        }
+        return authentication.getAuthorities().stream()
+                .anyMatch(a -> "TABLE:RESERVATION:VIEW".equals(a.getAuthority()));
+    }
+
     private AvailableTableResponse toAvailableTableResponse(RestaurantTableEntity table) {
         DiningZoneEntity zone = table.getZone();
         return new AvailableTableResponse(
@@ -500,7 +556,7 @@ public class ReservationServiceImpl implements ReservationService {
                 table.getStatus(),
                 zone != null ? zone.getId() : null,
                 zone != null ? zone.getName() : null,
-                table.getQrCodeToken()
+                canViewQrCodeToken() ? table.getQrCodeToken() : null
         );
     }
 
@@ -513,7 +569,7 @@ public class ReservationServiceImpl implements ReservationService {
                 table != null ? table.getTableNumber() : null,
                 table != null ? table.getCapacity() : null,
                 table != null ? table.getStatus() : null,
-                table != null ? table.getQrCodeToken() : null,
+                (table != null && canViewQrCodeToken()) ? table.getQrCodeToken() : null,
                 zone != null ? zone.getId() : null,
                 zone != null ? zone.getName() : null,
                 entity.getCustomerName(),
