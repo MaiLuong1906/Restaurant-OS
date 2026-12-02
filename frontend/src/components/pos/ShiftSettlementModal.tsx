@@ -60,7 +60,7 @@ export function ShiftSettlementView({
 
   const handleConfirmClose = (e: React.FormEvent) => {
     e.preventDefault();
-    if (shift.status === 'SETTLED') return;
+    if (shift.status !== 'OPEN') return;
     if (diff !== 0 && !reason.trim()) {
       setErrorMsg(
         'Số tiền kiểm đếm thực tế đang chênh lệch so với dự kiến — bắt buộc nhập lý do giải trình.'
@@ -287,7 +287,7 @@ export function ShiftSettlementView({
               </div>
               <input
                 type="text"
-                disabled={shift.status === 'SETTLED'}
+                disabled={shift.status !== 'OPEN'}
                 value={countedStr}
                 onChange={(e) => setCountedStr(e.target.value)}
                 placeholder="Nhập số tiền mặt đếm được..."
@@ -328,7 +328,7 @@ export function ShiftSettlementView({
                 </label>
                 <textarea
                   rows={2}
-                  disabled={shift.status === 'SETTLED'}
+                  disabled={shift.status !== 'OPEN'}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   placeholder="VD: Khách không lấy 2.000đ tiền thối, hoặc đếm nhầm cọc tiền 50k..."
