@@ -51,7 +51,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleBusinessException(BusinessException ex) {
         log.warn("Ngoại lệ nghiệp vụ [{}]: {}", ex.getErrorCode(), ex.getMessage());
         return ResponseEntity.status(ex.getStatus())
-                .body(ApiResponse.error(ex.getErrorCode(), ex.getMessage(), null));
+                .body(ApiResponse.error(ex.getErrorCode(), ex.getMessage(), ex.getDetails()));
     }
 
     /**

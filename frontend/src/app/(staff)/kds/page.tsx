@@ -195,6 +195,26 @@ export default function KitchenDisplayScreen() {
               setTickets((prev) =>
                 applyKdsOrderStatusEvent(prev, payload.data.id, payload.data.status)
               );
+            } else if (payload?.action === 'ITEM_NUDGED' && payload?.orderItemId) {
+              // S3: Chỉ tin số liệu server gửi; payload thiếu số liệu thì tải lại ticket qua REST thay vì tự cộng
+              if (typeof payload.nudgeCount === 'number' && typeof payload.lastNudgedAt === 'string') {
+                setTickets((prev) =>
+                  prev.map((ticket) => ({
+                    ...ticket,
+                    items: ticket.items.map((item) =>
+                      item.id === payload.orderItemId && payload.nudgeCount > (item.nudgeCount ?? 0)
+                        ? {
+                            ...item,
+                            nudgeCount: payload.nudgeCount,
+                            lastNudgedAt: payload.lastNudgedAt,
+                          }
+                        : item
+                    ),
+                  }))
+                );
+              } else {
+                fetchTickets(true);
+              }
             } else if (payload?.action === 'CREATE_ITEM') {
               fetchTickets(true);
             }

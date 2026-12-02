@@ -120,13 +120,15 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
         Authentication auth = (accessor.getUser() instanceof Authentication a) ? a : null;
 
-        if (destination.startsWith("/topic/kds")) {
+        if (destination.startsWith("/topic/kds") || destination.startsWith("/topic/kitchen-orders")) {
             requireAuthority(auth, Permission.KDS_QUEUE_VIEW.getAuthority(), destination);
         } else if (destination.startsWith("/topic/pos")) {
             requireAnyAuthority(auth, Set.of(
                     Permission.POS_BILL_VIEW.getAuthority(),
                     Permission.TABLE_FLOOR_PLAN_VIEW.getAuthority()
             ), destination);
+        } else if (destination.startsWith("/topic/waiter")) {
+            requireAuthority(auth, Permission.ORDER_ACTIVE_VIEW.getAuthority(), destination);
         } else if (destination.startsWith("/topic/manager") || destination.startsWith("/topic/admin")) {
             requireAuthority(auth, Permission.REPORT_OPERATIONS_KPI_VIEW.getAuthority(), destination);
         } else if (destination.startsWith("/topic/inventory")) {
@@ -158,6 +160,10 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
         // Các destination /app/** yêu cầu đã xác thực Staff hoặc có X-Table-Token tồn tại hợp lệ trong DB
         if (destination.startsWith("/app/")) {
+            if (destination.startsWith("/app/table/") || destination.startsWith("/app/tables/")) {
+                authorizeTableTopic(destination, auth, accessor);
+                return;
+            }
             if (auth != null && auth.isAuthenticated()) {
                 return;
             }

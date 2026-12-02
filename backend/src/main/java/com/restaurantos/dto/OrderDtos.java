@@ -19,14 +19,24 @@ public final class OrderDtos {
     // ─── Request ─────────────────────────────────────────────────────────────
 
     /**
-     * Payload POST /api/v1/orders từ Frontend (Waiter gửi bếp).
+     * Payload POST /api/v1/orders từ Frontend (Waiter POS hoặc Customer Shared Cart gửi bếp).
      */
     public record CreateOrderRequest(
             String tableId,          // UUID của bàn (string từ FE)
             List<OrderItemRequest> items,
             String customerNotes,    // nullable
-            String idempotencyKey    // nullable – FE có thể gửi để idempotent
-    ) {}
+            String idempotencyKey,   // nullable – FE có thể gửi để idempotent
+            Boolean fromSharedCart   // nullable – true khi đơn gửi từ giỏ hàng nhóm của khách (SF-5)
+    ) {
+        public CreateOrderRequest(
+                String tableId,
+                List<OrderItemRequest> items,
+                String customerNotes,
+                String idempotencyKey
+        ) {
+            this(tableId, items, customerNotes, idempotencyKey, null);
+        }
+    }
 
     public record OrderItemRequest(
             String dishId,           // UUID của món
@@ -69,6 +79,9 @@ public final class OrderDtos {
             Instant slaDeadline,
             Instant updatedAt,
             String imageUrl,
+            Integer nudgeCount,
+            Instant lastNudgedAt,
+            Boolean isExpedited,
             UUID sourceTableId
     ) {
         public OrderItemResponse(
@@ -85,9 +98,31 @@ public final class OrderDtos {
                 Instant createdAt,
                 Instant slaDeadline,
                 Instant updatedAt,
+                String imageUrl,
+                Integer nudgeCount,
+                Instant lastNudgedAt,
+                Boolean isExpedited
+        ) {
+            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, imageUrl, nudgeCount, lastNudgedAt, isExpedited, null);
+        }
+
+        public OrderItemResponse(
+                UUID id,
+                UUID dishId,
+                String dishNameSnapshot,
+                UUID portionId,
+                String portionNameSnapshot,
+                int quantity,
+                Long unitPrice,
+                String status,
+                String notes,
+                String allergyNote,
+                Instant createdAt,
+                Instant slaDeadline,
+                Instant updatedAt,
                 String imageUrl
         ) {
-            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, imageUrl, null);
+            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, imageUrl, 0, null, false, null);
         }
 
         public OrderItemResponse(
@@ -105,9 +140,17 @@ public final class OrderDtos {
                 Instant slaDeadline,
                 Instant updatedAt
         ) {
-            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, null, null);
+            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, null, 0, null, false, null);
         }
     }
+
+    public record CustomerNudgeResponse(
+            UUID orderItemId,
+            int nudgeCount,
+            Instant lastNudgedAt,
+            long cooldownSecondsLeft,
+            String message
+    ) {}
 
     // ─── Table Request / Response ─────────────────────────────────────────────
 

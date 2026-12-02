@@ -153,7 +153,11 @@ export function syncOrderResponseToBatches(
         status: frontendStatus,
         cookingNote: item.notes || undefined,
         etaText: getEtaText(frontendStatus, item.slaDeadline),
-        expedited: false,
+        expedited: Boolean(item.isExpedited),
+        createdAt: item.createdAt,
+        slaDeadline: item.slaDeadline ?? null,
+        nudgeCount: item.nudgeCount ?? 0,
+        lastNudgedAt: item.lastNudgedAt ?? null,
       };
     });
 

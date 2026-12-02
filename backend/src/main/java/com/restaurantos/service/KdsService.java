@@ -342,7 +342,9 @@ public class KdsService {
                 entity.getAllergyNote(),
                 entity.getStatus(),
                 entity.getSlaDeadline(),
-                entity.getIsExpedited()
+                entity.getIsExpedited(),
+                entity.getNudgeCount() != null ? entity.getNudgeCount() : 0,
+                entity.getLastNudgedAt()
         );
     }
 
