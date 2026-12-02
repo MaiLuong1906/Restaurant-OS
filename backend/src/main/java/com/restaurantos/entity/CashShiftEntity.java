@@ -59,6 +59,21 @@ public class CashShiftEntity {
     @Builder.Default
     private Long totalCardSales = 0L;
 
+    @Column(name = "deposit_cash_collected", nullable = false)
+    @Builder.Default
+    private Long depositCashCollected = 0L;
+
+    @Column(name = "total_payouts", nullable = false)
+    @Builder.Default
+    private Long totalPayouts = 0L;
+
+    @Column(name = "total_orders_settled", nullable = false)
+    @Builder.Default
+    private Integer totalOrdersSettled = 0;
+
+    @Column(name = "discrepancy_reason", columnDefinition = "TEXT")
+    private String discrepancyReason;
+
     @Column(nullable = false, length = 30)
     @Builder.Default
     private String status = "OPEN"; // OPEN, PENDING_APPROVAL, CLOSED
@@ -71,6 +86,9 @@ public class CashShiftEntity {
 
     @Column(name = "idempotency_key", unique = true, length = 100)
     private String idempotencyKey;
+
+    @Column(name = "settle_idempotency_key", unique = true, length = 100)
+    private String settleIdempotencyKey;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;

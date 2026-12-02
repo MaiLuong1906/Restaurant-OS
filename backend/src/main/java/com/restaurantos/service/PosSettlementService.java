@@ -418,8 +418,8 @@ public class PosSettlementService {
             }
         }
 
-        // 10. Cập nhật doanh thu vào ca thu ngân đang mở (có khóa bi quan & ưu tiên đúng ca của thu ngân — SF-1)
-        updateOpenCashShiftSales(cashier.getId(), normalizedMethod, amountPaid, now);
+        // 10. Cập nhật doanh thu vào ca thu ngân đang mở (có khóa bi quan & ưu tiên đúng ca của thu ngân — SF-1 / MF-8 / SF-11)
+        updateOpenCashShiftSales(cashier.getId(), normalizedMethod, amountPaid, distinctActiveOrders.size(), now);
 
         // 11. Phát sự kiện STOMP TABLE_SETTLED sau khi transaction commit
         publishTableSettledEventAfterCommit(masterTable, settledTableIds, savedBill, amountPaid, now);
@@ -664,11 +664,14 @@ public class PosSettlementService {
         return allocated;
     }
 
-    private void updateOpenCashShiftSales(UUID cashierId, String paymentMethod, long amountPaid, Instant now) {
-        if (amountPaid <= 0L) {
-            return;
-        }
-        // SF-1: Khóa bi quan dòng ca & ưu tiên đúng ca OPEN của thu ngân đang quyết toán
+    private void updateOpenCashShiftSales(
+            UUID cashierId,
+            String paymentMethod,
+            long amountPaid,
+            int settledOrderCount,
+            Instant now
+    ) {
+        // SF-1 / MF-8: Khóa bi quan dòng ca (PESSIMISTIC_WRITE) & ưu tiên đúng ca OPEN của thu ngân đang quyết toán
         List<CashShiftEntity> lockedCashierShifts = cashShiftRepository
                 .findByCashierIdAndStatusOrderByStartTimeDescForUpdate(cashierId, "OPEN");
         CashShiftEntity shift = !lockedCashierShifts.isEmpty()
@@ -682,13 +685,18 @@ public class PosSettlementService {
             return;
         }
 
-        if ("CASH".equals(paymentMethod)) {
-            shift.setClosingCashSystem((shift.getClosingCashSystem() != null ? shift.getClosingCashSystem() : 0L) + amountPaid);
-        } else if ("VIETQR".equals(paymentMethod)) {
-            shift.setTotalVietqrSales((shift.getTotalVietqrSales() != null ? shift.getTotalVietqrSales() : 0L) + amountPaid);
-        } else if ("POS_CARD".equals(paymentMethod)) {
-            shift.setTotalCardSales((shift.getTotalCardSales() != null ? shift.getTotalCardSales() : 0L) + amountPaid);
+        if (amountPaid > 0L) {
+            if ("CASH".equals(paymentMethod)) {
+                shift.setClosingCashSystem((shift.getClosingCashSystem() != null ? shift.getClosingCashSystem() : 0L) + amountPaid);
+            } else if ("VIETQR".equals(paymentMethod)) {
+                shift.setTotalVietqrSales((shift.getTotalVietqrSales() != null ? shift.getTotalVietqrSales() : 0L) + amountPaid);
+            } else if ("POS_CARD".equals(paymentMethod)) {
+                shift.setTotalCardSales((shift.getTotalCardSales() != null ? shift.getTotalCardSales() : 0L) + amountPaid);
+            }
         }
+        // SF-11: Đếm chính xác số đơn hàng (distinctActiveOrders.size()) đã quyết toán
+        int inc = Math.max(1, settledOrderCount);
+        shift.setTotalOrdersSettled((shift.getTotalOrdersSettled() != null ? shift.getTotalOrdersSettled() : 0) + inc);
         shift.setUpdatedAt(now);
         cashShiftRepository.save(shift);
     }

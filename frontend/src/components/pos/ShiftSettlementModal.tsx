@@ -60,7 +60,7 @@ export function ShiftSettlementView({
 
   const handleConfirmClose = (e: React.FormEvent) => {
     e.preventDefault();
-    if (shift.status === 'SETTLED') return;
+    if (shift.status !== 'OPEN') return;
     if (diff !== 0 && !reason.trim()) {
       setErrorMsg(
         'Số tiền kiểm đếm thực tế đang chênh lệch so với dự kiến — bắt buộc nhập lý do giải trình.'
@@ -287,7 +287,7 @@ export function ShiftSettlementView({
               </div>
               <input
                 type="text"
-                disabled={shift.status === 'SETTLED'}
+                disabled={shift.status !== 'OPEN'}
                 value={countedStr}
                 onChange={(e) => setCountedStr(e.target.value)}
                 placeholder="Nhập số tiền mặt đếm được..."
@@ -328,7 +328,7 @@ export function ShiftSettlementView({
                 </label>
                 <textarea
                   rows={2}
-                  disabled={shift.status === 'SETTLED'}
+                  disabled={shift.status !== 'OPEN'}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   placeholder="VD: Khách không lấy 2.000đ tiền thối, hoặc đếm nhầm cọc tiền 50k..."
@@ -344,14 +344,14 @@ export function ShiftSettlementView({
               </div>
             ) : null}
 
-            {shift.status === 'SETTLED' ? (
-              <div className="flex flex-col gap-3 rounded-xl border border-sage-200 bg-sage-50 p-4">
-                <div className="flex items-center gap-2 text-sage-800">
-                  <CheckCircle2 className="h-5 w-5 shrink-0 text-sage-700" />
+            {shift.status === 'PENDING_APPROVAL' ? (
+              <div className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4">
+                <div className="flex items-center gap-2 text-amber-900">
+                  <AlertTriangle className="h-5 w-5 shrink-0 text-amber-700" />
                   <div>
-                    <p className="text-sm font-bold">Ca làm việc đã được chốt sổ thành công</p>
+                    <p className="text-sm font-bold">Ca đang chờ Quản lý kiểm toán &amp; phê duyệt chênh lệch</p>
                     <p className="text-xs">
-                      Thời điểm chốt: {shift.settledAt ?? 'Vừa xong'} • Người duyệt: Quản trị hệ thống
+                      Thời điểm gửi chốt: {shift.settledAt ?? 'Vừa xong'} • Trạng thái: PENDING_APPROVAL
                     </p>
                   </div>
                 </div>
@@ -361,7 +361,28 @@ export function ShiftSettlementView({
                   className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-sand-300 bg-white px-3 text-xs font-bold text-ink transition-colors hover:bg-sand-100"
                 >
                   <RotateCcw className="h-4 w-4" />
-                  <span>Mở lại ca làm việc (Demo Mode)</span>
+                  <span>Mở ca làm việc mới</span>
+                </button>
+              </div>
+            ) : shift.status === 'SETTLED' ? (
+              <div className="flex flex-col gap-3 rounded-xl border border-sage-200 bg-sage-50 p-4">
+                <div className="flex items-center gap-2 text-sage-800">
+                  <CheckCircle2 className="h-5 w-5 shrink-0 text-sage-700" />
+                  <div>
+                    <p className="text-sm font-bold">Ca làm việc đã được chốt sổ thành công</p>
+                    <p className="text-xs">
+                      Thời điểm chốt: {shift.settledAt ?? 'Vừa xong'} • Người duyệt:{' '}
+                      {shift.verifiedByName || 'Tự động khớp két'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onReopenShiftDemo}
+                  className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-sand-300 bg-white px-3 text-xs font-bold text-ink transition-colors hover:bg-sand-100"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  <span>Mở ca làm việc mới</span>
                 </button>
               </div>
             ) : (
@@ -413,16 +434,6 @@ export function ShiftSettlementView({
               </div>
               <strong className="ops-nums text-lg font-extrabold text-ink">
                 {formatVND(shift.cardSales)}
-              </strong>
-            </div>
-
-            <div className="flex items-center justify-between rounded-xl border border-sand-200 bg-sand-50/60 p-3.5">
-              <div>
-                <p className="text-xs font-bold text-ink">Ví điện tử (Momo / ZaloPay)</p>
-                <p className="text-xs text-muted">Đối soát cổng trung gian</p>
-              </div>
-              <strong className="ops-nums text-lg font-extrabold text-ink">
-                {formatVND(shift.eWalletSales)}
               </strong>
             </div>
 

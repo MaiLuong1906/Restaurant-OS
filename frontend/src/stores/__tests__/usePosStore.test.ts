@@ -309,7 +309,39 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     spy.mockRestore();
   });
 
-  it('UC4 & UC5: phải khóa bàn, áp dụng giảm giá, mở két và đối soát kết ca chuẩn xác', () => {
+  it('UC4 & UC5: phải khóa bàn, áp dụng giảm giá, mở két và đối soát kết ca chuẩn xác qua API', async () => {
+    const shiftUuid = '99999999-9999-4999-8999-999999999999';
+    usePosStore.setState((state) => ({
+      shift: { ...state.shift, shiftId: shiftUuid, status: 'OPEN', openingCash: 1000000, cashSales: 0, depositCashCollected: 0, cashRefundsOrPayouts: 0 },
+    }));
+    const spy = vi.spyOn(apiClient, 'fetchApi').mockImplementation(async (endpoint: string) => {
+      if (endpoint === '/pos/shifts/settle') {
+        return {
+          id: shiftUuid,
+          cashierId: '88888888-8888-4888-8888-888888888888',
+          cashierName: 'Thu ngân',
+          startTime: new Date().toISOString(),
+          endTime: new Date().toISOString(),
+          openingCash: 1000000,
+          cashSales: 0,
+          depositCashCollected: 0,
+          cashRefundsOrPayouts: 0,
+          expectedCashInDrawer: 1000000,
+          bankTransferSales: 0,
+          cardSales: 0,
+          qrAndCardSales: 0,
+          totalOrdersSettled: 0,
+          totalRevenue: 0,
+          actualCountedCash: 1000000,
+          discrepancy: 0,
+          discrepancyReason: 'Khớp két 100%',
+          status: 'CLOSED',
+          payoutLogs: [],
+        };
+      }
+      return { acknowledged: true, simulated: true };
+    });
+
     const store = usePosStore.getState();
     store.lockTableForSettlement('t2');
     expect(usePosStore.getState().tables.find((t) => t.id === 't2')?.status).toBe('LOCKED');
@@ -331,8 +363,11 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
       currentShift.depositCashCollected -
       currentShift.cashRefundsOrPayouts;
     store.settleShiftAndBalance(expectedCash, 'Khớp két 100%');
+    await new Promise((r) => setTimeout(r, 15));
+
     expect(usePosStore.getState().shift.status).toBe('SETTLED');
     expect(usePosStore.getState().shift.actualCountedCash).toBe(expectedCash);
+    spy.mockRestore();
   });
 
   it('UC6: phải chấm công nghỉ giữa ca, tan ca và chấm công vào ca mới bằng mã PIN', () => {
@@ -376,7 +411,50 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     expect(upcomingSlot.reservedDate).toBe('13/11/2026');
   });
 
-  it('Chi nội bộ: phải bắt buộc có note, cộng dồn tiền chi số nguyên VND và lưu vào nhật ký', () => {
+  it('Chi nội bộ: phải chặn khi ca chưa có UUID (SF-16), bắt buộc có note, cộng dồn tiền chi số nguyên VND và lưu vào nhật ký', async () => {
+    // 1. Khi shiftId chưa phải UUID -> phải từ chối, không cập nhật local giả lập (SF-16)
+    usePosStore.setState((state) => ({
+      shift: { ...state.shift, shiftId: 'shift_20261202', cashRefundsOrPayouts: 0, payoutLogs: [] },
+    }));
+    const spy = vi.spyOn(apiClient, 'fetchApi').mockResolvedValue({});
+    const blockedNoUuid = usePosStore.getState().recordInternalPayout(50000, 'Mua đá');
+    expect(blockedNoUuid).toBeNull();
+    expect(spy).not.toHaveBeenCalled();
+    expect(usePosStore.getState().lastActionToast).toContain('chưa được đồng bộ UUID');
+
+    // 2. Gắn UUID thật -> kiểm tra bắt buộc có note và ghi nhận hợp lệ
+    const shiftUuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    usePosStore.setState((state) => ({
+      shift: { ...state.shift, shiftId: shiftUuid, status: 'OPEN', openingCash: 1000000, cashRefundsOrPayouts: 0, payoutLogs: [] },
+    }));
+    spy.mockResolvedValueOnce({
+      id: shiftUuid,
+      cashierId: '88888888-8888-4888-8888-888888888888',
+      cashierName: 'Thu ngân',
+      startTime: new Date().toISOString(),
+      openingCash: 1000000,
+      cashSales: 0,
+      depositCashCollected: 0,
+      cashRefundsOrPayouts: 75000,
+      expectedCashInDrawer: 925000,
+      bankTransferSales: 0,
+      cardSales: 0,
+      qrAndCardSales: 0,
+      totalOrdersSettled: 0,
+      totalRevenue: 0,
+      status: 'OPEN',
+      payoutLogs: [
+        {
+          id: 'p-75',
+          shiftId: shiftUuid,
+          amount: 75000,
+          note: 'Mua đá viên & chanh tươi',
+          createdByName: 'Thu ngân',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+
     const store = usePosStore.getState();
     const prevPayouts = store.shift.cashRefundsOrPayouts;
     const prevCount = store.shift.payoutLogs.length;
@@ -388,15 +466,70 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     // Ghi nhận hợp lệ
     const added = store.recordInternalPayout(75000, 'Mua đá viên & chanh tươi');
     expect(added).not.toBeNull();
+    await new Promise((r) => setTimeout(r, 15));
 
     const updatedShift = usePosStore.getState().shift;
     expect(updatedShift.cashRefundsOrPayouts).toBe(prevPayouts + 75000);
     expect(updatedShift.payoutLogs.length).toBe(prevCount + 1);
     expect(updatedShift.payoutLogs[0].note).toBe('Mua đá viên & chanh tươi');
     expect(Number.isInteger(updatedShift.payoutLogs[0].amount)).toBe(true);
+    spy.mockRestore();
   });
 
-  it('két tiền chuyển trạng thái Mở két <-> Đóng két và cho phép mở lại ca đã chốt', () => {
+  it('két tiền chuyển trạng thái Mở két <-> Đóng két và mở ca mới qua /pos/shifts/open', async () => {
+    const shiftUuid = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const nextShiftUuid = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    usePosStore.setState((state) => ({
+      shift: { ...state.shift, shiftId: shiftUuid, status: 'OPEN', openingCash: 1000000 },
+    }));
+
+    const spy = vi.spyOn(apiClient, 'fetchApi').mockImplementation(async (endpoint: string) => {
+      if (endpoint === '/pos/shifts/settle') {
+        return {
+          id: shiftUuid,
+          cashierId: '88888888-8888-4888-8888-888888888888',
+          cashierName: 'Thu ngân',
+          startTime: new Date().toISOString(),
+          endTime: new Date().toISOString(),
+          openingCash: 1000000,
+          cashSales: 0,
+          depositCashCollected: 0,
+          cashRefundsOrPayouts: 0,
+          expectedCashInDrawer: 1000000,
+          bankTransferSales: 0,
+          cardSales: 0,
+          qrAndCardSales: 0,
+          totalOrdersSettled: 0,
+          totalRevenue: 0,
+          actualCountedCash: 1000000,
+          discrepancy: 0,
+          status: 'CLOSED',
+          payoutLogs: [],
+        };
+      }
+      if (endpoint === '/pos/shifts/open') {
+        return {
+          id: nextShiftUuid,
+          cashierId: '88888888-8888-4888-8888-888888888888',
+          cashierName: 'Thu ngân',
+          startTime: new Date().toISOString(),
+          openingCash: 1000000,
+          cashSales: 0,
+          depositCashCollected: 0,
+          cashRefundsOrPayouts: 0,
+          expectedCashInDrawer: 1000000,
+          bankTransferSales: 0,
+          cardSales: 0,
+          qrAndCardSales: 0,
+          totalOrdersSettled: 0,
+          totalRevenue: 0,
+          status: 'OPEN',
+          payoutLogs: [],
+        };
+      }
+      return { acknowledged: true, simulated: true };
+    });
+
     const store = usePosStore.getState();
     if (usePosStore.getState().isCashDrawerOpen) {
       store.closeCashDrawer('Đóng két sau giao dịch trước đó');
@@ -413,10 +546,15 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     expect(usePosStore.getState().shift.drawerOpenLogs.length).toBe(initialLogs + 2);
 
     store.settleShiftAndBalance(usePosStore.getState().shift.openingCash, 'Chốt ca');
+    await new Promise((r) => setTimeout(r, 15));
     expect(usePosStore.getState().shift.status).toBe('SETTLED');
 
     store.reopenShiftDemo();
+    await new Promise((r) => setTimeout(r, 15));
     expect(usePosStore.getState().shift.status).toBe('OPEN');
+    expect(usePosStore.getState().shift.shiftId).toBe(nextShiftUuid);
+
+    spy.mockRestore();
   });
 
   it('Sơ đồ bàn trực quan: syncWithBackend phải đồng bộ danh sách bàn thật từ /tables, gắn món từ /orders/active, giữ món REJECTED (không tính tiền), không suy đoán số khách/dị ứng sai', async () => {
@@ -897,6 +1035,121 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     const table7 = usePosStore.getState().tables.find((t) => t.id === occupiedUuid)!;
     expect(table7.status).toBe('OCCUPIED');
     expect(table7.depositAmount).toBe(0);
+
+    spy.mockRestore();
+  });
+
+  it('UC_CASH_05: syncWithBackend đồng bộ ca thật (bao gồm PENDING_APPROVAL), rollback khi payout/settle/reopen lỗi và chặn settle khi chưa có UUID', async () => {
+    const shiftUuid = '77777777-7777-4777-8777-777777777777';
+    const spy = vi.spyOn(apiClient, 'fetchApi').mockImplementation(async (endpoint: string) => {
+      if (endpoint === '/pos/shifts/current') {
+        return {
+          id: shiftUuid,
+          cashierId: '88888888-8888-4888-8888-888888888888',
+          cashierName: 'Thu ngân Bảo',
+          startTime: new Date().toISOString(),
+          endTime: null,
+          openingCash: 2000000,
+          cashSales: 1500000,
+          depositCashCollected: 200000,
+          cashRefundsOrPayouts: 50000,
+          expectedCashInDrawer: 3650000,
+          bankTransferSales: 900000,
+          cardSales: 400000,
+          qrAndCardSales: 1300000,
+          totalOrdersSettled: 12,
+          totalRevenue: 2800000,
+          actualCountedCash: null,
+          discrepancy: 0,
+          discrepancyReason: null,
+          status: 'OPEN',
+          verifiedBy: null,
+          verifiedByName: null,
+          notes: null,
+          payoutLogs: [
+            {
+              id: 'p-1',
+              shiftId: shiftUuid,
+              amount: 50000,
+              note: 'Mua đá viên',
+              createdByName: 'Thu ngân Bảo',
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        };
+      }
+      return [];
+    });
+
+    await usePosStore.getState().syncWithBackend();
+
+    const syncedShift = usePosStore.getState().shift;
+    expect(syncedShift.shiftId).toBe(shiftUuid);
+    expect(syncedShift.cashierName).toBe('Thu ngân Bảo');
+    expect(syncedShift.openingCash).toBe(2000000);
+    expect(syncedShift.cashSales).toBe(1500000);
+    expect(syncedShift.cashRefundsOrPayouts).toBe(50000);
+    expect(syncedShift.totalOrdersSettled).toBe(12);
+    expect(syncedShift.payoutLogs).toHaveLength(1);
+
+    // 1. Giả lập phiếu chi nội bộ lỗi (chi vượt két) -> rollback hoàn toàn về 50,000 (SF-15)
+    spy.mockRejectedValueOnce(new Error('400 Chi vượt số dư két'));
+    usePosStore.getState().recordInternalPayout(5000000, 'Chi vượt số dư');
+    await new Promise((r) => setTimeout(r, 15));
+    expect(usePosStore.getState().shift.cashRefundsOrPayouts).toBe(50000);
+    expect(usePosStore.getState().shift.payoutLogs).toHaveLength(1);
+    expect(usePosStore.getState().lastActionToast).toContain('Không thể ghi nhận phiếu chi nội bộ');
+
+    // 2. Giả lập chốt ca thất bại -> rollback về OPEN
+    spy.mockRejectedValueOnce(new Error('400 Bắt buộc nhập lý do chênh lệch'));
+    usePosStore.getState().settleShiftAndBalance(3600000, '');
+    await new Promise((r) => setTimeout(r, 15));
+    expect(usePosStore.getState().shift.status).toBe('OPEN');
+    expect(usePosStore.getState().lastActionToast).toContain('Không thể chốt ca thu ngân');
+
+    // 3. Chốt ca lệch két -> BE trả PENDING_APPROVAL -> FE map đúng PENDING_APPROVAL (SF-13)
+    spy.mockResolvedValueOnce({
+      id: shiftUuid,
+      cashierId: '88888888-8888-4888-8888-888888888888',
+      cashierName: 'Thu ngân Bảo',
+      startTime: new Date().toISOString(),
+      endTime: new Date().toISOString(),
+      openingCash: 2000000,
+      cashSales: 1500000,
+      depositCashCollected: 200000,
+      cashRefundsOrPayouts: 50000,
+      expectedCashInDrawer: 3650000,
+      bankTransferSales: 900000,
+      cardSales: 400000,
+      qrAndCardSales: 1300000,
+      totalOrdersSettled: 12,
+      totalRevenue: 2800000,
+      actualCountedCash: 3640000,
+      discrepancy: -10000,
+      discrepancyReason: 'Lệch 10k tiền lẻ',
+      status: 'PENDING_APPROVAL',
+      payoutLogs: [],
+    });
+    usePosStore.getState().settleShiftAndBalance(3640000, 'Lệch 10k tiền lẻ');
+    await new Promise((r) => setTimeout(r, 15));
+    expect(usePosStore.getState().shift.status).toBe('PENDING_APPROVAL');
+
+    // 4. Mở ca mới khi BE báo 409 CONFLICT -> giữ nguyên trạng thái trước đó và báo lỗi (SF-15)
+    spy.mockRejectedValueOnce(new Error('409 Đã có ca đang mở'));
+    usePosStore.getState().reopenShiftDemo();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(usePosStore.getState().shift.status).toBe('PENDING_APPROVAL');
+    expect(usePosStore.getState().lastActionToast).toContain('Không thể mở ca thu ngân mới');
+
+    // 5. SF-16: settleShiftAndBalance khi shiftId chưa phải UUID -> chặn ngay, không gọi API
+    usePosStore.setState((state) => ({
+      shift: { ...state.shift, shiftId: 'shift_local_only', status: 'OPEN' },
+    }));
+    const callsBefore = spy.mock.calls.length;
+    usePosStore.getState().settleShiftAndBalance(1000000, '');
+    expect(spy.mock.calls.length).toBe(callsBefore);
+    expect(usePosStore.getState().shift.status).toBe('OPEN');
+    expect(usePosStore.getState().lastActionToast).toContain('chưa được đồng bộ UUID');
 
     spy.mockRestore();
   });

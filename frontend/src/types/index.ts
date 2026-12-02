@@ -414,14 +414,14 @@ export interface ShiftSettlementRecord {
   cashRefundsOrPayouts: number; // VND integer
   actualCountedCash: number | null; // VND integer
   discrepancyReason: string;
-  status: 'OPEN' | 'SETTLED';
+  status: 'OPEN' | 'PENDING_APPROVAL' | 'SETTLED';
   settledAt?: string;
+  verifiedByName?: string | null;
   drawerOpenLogs: CashDrawerLog[];
   payoutLogs: CashPayoutEntry[];
   bankTransferSales: number; // VND integer — Chuyển khoản VietQR
   cardSales: number; // VND integer — Quẹt thẻ POS
-  eWalletSales: number; // VND integer — Ví điện tử (Momo / ZaloPay)
-  totalOrdersSettled: number; // Số hóa đơn đã đóng trong ca
+  totalOrdersSettled: number; // Số đơn hàng đã đóng trong ca
   totalRevenue: number; // VND integer — Tổng doanh thu ca
   notes: string[]; // Ghi chú kết ca từ quản lý
 }
