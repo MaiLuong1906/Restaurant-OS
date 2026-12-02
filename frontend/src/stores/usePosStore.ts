@@ -42,6 +42,7 @@ interface BackendReservationResponse {
   depositMethod: PaymentMethodType | null;
   status: 'PENDING' | 'CONFIRMED' | 'SEATED' | 'CANCELLED' | 'NO_SHOW';
   notes: string | null;
+  depositAppliedBillId?: string | null;
 }
 
 interface BackendAvailableTableResponse {
@@ -128,6 +129,8 @@ const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 // Lưu idempotencyKey theo chữ ký thao tác để các lần retry (double-click hoặc thử lại sau lỗi mạng)
 // luôn gửi lại đúng cùng 1 khóa cho Backend dedup (MF-3). Chỉ xóa khóa khi API thành công.
 const pendingMergeSplitKeys = new Map<string, string>();
+const pendingSettlementKeys = new Map<string, string>();
+const inFlightSettlementTables = new Set<string>();
 
 function buildMergeSplitSignature(op: 'MERGE' | 'SPLIT', primaryId: string, memberIds: string[]): string {
   return `${op}:${primaryId}:${[...memberIds].sort().join(',')}`;
@@ -511,7 +514,9 @@ interface PosStoreState {
     cashReceived: number;
     printEscPos: boolean;
     openCashDrawer: boolean;
-  }) => void;
+    idempotencyKey?: string;
+    managerApprovalToken?: string;
+  }) => Promise<boolean>;
   markTableCleanDone: (tableId: string) => void;
 
   // UC5: Settle Cash & Balance Shift & Internal Payout Note
@@ -728,7 +733,10 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
               mappedStatus === 'IDLE'
                 ? ''
                 : prev?.staff || (activeOrder ? 'Phục vụ' : ''),
-            depositAmount: prev?.depositAmount ?? 0,
+            depositAmount:
+              remoteReservationsResult.status === 'fulfilled'
+                ? 0
+                : prev?.depositAmount ?? 0,
             discountAmount: prev?.discountAmount ?? 0,
             discountLabel: prev?.discountLabel,
             reservationId: prev?.reservationId,
@@ -910,7 +918,10 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
             guests: prev?.guests ?? 0,
             seatedMin: prev?.seatedMin ?? 0,
             staff: prev?.staff ?? '',
-            depositAmount: prev?.depositAmount ?? 0,
+            depositAmount:
+              remoteReservationsResult.status === 'fulfilled'
+                ? 0
+                : prev?.depositAmount ?? 0,
             discountAmount: prev?.discountAmount ?? 0,
             items: prev?.items ?? [],
           };
@@ -968,6 +979,16 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
             };
 
             if (mappedRes.status === 'CONFIRMED') {
+              // SF-4: Chỉ gắn cọc reservation CONFIRMED cho bàn đang RESERVED/IDLE chưa có đơn active
+              // (tránh lệch số với BE vì PosSettlementService chỉ khấu trừ cọc của reservation SEATED)
+              const hasActiveOrderOnTable =
+                updatedTable.items.length > 0 ||
+                updatedTable.status === 'OCCUPIED' ||
+                updatedTable.status === 'OVERDUE' ||
+                updatedTable.status === 'LOCKED';
+              if (hasActiveOrderOnTable) {
+                return updatedTable;
+              }
               return {
                 ...updatedTable,
                 status: 'RESERVED',
@@ -977,10 +998,19 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
                 staff: updatedTable.staff || 'Lễ tân / Thu ngân',
               };
             }
-            if (mappedRes.status === 'CHECKED_IN' && rawRes.tableStatus === 'SERVING') {
+            if (
+              mappedRes.status === 'CHECKED_IN' &&
+              !rawRes.depositAppliedBillId &&
+              (rawRes.tableStatus === 'SERVING' || rawRes.tableStatus === 'BILLING')
+            ) {
               return {
                 ...updatedTable,
-                status: updatedTable.status === 'OVERDUE' ? 'OVERDUE' : 'OCCUPIED',
+                status:
+                  updatedTable.status === 'LOCKED'
+                    ? 'LOCKED'
+                    : updatedTable.status === 'OVERDUE'
+                    ? 'OVERDUE'
+                    : 'OCCUPIED',
                 guests: mappedRes.partySize,
                 depositAmount: mappedRes.depositAmount,
                 reservationId: mappedRes.id,
@@ -1869,7 +1899,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         ...shift,
         drawerOpenLogs: [newLog, ...shift.drawerOpenLogs],
       },
-      lastActionToast: `Đã phát xung mở két tiền (RJ11/ESC-POS): "${newLog.reason}"`,
+      lastActionToast: `Đã ghi nhận lệnh mở két tiền (mô phỏng/nhật ký quầy): "${newLog.reason}"`,
     });
 
     fetchApi('/pos/hardware/cash-drawer/open', {
@@ -1948,7 +1978,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
 
     set({
       lastPrintedReceipt: receipt,
-      lastActionToast: `Đã gửi lệnh in nhiệt ESC/POS (80mm) cho ${table.label} — Mã phiếu ${receipt.receiptNo}.`,
+      lastActionToast: `Đã ghi nhận lệnh in phiếu ESC/POS 80mm (mô phỏng/nhật ký quầy) cho ${table.label} — Mã phiếu ${receipt.receiptNo}.`,
     });
 
     if (UUID_V4_REGEX.test(tableId)) {
@@ -1965,143 +1995,181 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
   },
 
   // UC4: Process Counter Settlement & Payment
-  processCounterSettlement: ({ tableId, method, cashReceived, printEscPos, openCashDrawer }) => {
-    const idempotencyKey = generateIdempotencyKey();
+  // MF-4 & MF-7: Giữ ổn định idempotencyKey theo bàn khi retry, chặn bấm đúp khi đang gửi request,
+  // và CHỈ in hóa đơn / mở két tiền / chuyển bàn sang CLEANING SAU KHI máy chủ xác nhận PAID!
+  processCounterSettlement: async ({
+    tableId,
+    method,
+    cashReceived,
+    printEscPos,
+    openCashDrawer,
+    idempotencyKey: explicitKey,
+    managerApprovalToken,
+  }) => {
     const { tables } = get();
     const table = tables.find((t) => t.id === tableId);
-    if (!table) return;
+    if (!table) return false;
+
+    const isUuidTable = UUID_V4_REGEX.test(tableId);
+    if (!isUuidTable) {
+      set({
+        lastActionToast: `Không thể quyết toán ${table.label}: Mã bàn chưa được đồng bộ UUID hợp lệ từ máy chủ.`,
+      });
+      return false;
+    }
+
+    if (inFlightSettlementTables.has(tableId)) {
+      return false;
+    }
 
     const payable = computeTablePayable(table);
-    const unpaidSplitSum = payable;
     const mergedMemberIdSet = new Set((table.mergedMemberTables ?? []).map((m) => m.tableId));
-    const isUuidTable = UUID_V4_REGEX.test(tableId);
-
-    // Snapshot các bàn bị ảnh hưởng & số liệu doanh thu ca trước khi cập nhật lạc quan để rollback an toàn nếu API lỗi
-    const prevAffectedById = new Map<string, CashierTable>();
-    for (const t of tables) {
-      if (t.id === tableId || mergedMemberIdSet.has(t.id)) {
-        prevAffectedById.set(t.id, {
-          ...t,
-          items: t.items.map((it) => ({ ...it })),
-          mergedMemberTables: t.mergedMemberTables
-            ? t.mergedMemberTables.map((m) => ({
-                ...m,
-                items: m.items.map((it) => ({ ...it })),
-              }))
-            : undefined,
-        });
-      }
-    }
-
-    if (printEscPos) {
-      get().printReceiptEscPos(tableId, method, cashReceived);
-    }
-
-    if (openCashDrawer || method === 'CASH') {
-      get().triggerCashDrawerOpening(`Thanh toán hóa đơn ${table.label} (${method})`);
-    }
-
-    const latestShift = get().shift;
-    const prevShiftSnapshot: ShiftSettlementRecord = { ...latestShift };
     const isCash = method === 'CASH';
     const isCard = method === 'CARD';
     const isQr = method === 'VIETQR';
 
+    const resolvedKey =
+      explicitKey?.trim() ||
+      pendingSettlementKeys.get(tableId) ||
+      generateIdempotencyKey();
+    pendingSettlementKeys.set(tableId, resolvedKey);
+    inFlightSettlementTables.add(tableId);
+
     set({
-      tables: tables.map((t) =>
-        t.id === tableId || mergedMemberIdSet.has(t.id)
-          ? {
-              ...t,
-              status: 'CLEANING',
-              guests: 0,
-              seatedMin: 0,
-              depositAmount: 0,
-              discountAmount: 0,
-              discountLabel: undefined,
-              lockedBy: undefined,
-              splits: undefined,
-              allergyAlert: undefined,
-              mergedIntoTableId: undefined,
-              mergedIntoTableLabel: undefined,
-              mergedMemberTables: undefined,
-              items: [],
-            }
-          : t
-      ),
-      shift: {
-        ...latestShift,
-        cashSales: isCash ? latestShift.cashSales + unpaidSplitSum : latestShift.cashSales,
-        qrAndCardSales: !isCash
-          ? latestShift.qrAndCardSales + unpaidSplitSum
-          : latestShift.qrAndCardSales,
-        bankTransferSales: isQr
-          ? latestShift.bankTransferSales + unpaidSplitSum
-          : latestShift.bankTransferSales,
-        cardSales: isCard ? latestShift.cardSales + unpaidSplitSum : latestShift.cardSales,
-        totalOrdersSettled: latestShift.totalOrdersSettled + 1,
-        totalRevenue: latestShift.totalRevenue + unpaidSplitSum,
-      },
-      lastActionToast: isUuidTable
-        ? `Đang gửi yêu cầu quyết toán ${table.label} (${unpaidSplitSum.toLocaleString('vi-VN')} ₫) lên máy chủ...`
-        : `Quyết toán thành công ${table.label} (${unpaidSplitSum.toLocaleString(
-            'vi-VN'
-          )} ₫). Bàn đã chuyển sang Cần dọn.`,
+      lastActionToast: `Đang gửi yêu cầu quyết toán ${table.label} (${payable.toLocaleString('vi-VN')} ₫) lên máy chủ...`,
     });
 
-    if (isUuidTable) {
-      const normalizedCashReceived = isCash
-        ? Math.max(0, Math.round(Number(cashReceived) || unpaidSplitSum))
-        : unpaidSplitSum;
+    const normalizedCashReceived = isCash
+      ? Math.max(0, Math.round(Number(cashReceived) || payable))
+      : payable;
 
-      fetchApi<BackendSettlementResponse>(`/pos/tables/${tableId}/settle`, {
+    const headers: Record<string, string> = {
+      'X-Idempotency-Key': resolvedKey,
+    };
+    if (managerApprovalToken?.trim()) {
+      headers['X-Manager-Approval-Token'] = managerApprovalToken.trim();
+    }
+
+    try {
+      const settled = await fetchApi<BackendSettlementResponse>(`/pos/tables/${tableId}/settle`, {
         method: 'POST',
-        headers: { 'X-Idempotency-Key': idempotencyKey },
+        headers,
         body: JSON.stringify({
           method,
           cashReceived: normalizedCashReceived,
           discountAmount: table.discountAmount,
           discountReason: table.discountLabel ?? null,
+          managerApprovalToken: managerApprovalToken?.trim() || null,
           printEscPos,
           openCashDrawer,
-          idempotencyKey,
+          idempotencyKey: resolvedKey,
         }),
-      })
-        .then((settled) => {
-          set((state) => ({
-            lastPrintedReceipt: state.lastPrintedReceipt
-              ? {
-                  ...state.lastPrintedReceipt,
-                  receiptNo: settled.billCode || state.lastPrintedReceipt.receiptNo,
-                  subtotal: settled.subtotal,
-                  vat: settled.taxAmount,
-                  discount: settled.discountAmount,
-                  deposit: settled.depositDeducted,
-                  totalPaid: settled.amountPaid,
-                  cashReceived: settled.tenderedAmount,
-                  changeAmount: settled.changeAmount,
-                }
-              : state.lastPrintedReceipt,
-            lastActionToast: `Quyết toán thành công ${table.label} — Mã HĐ ${settled.billCode} (${settled.amountPaid.toLocaleString(
-              'vi-VN'
-            )} ₫). Bàn đã chuyển sang Cần dọn.`,
-          }));
-        })
-        .catch((err) => {
-          const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi quyết toán';
-          set((state) => ({
-            tables: state.tables.map((t) => prevAffectedById.get(t.id) ?? t),
-            shift: {
-              ...state.shift,
-              cashSales: prevShiftSnapshot.cashSales,
-              qrAndCardSales: prevShiftSnapshot.qrAndCardSales,
-              bankTransferSales: prevShiftSnapshot.bankTransferSales,
-              cardSales: prevShiftSnapshot.cardSales,
-              totalOrdersSettled: prevShiftSnapshot.totalOrdersSettled,
-              totalRevenue: prevShiftSnapshot.totalRevenue,
-            },
-            lastActionToast: `Không thể quyết toán ${table.label}: ${reason} (Đã hoàn tác trạng thái bàn & doanh thu ca).`,
-          }));
-        });
+      });
+
+      pendingSettlementKeys.delete(tableId);
+
+      const settledAmountPaid = Number.isFinite(settled.amountPaid) ? settled.amountPaid : payable;
+      const settledTableIdSet = new Set<string>([
+        tableId,
+        ...Array.from(mergedMemberIdSet),
+        ...(Array.isArray(settled.settledTableIds) ? settled.settledTableIds : []),
+      ]);
+
+      const authoritativeReceipt = printEscPos
+        ? {
+            receiptNo: settled.billCode || `HD-${Date.now()}`,
+            tableLabel: settled.tableNumber || table.label,
+            printedAt: new Date(settled.paidAt || Date.now()).toLocaleString('vi-VN', {
+              hour12: false,
+            }),
+            subtotal: settled.subtotal,
+            vat: settled.taxAmount,
+            discount: settled.discountAmount,
+            deposit: settled.depositDeducted,
+            totalPaid: settledAmountPaid,
+            method,
+            cashReceived: settled.tenderedAmount,
+            changeAmount: settled.changeAmount,
+            idempotencyKey: resolvedKey,
+            items:
+              Array.isArray(settled.items) && settled.items.length > 0
+                ? settled.items.map((it) => ({
+                    id: it.orderItemId,
+                    name: it.dishName,
+                    qty: it.quantity,
+                    unitPrice: it.unitPrice,
+                    status: 'SERVED' as const,
+                  }))
+                : [...table.items],
+          }
+        : null;
+
+      set((state) => ({
+        tables: state.tables.map((t) =>
+          settledTableIdSet.has(t.id)
+            ? {
+                ...t,
+                status: 'CLEANING',
+                guests: 0,
+                seatedMin: 0,
+                depositAmount: 0,
+                discountAmount: 0,
+                discountLabel: undefined,
+                lockedBy: undefined,
+                splits: undefined,
+                allergyAlert: undefined,
+                mergedIntoTableId: undefined,
+                mergedIntoTableLabel: undefined,
+                mergedMemberTables: undefined,
+                items: [],
+              }
+            : t
+        ),
+        shift: {
+          ...state.shift,
+          cashSales: isCash ? state.shift.cashSales + settledAmountPaid : state.shift.cashSales,
+          qrAndCardSales: !isCash
+            ? state.shift.qrAndCardSales + settledAmountPaid
+            : state.shift.qrAndCardSales,
+          bankTransferSales: isQr
+            ? state.shift.bankTransferSales + settledAmountPaid
+            : state.shift.bankTransferSales,
+          cardSales: isCard ? state.shift.cardSales + settledAmountPaid : state.shift.cardSales,
+          totalOrdersSettled: state.shift.totalOrdersSettled + 1,
+          totalRevenue: state.shift.totalRevenue + settledAmountPaid,
+        },
+        lastPrintedReceipt: authoritativeReceipt ?? state.lastPrintedReceipt,
+        lastActionToast: `Quyết toán thành công ${table.label} — Mã HĐ ${settled.billCode} (${settledAmountPaid.toLocaleString(
+          'vi-VN'
+        )} ₫). Bàn đã chuyển sang Cần dọn.`,
+      }));
+
+      // MF-7: CHỈ ghi nhận lệnh in hóa đơn / mở két SAU KHI thanh toán đã được BE xác nhận thành công
+      if (authoritativeReceipt) {
+        fetchApi('/pos/hardware/escpos/print', {
+          method: 'POST',
+          headers: { 'X-Idempotency-Key': generateIdempotencyKey() },
+          body: JSON.stringify({
+            receiptNo: authoritativeReceipt.receiptNo,
+            tableLabel: authoritativeReceipt.tableLabel,
+            idempotencyKey: resolvedKey,
+          }),
+        }).catch(() => {});
+      }
+
+      if (openCashDrawer || isCash) {
+        get().triggerCashDrawerOpening(`Thanh toán hóa đơn ${table.label} (${method})`);
+      }
+
+      return true;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi quyết toán';
+      set({
+        lastActionToast: `Không thể quyết toán ${table.label}: ${reason} (Chưa in hóa đơn & chưa mở két).`,
+      });
+      return false;
+    } finally {
+      inFlightSettlementTables.delete(tableId);
     }
   },
 
