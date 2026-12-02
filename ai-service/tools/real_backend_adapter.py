@@ -261,8 +261,12 @@ class RealBackendAdapter:
 
     def cancel_booking(self, booking_code: str, phone: str, idempotency_key: Optional[str] = None) -> Dict[str, Any]:
         clean_code = booking_code.strip()
-        url = f"{self.base_url}/reservations/{clean_code}/cancel"
-        payload = {"reason": "Khách hủy qua trợ lý AI", "cancelledBy": phone}
+        url = f"{self.base_url}/reservations/cancel-by-code"
+        payload = {
+            "bookingCode": clean_code,
+            "phone": (phone or "").strip(),
+            "reason": "Khách hủy qua trợ lý AI",
+        }
         headers = {"Content-Type": "application/json"}
         if idempotency_key:
             headers["X-Idempotency-Key"] = idempotency_key
@@ -276,12 +280,26 @@ class RealBackendAdapter:
                     "message": f"Hủy đặt bàn {clean_code} thành công",
                     "booking_code": clean_code
                 }
+            elif resp.status_code == 403:
+                logger.warning(f"Cancel reservation {clean_code} rejected: phone mismatch (403)")
+                return {
+                    "is_mock": False,
+                    "status": "failed",
+                    "message": "Số điện thoại không khớp với thông tin đặt bàn. Quý khách vui lòng kiểm tra lại SĐT đã dùng khi đặt bàn ạ."
+                }
+            elif resp.status_code == 404:
+                logger.warning(f"Cancel reservation {clean_code} not found (404)")
+                return {
+                    "is_mock": False,
+                    "status": "failed",
+                    "message": f"Không tìm thấy đơn đặt bàn với mã {clean_code}. Quý khách vui lòng kiểm tra lại mã đặt bàn ạ."
+                }
             else:
                 logger.warning(f"Cancel reservation {clean_code} returned {resp.status_code}")
                 return {
                     "is_mock": False,
                     "status": "failed",
-                    "message": f"Không thể hủy đặt bàn {clean_code}: {resp.text}"
+                    "message": f"Không thể hủy đặt bàn {clean_code}. Quý khách vui lòng kiểm tra lại mã đặt bàn và số điện thoại ạ."
                 }
         except Exception as e:
             logger.error(f"Error cancelling booking on BE: {e}")
