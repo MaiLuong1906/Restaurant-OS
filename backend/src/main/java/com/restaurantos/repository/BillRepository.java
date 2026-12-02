@@ -13,6 +13,8 @@ public interface BillRepository extends JpaRepository<BillEntity, UUID> {
 
     Optional<BillEntity> findByBillCode(String billCode);
 
+    boolean existsByBillCode(String billCode);
+
     List<BillEntity> findByOrderId(UUID orderId);
 
     List<BillEntity> findByCashierIdOrderByCreatedAtDesc(UUID cashierId);

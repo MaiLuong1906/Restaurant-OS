@@ -55,6 +55,14 @@ public class BillEntity {
     @Column(name = "final_amount", nullable = false)
     private Long finalAmount;
 
+    @Column(name = "deposit_deducted", nullable = false)
+    @Builder.Default
+    private Long depositDeducted = 0L;
+
+    @Column(name = "amount_paid", nullable = false)
+    @Builder.Default
+    private Long amountPaid = 0L;
+
     @Column(nullable = false, length = 30)
     @Builder.Default
     private String status = "UNPAID"; // UNPAID, PAID, REFUNDED, CANCELLED

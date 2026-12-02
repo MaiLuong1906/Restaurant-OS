@@ -1,5 +1,8 @@
 package com.restaurantos.dto.pos;
 
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -13,15 +16,33 @@ public final class PosSettlementDtos {
     private PosSettlementDtos() {}
 
     public record SettleTableRequest(
-            String method,           // CASH, VIETQR, CARD / POS_CARD, VOUCHER
-            Long cashReceived,       // Tiền khách đưa (bắt buộc >= cần thu khi method = CASH)
-            Long discountAmount,     // Số tiền chiết khấu VND (>= 0)
-            String discountReason,   // Nhãn / lý do chiết khấu
-            UUID approvedDiscountBy, // UUID Quản lý phê duyệt nếu vượt trần thu ngân (tùy chọn)
-            Boolean printEscPos,     // In phiếu ESC/POS
-            Boolean openCashDrawer,  // Kích hoạt mở két tiền
-            String idempotencyKey    // Khóa lũy kế chống thanh toán đúp
-    ) {}
+            @NotBlank(message = "Phương thức thanh toán không được để trống")
+            String method,                // CASH, VIETQR, CARD / POS_CARD
+            @Min(value = 0, message = "Số tiền khách đưa không được âm")
+            Long cashReceived,            // Tiền khách đưa (bắt buộc >= cần thu khi method = CASH)
+            @Min(value = 0, message = "Số tiền chiết khấu không được âm")
+            Long discountAmount,          // Số tiền chiết khấu VND (>= 0)
+            String discountReason,        // Nhãn / lý do chiết khấu
+            UUID approvedDiscountBy,      // UUID Quản lý phê duyệt nếu vượt trần thu ngân (phải khớp managerApprovalToken)
+            String managerApprovalToken,  // Token MANAGER_APPROVAL từ /api/v1/auth/verify-manager-pin (bắt buộc khi vượt trần)
+            Boolean printEscPos,          // Ghi nhận in phiếu ESC/POS
+            Boolean openCashDrawer,       // Ghi nhận mở két tiền
+            String idempotencyKey         // Khóa lũy kế chống thanh toán đúp
+    ) {
+        public SettleTableRequest(
+                String method,
+                Long cashReceived,
+                Long discountAmount,
+                String discountReason,
+                UUID approvedDiscountBy,
+                Boolean printEscPos,
+                Boolean openCashDrawer,
+                String idempotencyKey
+        ) {
+            this(method, cashReceived, discountAmount, discountReason, approvedDiscountBy,
+                    null, printEscPos, openCashDrawer, idempotencyKey);
+        }
+    }
 
     public record SettledBillItemDto(
             UUID orderItemId,
@@ -64,6 +85,7 @@ public final class PosSettlementDtos {
     public record HardwareAckResponse(
             String action,
             boolean acknowledged,
+            boolean simulated,
             String idempotencyKey,
             Instant timestamp
     ) {}

@@ -14,6 +14,8 @@ public interface OrderTableRepository extends JpaRepository<OrderTableEntity, UU
 
     List<OrderTableEntity> findByIsActiveTrue();
 
+    List<OrderTableEntity> findByOrderId(UUID orderId);
+
     List<OrderTableEntity> findByOrderIdAndIsActiveTrue(UUID orderId);
 
     List<OrderTableEntity> findByOrderIdInAndIsActiveTrue(Collection<UUID> orderIds);

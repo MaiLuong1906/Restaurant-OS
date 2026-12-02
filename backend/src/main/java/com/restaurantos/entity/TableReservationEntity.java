@@ -80,6 +80,12 @@ public class TableReservationEntity {
     @Column(name = "checked_in_at")
     private Instant checkedInAt;
 
+    @Column(name = "deposit_applied_bill_id")
+    private UUID depositAppliedBillId;
+
+    @Column(name = "deposit_applied_at")
+    private Instant depositAppliedAt;
+
     @Column(name = "cancelled_at")
     private Instant cancelledAt;
 

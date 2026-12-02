@@ -98,6 +98,10 @@ public class GlobalExceptionHandler {
             msg = "Xung đột thao tác gộp/tách bàn đồng thời. Vui lòng tải lại sơ đồ bàn và thử lại.";
         } else if (detail != null && detail.contains("uq_pos_table_operations_idempotency_key")) {
             msg = "Khóa chống trùng lặp (idempotencyKey) đang được xử lý hoặc đã sử dụng cho thao tác khác.";
+        } else if (detail != null && detail.contains("payments_idempotency_key_key")) {
+            msg = "Giao dịch thanh toán với khóa chống trùng lặp này đang được xử lý hoặc đã hoàn tất.";
+        } else if (detail != null && detail.contains("bills_bill_code_key")) {
+            msg = "Xung đột mã hóa đơn đồng thời. Vui lòng thử lại.";
         }
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(ApiResponse.error("CONFLICT", msg, detail));
