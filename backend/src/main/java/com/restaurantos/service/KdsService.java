@@ -5,6 +5,7 @@ import com.restaurantos.dto.KdsTicketDto;
 import com.restaurantos.dto.OrderChangeAlertDto;
 import com.restaurantos.dto.CompleteBatchRequest;
 import com.restaurantos.dto.CompleteTicketRequest;
+import com.restaurantos.dto.TableOrderRealtimeEvent;
 import com.restaurantos.dto.UpdateItemStatusRequest;
 import com.restaurantos.entity.OrderEntity;
 import com.restaurantos.entity.OrderItemEntity;
@@ -50,6 +51,16 @@ public class KdsService {
     public record KdsOrderEvent(String action, KdsOrderEventData data) {}
 
     public record KdsOrderEventData(UUID id, String status) {}
+
+    private record ItemStatusTransition(
+            UUID itemId,
+            String status,
+            UUID tableId,
+            UUID orderId,
+            String orderCode,
+            Long updatedOrderTotal,
+            Instant timestamp
+    ) {}
 
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
@@ -110,21 +121,24 @@ public class KdsService {
                 .map(order -> {
                     List<OrderItemEntity> items = orderItemRepository.findByOrderIdOrderByCreatedAtAsc(order.getId());
                     boolean hasWaiting = false;
-                    List<KdsOrderEventData> transitionedEvents = new ArrayList<>();
+                    List<ItemStatusTransition> transitions = new ArrayList<>();
                     Instant now = Instant.now();
+                    UUID tableId = order.getTableId();
+                    String orderCode = order.getOrderCode();
 
                     for (OrderItemEntity item : items) {
                         if ("WAITING".equalsIgnoreCase(item.getStatus())) {
                             item.setStatus("READY");
                             item.setUpdatedAt(now);
                             hasWaiting = true;
-                            transitionedEvents.add(new KdsOrderEventData(item.getId(), "READY"));
+                            transitions.add(new ItemStatusTransition(
+                                    item.getId(), "READY", tableId, order.getId(), orderCode, null, now));
                         }
                     }
 
                     if (hasWaiting) {
                         orderItemRepository.saveAll(items);
-                        publishStatusUpdatesAfterCommit(transitionedEvents);
+                        publishTransitionsAfterCommit(transitions);
                     }
 
                     return mapToTicketDto(order, items);
@@ -175,10 +189,33 @@ public class KdsService {
             // TODO: UC19 - Hiện schema order_items chưa có cột lưu lý do từ chối (reason). Cần thêm cột + migration ở backlog sau.
         }
 
+        Instant now = Instant.now();
         item.setStatus(targetStatus);
-        item.setUpdatedAt(Instant.now());
+        item.setUpdatedAt(now);
         OrderItemEntity saved = orderItemRepository.save(item);
-        publishStatusUpdatesAfterCommit(List.of(new KdsOrderEventData(saved.getId(), targetStatus)));
+
+        OrderEntity order = resolveOrderForItem(saved);
+        Long updatedOrderTotal = null;
+        if ("REJECTED".equals(targetStatus) && order != null) {
+            List<OrderItemEntity> orderItems = orderItemRepository.findByOrderIdOrderByCreatedAtAsc(order.getId());
+            long recalculatedTotal = orderItems.stream()
+                    .filter(i -> !saved.getId().equals(i.getId()) && !"REJECTED".equalsIgnoreCase(i.getStatus()))
+                    .mapToLong(i -> (i.getUnitPrice() != null ? i.getUnitPrice() : 0L)
+                            * (i.getQuantity() != null ? i.getQuantity() : 0))
+                    .sum();
+            order.setTotalAmount(recalculatedTotal);
+            order.setUpdatedAt(now);
+            orderRepository.save(order);
+            updatedOrderTotal = recalculatedTotal;
+        }
+
+        UUID tableId = order != null ? order.getTableId() : null;
+        UUID orderId = order != null ? order.getId() : saved.getOrderId();
+        String orderCode = order != null ? order.getOrderCode() : null;
+
+        publishTransitionsAfterCommit(List.of(
+                new ItemStatusTransition(saved.getId(), targetStatus, tableId, orderId, orderCode, updatedOrderTotal, now)
+        ));
 
         return Optional.of(mapToItemDto(saved));
     }
@@ -228,20 +265,19 @@ public class KdsService {
         }
 
         boolean hasWaiting = false;
-        List<UUID> transitionedItemIds = new ArrayList<>();
+        List<OrderItemEntity> transitionedItems = new ArrayList<>();
         Instant now = Instant.now();
         for (OrderItemEntity item : foundItems) {
             if ("WAITING".equalsIgnoreCase(item.getStatus())) {
                 item.setStatus("READY");
                 item.setUpdatedAt(now);
                 hasWaiting = true;
-                transitionedItemIds.add(item.getId());
+                transitionedItems.add(item);
             }
         }
 
         if (hasWaiting) {
             orderItemRepository.saveAll(foundItems);
-            publishBatchStatusUpdateAfterCommit(transitionedItemIds);
         }
 
         List<UUID> distinctOrderIds = foundItems.stream()
@@ -256,6 +292,22 @@ public class KdsService {
                 .findByOrderIdInOrderByCreatedAtAsc(distinctOrderIds).stream()
                 .collect(java.util.stream.Collectors.groupingBy(OrderItemEntity::getOrderId));
 
+        if (!transitionedItems.isEmpty()) {
+            List<ItemStatusTransition> transitions = transitionedItems.stream()
+                    .map(item -> {
+                        OrderEntity order = ordersById.get(item.getOrderId());
+                        if (order == null) {
+                            order = item.getOrder();
+                        }
+                        UUID tableId = order != null ? order.getTableId() : null;
+                        UUID orderId = order != null ? order.getId() : item.getOrderId();
+                        String orderCode = order != null ? order.getOrderCode() : null;
+                        return new ItemStatusTransition(item.getId(), "READY", tableId, orderId, orderCode, null, now);
+                    })
+                    .toList();
+            publishTransitionsAfterCommit(transitions);
+        }
+
         List<KdsTicketDto> updatedTickets = distinctOrderIds.stream()
                 .map(ordersById::get)
                 .filter(Objects::nonNull)
@@ -268,25 +320,52 @@ public class KdsService {
         return Optional.of(updatedTickets);
     }
 
-    private void publishBatchStatusUpdateAfterCommit(List<UUID> itemIds) {
-        List<KdsOrderEventData> updates = itemIds.stream()
-                .map(itemId -> new KdsOrderEventData(itemId, "READY"))
-                .toList();
-        publishStatusUpdatesAfterCommit(updates);
+    private OrderEntity resolveOrderForItem(OrderItemEntity item) {
+        if (item.getOrder() != null) {
+            return item.getOrder();
+        }
+        if (item.getOrderId() != null) {
+            return orderRepository.findById(item.getOrderId()).orElse(null);
+        }
+        return null;
     }
 
-    private void publishStatusUpdatesAfterCommit(List<KdsOrderEventData> updates) {
-        if (updates == null || updates.isEmpty()) {
+    private void publishTransitionsAfterCommit(List<ItemStatusTransition> transitions) {
+        if (transitions == null || transitions.isEmpty()) {
             return;
         }
         Runnable sendAction = () -> {
-            for (KdsOrderEventData data : updates) {
-                KdsOrderEvent event = new KdsOrderEvent("UPDATE_STATUS", data);
+            for (ItemStatusTransition t : transitions) {
+                KdsOrderEvent kdsEvent = new KdsOrderEvent(
+                        "UPDATE_STATUS",
+                        new KdsOrderEventData(t.itemId(), t.status())
+                );
                 try {
-                    messagingTemplate.convertAndSend(KDS_ORDERS_TOPIC, event);
+                    messagingTemplate.convertAndSend(KDS_ORDERS_TOPIC, kdsEvent);
                 } catch (Exception ex) {
                     log.warn("Failed to publish STOMP UPDATE_STATUS event for item {}: {}",
-                            data.id(), ex.getMessage());
+                            t.itemId(), ex.getMessage());
+                }
+
+                if (t.tableId() != null) {
+                    TableOrderRealtimeEvent customerEvent = TableOrderRealtimeEvent.itemStatusUpdated(
+                            t.tableId(),
+                            t.orderId(),
+                            t.orderCode(),
+                            t.itemId(),
+                            t.status(),
+                            t.updatedOrderTotal(),
+                            t.timestamp()
+                    );
+                    try {
+                        messagingTemplate.convertAndSend(
+                                TableOrderRealtimeEvent.topicForTable(t.tableId()),
+                                customerEvent
+                        );
+                    } catch (Exception ex) {
+                        log.warn("Failed to publish customer STOMP ORDER_ITEM_STATUS_UPDATED for table {} item {}: {}",
+                                t.tableId(), t.itemId(), ex.getMessage());
+                    }
                 }
             }
         };

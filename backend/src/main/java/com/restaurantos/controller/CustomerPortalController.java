@@ -2,9 +2,11 @@ package com.restaurantos.controller;
 
 import com.restaurantos.common.dto.ApiResponse;
 import com.restaurantos.dto.CartDtos;
+import com.restaurantos.dto.CustomerSupportDtos;
 import com.restaurantos.dto.OrderDtos;
 import com.restaurantos.dto.TableSessionDtos;
 import com.restaurantos.security.CustomerTableAuthService;
+import com.restaurantos.service.CustomerSupportService;
 import com.restaurantos.service.OrderService;
 import com.restaurantos.service.TableCartService;
 import com.restaurantos.service.TableSessionService;
@@ -28,6 +30,7 @@ public class CustomerPortalController {
     private final TableSessionService tableSessionService;
     private final TableCartService tableCartService;
     private final CustomerTableAuthService customerTableAuthService;
+    private final CustomerSupportService customerSupportService;
 
     /**
      * POST /api/v1/customer/orders/items/{itemId}/nudge
@@ -106,6 +109,22 @@ public class CustomerPortalController {
         customerTableAuthService.verifyCanCreateOrder(tableId, tableToken, null);
         CartDtos.TableCartDto updated = tableCartService.applyAction(uuid, request);
         return ResponseEntity.ok(ApiResponse.success(updated));
+    }
+
+    /**
+     * POST /api/v1/customer/tables/{tableId}/call-staff
+     * Khách hàng gọi nhân viên hỗ trợ tại bàn (xác thực X-Table-Token, cooldown 60s/bàn, idempotent).
+     */
+    @PostMapping("/tables/{tableId}/call-staff")
+    public ResponseEntity<ApiResponse<CustomerSupportDtos.CallStaffResponse>> callStaff(
+            @PathVariable String tableId,
+            @Valid @RequestBody(required = false) CustomerSupportDtos.CallStaffRequest request,
+            @RequestHeader(value = "X-Table-Token", required = false) String tableToken,
+            @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey) {
+        UUID uuid = parseUuid(tableId, "tableId");
+        CustomerSupportDtos.CallStaffResponse response =
+                customerSupportService.callStaff(uuid, tableToken, idempotencyKey, request);
+        return ResponseEntity.ok(ApiResponse.success(response, response.message()));
     }
 
     private UUID parseUuid(String value, String field) {
