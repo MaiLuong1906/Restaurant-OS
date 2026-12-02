@@ -22,5 +22,6 @@ public class OrderChangeAlertDto {
     private String variant;
     private String reason;
     private Boolean acknowledged;
+    private Instant acknowledgedAt;
     private Instant createdAt;
 }

@@ -783,4 +783,100 @@ class KdsServiceTest {
         assertThat(tickets.get(0).id()).isEqualTo(order.getId());
         assertThat(tickets.get(0).status()).isEqualTo("WAITING");
     }
+
+    @Test
+    @DisplayName("Issue #59: acknowledgeOrderChange ghi acknowledgedAt + acknowledgedBy và idempotent khi gọi lại")
+    void acknowledgeOrderChange_persistsAndIsIdempotent() {
+        UUID userId = UUID.randomUUID();
+        com.restaurantos.entity.UserEntity chef = com.restaurantos.entity.UserEntity.builder()
+                .id(userId).username("chef1").build();
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(chef, null, List.of()));
+
+        try {
+            UUID alertId = UUID.randomUUID();
+            OrderItemEntity item = createItem("WAITING", null, now.plus(Duration.ofMinutes(10)));
+            Instant approvedAt = now.minus(Duration.ofMinutes(5));
+            OrderItemVoidEntity voidEntity = OrderItemVoidEntity.builder()
+                    .id(alertId)
+                    .orderItemId(item.getId())
+                    .orderItem(item)
+                    .quantityVoided(1)
+                    .reason("Khách đổi món")
+                    .wasted(false)
+                    .requestedBy(UUID.randomUUID())
+                    .approvedBy(UUID.randomUUID())
+                    .approvedAt(approvedAt)
+                    .isPostCooking(false)
+                    .build();
+
+            when(orderItemVoidRepository.findByIdWithDetails(alertId)).thenReturn(Optional.of(voidEntity));
+
+            // 1. Acknowledge lần đầu
+            OrderChangeAlertDto first = kdsService.acknowledgeOrderChange(alertId).orElseThrow();
+            assertThat(first.getAcknowledged()).isTrue();
+            assertThat(first.getAcknowledgedAt()).isNotNull();
+            assertThat(voidEntity.getAcknowledgedAt()).isEqualTo(first.getAcknowledgedAt());
+            assertThat(voidEntity.getAcknowledgedBy()).isEqualTo(userId);
+            assertThat(voidEntity.getApprovedAt()).isEqualTo(approvedAt);
+            verify(orderItemVoidRepository, times(1)).save(voidEntity);
+
+            // 2. Acknowledge lại -> idempotent, giữ nguyên acknowledgedAt cũ, không save lần 2
+            Instant firstAckAt = first.getAcknowledgedAt();
+            OrderChangeAlertDto second = kdsService.acknowledgeOrderChange(alertId).orElseThrow();
+            assertThat(second.getAcknowledged()).isTrue();
+            assertThat(second.getAcknowledgedAt()).isEqualTo(firstAckAt);
+            verify(orderItemVoidRepository, times(1)).save(voidEntity);
+
+            // 3. Acknowledge cảnh báo không tồn tại -> Optional.empty() (404)
+            UUID missingId = UUID.randomUUID();
+            when(orderItemVoidRepository.findByIdWithDetails(missingId)).thenReturn(Optional.empty());
+            assertThat(kdsService.acknowledgeOrderChange(missingId)).isEmpty();
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    @DisplayName("Issue #59: getPendingOrderChanges lọc theo acknowledgedAt == null và defer giữ nguyên trong danh sách chờ")
+    void getPendingOrderChanges_filtersByDbAcknowledgedAtAndDeferKeepsPending() {
+        UUID ackedId = UUID.randomUUID();
+        UUID pendingId = UUID.randomUUID();
+        OrderItemEntity item = createItem("WAITING", null, now.plus(Duration.ofMinutes(10)));
+
+        OrderItemVoidEntity ackedVoid = OrderItemVoidEntity.builder()
+                .id(ackedId).orderItemId(item.getId()).orderItem(item)
+                .quantityVoided(1).reason("Đã xác nhận").wasted(false)
+                .requestedBy(UUID.randomUUID()).approvedBy(UUID.randomUUID())
+                .approvedAt(now).isPostCooking(false)
+                .acknowledgedAt(now).acknowledgedBy(UUID.randomUUID())
+                .build();
+        OrderItemVoidEntity pendingVoid = OrderItemVoidEntity.builder()
+                .id(pendingId).orderItemId(item.getId()).orderItem(item)
+                .quantityVoided(1).reason("Chưa xác nhận").wasted(false)
+                .requestedBy(UUID.randomUUID()).approvedBy(UUID.randomUUID())
+                .approvedAt(now).isPostCooking(false)
+                .acknowledgedAt(null)
+                .build();
+
+        java.time.ZoneId vnZone = java.time.ZoneId.of("Asia/Ho_Chi_Minh");
+        Instant startOfDay = java.time.LocalDate.now(vnZone).atStartOfDay(vnZone).toInstant();
+        when(orderItemVoidRepository.findTodayAlertsWithOrderDetails(eq(startOfDay)))
+                .thenReturn(List.of(ackedVoid, pendingVoid));
+        when(orderItemVoidRepository.findByIdWithDetails(pendingId)).thenReturn(Optional.of(pendingVoid));
+
+        // Chỉ còn 1 cảnh báo chưa xác nhận (cảnh báo cũ acknowledged_at = NULL vẫn hiện)
+        List<OrderChangeAlertDto> pending = kdsService.getPendingOrderChanges();
+        assertThat(pending).hasSize(1);
+        assertThat(pending.get(0).getId()).isEqualTo(pendingId);
+        assertThat(pending.get(0).getAcknowledged()).isFalse();
+        assertThat(pending.get(0).getAcknowledgedAt()).isNull();
+
+        // Defer -> vẫn chưa xác nhận, không ghi DB, vẫn còn trong danh sách chờ
+        OrderChangeAlertDto deferred = kdsService.deferOrderChange(pendingId).orElseThrow();
+        assertThat(deferred.getAcknowledged()).isFalse();
+        assertThat(deferred.getAcknowledgedAt()).isNull();
+        verify(orderItemVoidRepository, never()).save(pendingVoid);
+        assertThat(kdsService.getPendingOrderChanges()).hasSize(1);
+    }
 }
