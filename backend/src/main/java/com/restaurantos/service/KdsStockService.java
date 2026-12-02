@@ -11,6 +11,7 @@ import com.restaurantos.entity.DishEntity;
 import com.restaurantos.entity.DishPortionEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
+import com.restaurantos.entity.InventoryTransactionEntity;
 import com.restaurantos.entity.KitchenWastageEntity;
 import com.restaurantos.entity.PrepBatchEntity;
 import com.restaurantos.entity.StockAuditItemEntity;
@@ -20,6 +21,7 @@ import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
 import com.restaurantos.repository.InventoryItemRepository;
+import com.restaurantos.repository.InventoryTransactionRepository;
 import com.restaurantos.repository.KitchenWastageRepository;
 import com.restaurantos.repository.PrepBatchRepository;
 import com.restaurantos.repository.StockAuditItemRepository;
@@ -34,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -58,6 +61,7 @@ public class KdsStockService {
     private final DishPortionRepository dishPortionRepository;
     private final DishRecipeRepository dishRecipeRepository;
     private final InventoryItemRepository inventoryItemRepository;
+    private final InventoryTransactionRepository inventoryTransactionRepository;
     private final PrepBatchRepository prepBatchRepository;
     private final StockAuditSessionRepository stockAuditSessionRepository;
     private final StockAuditItemRepository stockAuditItemRepository;
@@ -179,24 +183,46 @@ public class KdsStockService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Món ăn chưa có công thức định lượng (BOM)");
         }
 
+        UUID batchId = UUID.randomUUID();
+        Instant now = Instant.now();
+        UUID performedBy = getCurrentUserId();
+
         BigDecimal multiplier = BigDecimal.valueOf(req.getPortions());
         List<InventoryItemEntity> itemsToSave = new ArrayList<>();
+        List<InventoryTransactionEntity> ledgerEntries = new ArrayList<>();
         InventoryItemEntity primaryItem = null;
         BigDecimal primaryRequired = BigDecimal.ZERO;
         BigDecimal maxQtyRequired = BigDecimal.valueOf(-1);
 
         for (DishRecipeEntity recipe : recipes) {
-            InventoryItemEntity inv = inventoryItemRepository.findById(recipe.getInventoryItemId())
+            InventoryItemEntity inv = inventoryItemRepository.findByIdForUpdate(recipe.getInventoryItemId())
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
                             "Không tìm thấy nguyên liệu trong kho: " + recipe.getInventoryItemId()));
-            BigDecimal required = recipe.getQuantityRequired().multiply(multiplier);
+            BigDecimal required = recipe.getQuantityRequired().multiply(multiplier).setScale(3, RoundingMode.HALF_UP);
             if (inv.getCurrentStock().compareTo(required) < 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Không đủ nguyên liệu '" + inv.getName() + "' (cần " + required + ", còn "
                                 + inv.getCurrentStock() + ")");
             }
-            inv.setCurrentStock(inv.getCurrentStock().subtract(required));
+            BigDecimal newStock = inv.getCurrentStock().subtract(required).setScale(3, RoundingMode.HALF_UP);
+            inv.setCurrentStock(newStock);
             itemsToSave.add(inv);
+
+            long costPrice = inv.getCostPerUnit() != null ? inv.getCostPerUnit() : 0L;
+            ledgerEntries.add(InventoryTransactionEntity.builder()
+                    .id(UUID.randomUUID())
+                    .inventoryItemId(inv.getId())
+                    .transactionType("SALE_BOM_OUT")
+                    .quantityChange(required.negate())
+                    .balanceAfter(newStock)
+                    .costPrice(costPrice)
+                    .referenceId(batchId)
+                    .notes("Sơ chế " + dish.getName() + " x" + req.getPortions() + " suất — " + inv.getName())
+                    .idempotencyKey("PREP-" + batchId + "-" + inv.getId())
+                    .performedBy(performedBy)
+                    .createdAt(now)
+                    .build());
+
             if (recipe.getQuantityRequired().compareTo(maxQtyRequired) > 0) {
                 maxQtyRequired = recipe.getQuantityRequired();
                 primaryItem = inv;
@@ -221,15 +247,14 @@ public class KdsStockService {
         }
 
         inventoryItemRepository.saveAll(itemsToSave);
+        inventoryTransactionRepository.saveAll(ledgerEntries);
 
         int currentPortions = portion.getAvailablePortions() != null ? portion.getAvailablePortions() : 0;
         portion.setAvailablePortions(currentPortions + req.getPortions());
         dishPortionRepository.save(portion);
 
-        Instant now = Instant.now();
         Instant endOfDay = LocalDate.now(VIETNAM_ZONE).atTime(LocalTime.MAX).atZone(VIETNAM_ZONE)
                 .toInstant();
-        UUID batchId = UUID.randomUUID();
 
         PrepBatchEntity batchEntity = PrepBatchEntity.builder()
                 .id(batchId)
@@ -238,7 +263,7 @@ public class KdsStockService {
                 .preppedItemId(primaryItem.getId())
                 .rawWeight(rawWeight)
                 .usableWeight(usableWeight)
-                .preppedBy(getCurrentUserId())
+                .preppedBy(performedBy)
                 .preppedAt(now)
                 .expiresAt(endOfDay)
                 .isDepleted(false)
@@ -276,7 +301,7 @@ public class KdsStockService {
     }
 
     /**
-     * Case 8: Chốt phiên kiểm kho cuối ca (shift_type ADHOC).
+     * Case 8: Chốt phiên kiểm kho cuối ca (shift_type END_OF_DAY).
      * Nếu lệch so với sổ (actualPortions != theoreticalPortions) thì reason bắt
      * buộc 5-200 ký tự.
      */
@@ -333,7 +358,7 @@ public class KdsStockService {
                 .id(sessionId)
                 .sessionCode("AUDIT-" + sessionId.toString().substring(0, 8).toUpperCase())
                 .sessionDate(LocalDate.now(VIETNAM_ZONE))
-                .shiftType("ADHOC")
+                .shiftType("END_OF_DAY")
                 .auditedBy(auditedBy)
                 .approvedBy(auditedBy)
                 .status("APPROVED")

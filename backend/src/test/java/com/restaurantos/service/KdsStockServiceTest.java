@@ -11,13 +11,16 @@ import com.restaurantos.entity.DishEntity;
 import com.restaurantos.entity.DishPortionEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
+import com.restaurantos.entity.InventoryTransactionEntity;
 import com.restaurantos.entity.KitchenWastageEntity;
 import com.restaurantos.entity.PrepBatchEntity;
+import com.restaurantos.entity.StockAuditSessionEntity;
 import com.restaurantos.entity.UserEntity;
 import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
 import com.restaurantos.repository.InventoryItemRepository;
+import com.restaurantos.repository.InventoryTransactionRepository;
 import com.restaurantos.repository.KitchenWastageRepository;
 import com.restaurantos.repository.PrepBatchRepository;
 import com.restaurantos.repository.StockAuditItemRepository;
@@ -28,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -62,6 +66,9 @@ class KdsStockServiceTest {
 
     @Mock
     private InventoryItemRepository inventoryItemRepository;
+
+    @Mock
+    private InventoryTransactionRepository inventoryTransactionRepository;
 
     @Mock
     private PrepBatchRepository prepBatchRepository;
@@ -153,7 +160,7 @@ class KdsStockServiceTest {
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
         when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
         when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(recipe));
-        when(inventoryItemRepository.findById(invId)).thenReturn(Optional.of(inv));
+        when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
 
         CreatePrepBatchRequest req = new CreatePrepBatchRequest(dishId, 10);
         when(prepBatchRepository.findByIdempotencyKey("idem-prep-1")).thenReturn(Optional.empty());
@@ -197,7 +204,7 @@ class KdsStockServiceTest {
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
         when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
         when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(recipe));
-        when(inventoryItemRepository.findById(invId)).thenReturn(Optional.of(inv));
+        when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
 
         CreatePrepBatchRequest req = new CreatePrepBatchRequest(dishId, 5);
         assertThatThrownBy(() -> kdsStockService.createPrepBatch(req, "idem-prep-fail"))
@@ -335,7 +342,7 @@ class KdsStockServiceTest {
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
         when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
         when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(recipe));
-        when(inventoryItemRepository.findById(invId)).thenReturn(Optional.of(inv));
+        when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
 
         CreatePrepBatchRequest req = new CreatePrepBatchRequest(dishId, 10, BigDecimal.ZERO, null);
         assertThatThrownBy(() -> kdsStockService.createPrepBatch(req, null))
@@ -362,7 +369,7 @@ class KdsStockServiceTest {
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
         when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
         when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(recipe));
-        when(inventoryItemRepository.findById(invId)).thenReturn(Optional.of(inv));
+        when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
 
         CreatePrepBatchRequest req = new CreatePrepBatchRequest(dishId, 10, new BigDecimal("5.0"), new BigDecimal("-0.5"));
         assertThatThrownBy(() -> kdsStockService.createPrepBatch(req, null))
@@ -389,7 +396,7 @@ class KdsStockServiceTest {
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
         when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
         when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(recipe));
-        when(inventoryItemRepository.findById(invId)).thenReturn(Optional.of(inv));
+        when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
 
         CreatePrepBatchRequest req = new CreatePrepBatchRequest(dishId, 10, new BigDecimal("2.0"), null);
         assertThatThrownBy(() -> kdsStockService.createPrepBatch(req, null))
@@ -436,5 +443,140 @@ class KdsStockServiceTest {
 
         assertThat(portion.getAvailablePortions()).isEqualTo(0);
         verify(dishPortionRepository, times(1)).save(portion);
+        verify(inventoryTransactionRepository, never()).saveAll(any());
+        verify(inventoryTransactionRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Ledger Part A: createPrepBatch Phở Bò 3 nguyên liệu -> ghi đúng 3 dòng SALE_BOM_OUT")
+    void createPrepBatch_threeIngredientBom_recordsThreeSaleBomOutLedgerEntries() {
+        UUID dishId = UUID.randomUUID();
+        UUID beefId = UUID.randomUUID();
+        UUID noodleId = UUID.randomUUID();
+        UUID boneId = UUID.randomUUID();
+
+        DishEntity dish = DishEntity.builder().id(dishId).name("Phở Bò Đặc Biệt").isAvailable(true).build();
+        DishPortionEntity portion = DishPortionEntity.builder().id(UUID.randomUUID()).dishId(dishId).isDefault(true)
+                .availablePortions(0).build();
+
+        InventoryItemEntity beef = InventoryItemEntity.builder()
+                .id(beefId).name("Thịt bò nạm").currentStock(new BigDecimal("20.000")).costPerUnit(280_000L).build();
+        InventoryItemEntity noodle = InventoryItemEntity.builder()
+                .id(noodleId).name("Bánh phở tươi").currentStock(new BigDecimal("10.000")).costPerUnit(25_000L).build();
+        InventoryItemEntity bone = InventoryItemEntity.builder()
+                .id(boneId).name("Xương bò").currentStock(new BigDecimal("15.000")).costPerUnit(90_000L).build();
+
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+        when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(
+                DishRecipeEntity.builder().dishId(dishId).inventoryItemId(beefId).quantityRequired(new BigDecimal("0.150")).build(),
+                DishRecipeEntity.builder().dishId(dishId).inventoryItemId(noodleId).quantityRequired(new BigDecimal("0.200")).build(),
+                DishRecipeEntity.builder().dishId(dishId).inventoryItemId(boneId).quantityRequired(new BigDecimal("0.300")).build()));
+        when(inventoryItemRepository.findByIdForUpdate(beefId)).thenReturn(Optional.of(beef));
+        when(inventoryItemRepository.findByIdForUpdate(noodleId)).thenReturn(Optional.of(noodle));
+        when(inventoryItemRepository.findByIdForUpdate(boneId)).thenReturn(Optional.of(bone));
+
+        PrepBatchDto result = kdsStockService.createPrepBatch(new CreatePrepBatchRequest(dishId, 10, null, null), null);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<InventoryTransactionEntity>> ledgerCaptor = ArgumentCaptor.forClass(List.class);
+        verify(inventoryTransactionRepository, times(1)).saveAll(ledgerCaptor.capture());
+
+        List<InventoryTransactionEntity> saved = ledgerCaptor.getValue();
+        assertThat(saved).hasSize(3);
+        assertThat(saved).allSatisfy(tx -> {
+            assertThat(tx.getTransactionType()).isEqualTo("SALE_BOM_OUT");
+            assertThat(tx.getReferenceId()).isEqualTo(result.getId());
+            assertThat(tx.getPerformedBy()).isEqualTo(currentUserId);
+            assertThat(tx.getNotes()).contains("Phở Bò Đặc Biệt").contains("x10 suất");
+            assertThat(tx.getIdempotencyKey()).isEqualTo("PREP-" + result.getId() + "-" + tx.getInventoryItemId());
+        });
+
+        assertThat(saved.get(0).getQuantityChange()).isEqualByComparingTo("-1.500");
+        assertThat(saved.get(0).getBalanceAfter()).isEqualByComparingTo("18.500");
+        assertThat(saved.get(0).getCostPrice()).isEqualTo(280_000L);
+
+        assertThat(saved.get(1).getQuantityChange()).isEqualByComparingTo("-2.000");
+        assertThat(saved.get(1).getBalanceAfter()).isEqualByComparingTo("8.000");
+        assertThat(saved.get(1).getCostPrice()).isEqualTo(25_000L);
+
+        assertThat(saved.get(2).getQuantityChange()).isEqualByComparingTo("-3.000");
+        assertThat(saved.get(2).getBalanceAfter()).isEqualByComparingTo("12.000");
+        assertThat(saved.get(2).getCostPrice()).isEqualTo(90_000L);
+    }
+
+    @Test
+    @DisplayName("Ledger Part A: replay createPrepBatch cùng idempotencyKey -> không ghi thêm ledger")
+    void createPrepBatch_replayIdempotencyKey_doesNotWriteLedger() {
+        UUID dishId = UUID.randomUUID();
+        UUID batchId = UUID.randomUUID();
+        when(prepBatchRepository.findByIdempotencyKey("prep-idem-1")).thenReturn(Optional.of(
+                PrepBatchEntity.builder().id(batchId).dishId(dishId).portions(5).build()));
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(
+                DishEntity.builder().id(dishId).name("Phở Bò").build()));
+
+        PrepBatchDto res = kdsStockService.createPrepBatch(
+                new CreatePrepBatchRequest(dishId, 5, null, null), "prep-idem-1");
+
+        assertThat(res.getId()).isEqualTo(batchId);
+        verify(inventoryItemRepository, never()).findByIdForUpdate(any());
+        verify(inventoryTransactionRepository, never()).saveAll(any());
+        verify(inventoryTransactionRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Ledger Part A: món không có BOM hoặc thiếu tồn -> 400, không ghi ledger")
+    void createPrepBatch_noBomOrInsufficientStock_writesNoLedger() {
+        UUID dishId = UUID.randomUUID();
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(
+                DishEntity.builder().id(dishId).name("Món mới").build()));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(
+                DishPortionEntity.builder().id(UUID.randomUUID()).dishId(dishId).isDefault(true).build()));
+        when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of());
+
+        assertThatThrownBy(() -> kdsStockService.createPrepBatch(
+                new CreatePrepBatchRequest(dishId, 2, null, null), null))
+                .isInstanceOf(ResponseStatusException.class);
+        verify(inventoryTransactionRepository, never()).saveAll(any());
+
+        UUID invId = UUID.randomUUID();
+        when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(
+                DishRecipeEntity.builder().dishId(dishId).inventoryItemId(invId).quantityRequired(new BigDecimal("2.000")).build()));
+        when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(
+                InventoryItemEntity.builder().id(invId).name("Thịt").currentStock(new BigDecimal("1.000")).build()));
+
+        assertThatThrownBy(() -> kdsStockService.createPrepBatch(
+                new CreatePrepBatchRequest(dishId, 2, null, null), null))
+                .isInstanceOf(ResponseStatusException.class);
+        verify(inventoryTransactionRepository, never()).saveAll(any());
+    }
+
+    @Test
+    @DisplayName("Ledger Part A (UC23): createStockCount ghi shiftType = END_OF_DAY, không ghi ledger, listStockCounts vẫn trả session ADHOC cũ")
+    void createStockCount_recordsEndOfDayAndNoLedger() {
+        UUID dishId = UUID.randomUUID();
+        DishPortionEntity portion = DishPortionEntity.builder()
+                .id(UUID.randomUUID()).dishId(dishId).isDefault(true).availablePortions(10).build();
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+
+        StockCountSessionDto dto = kdsStockService.createStockCount(new CreateStockCountRequest(
+                List.of(new CreateStockCountRequest.StockCountItemInput(dishId, 10, null)),
+                "CHEF"));
+
+        assertThat(dto.getId()).isNotNull();
+
+        ArgumentCaptor<StockAuditSessionEntity> sessionCaptor = ArgumentCaptor.forClass(StockAuditSessionEntity.class);
+        verify(stockAuditSessionRepository, times(1)).save(sessionCaptor.capture());
+        assertThat(sessionCaptor.getValue().getShiftType()).isEqualTo("END_OF_DAY");
+        verify(inventoryTransactionRepository, never()).saveAll(any());
+        verify(inventoryTransactionRepository, never()).save(any());
+
+        // listStockCounts vẫn trả session ADHOC cũ
+        UUID oldSessionId = UUID.randomUUID();
+        when(stockAuditSessionRepository.findBySessionDateOrderByCreatedAtDesc(any())).thenReturn(List.of(
+                StockAuditSessionEntity.builder().id(oldSessionId).shiftType("ADHOC").auditedBy(currentUserId).build()));
+        when(userRepository.findAllById(any())).thenReturn(List.of());
+        when(stockAuditItemRepository.findBySessionId(oldSessionId)).thenReturn(List.of());
+        assertThat(kdsStockService.listStockCounts()).hasSize(1);
     }
 }
