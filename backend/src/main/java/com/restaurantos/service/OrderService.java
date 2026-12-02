@@ -639,7 +639,8 @@ public class OrderService {
                 imageUrl,
                 item.getNudgeCount() != null ? item.getNudgeCount() : 0,
                 item.getLastNudgedAt(),
-                Boolean.TRUE.equals(item.getIsExpedited())
+                Boolean.TRUE.equals(item.getIsExpedited()),
+                item.getSourceTableId()
         );
     }
 

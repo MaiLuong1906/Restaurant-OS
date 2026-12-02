@@ -10,12 +10,18 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 @Repository
 public interface TableRepository extends JpaRepository<TableEntity, UUID> {
     boolean existsByQrCodeToken(String qrCodeToken);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT t FROM TableEntity t WHERE t.id IN :ids ORDER BY t.id ASC")
+    List<TableEntity> findAllByIdInOrderByIdAscForUpdate(@Param("ids") Collection<UUID> ids);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT t FROM TableEntity t WHERE t.id = :id")

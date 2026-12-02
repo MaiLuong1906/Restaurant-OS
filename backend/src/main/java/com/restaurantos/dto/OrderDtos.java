@@ -1,6 +1,8 @@
 package com.restaurantos.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 
 import java.time.Instant;
 import java.util.List;
@@ -79,8 +81,31 @@ public final class OrderDtos {
             String imageUrl,
             Integer nudgeCount,
             Instant lastNudgedAt,
-            Boolean isExpedited
+            Boolean isExpedited,
+            UUID sourceTableId
     ) {
+        public OrderItemResponse(
+                UUID id,
+                UUID dishId,
+                String dishNameSnapshot,
+                UUID portionId,
+                String portionNameSnapshot,
+                int quantity,
+                Long unitPrice,
+                String status,
+                String notes,
+                String allergyNote,
+                Instant createdAt,
+                Instant slaDeadline,
+                Instant updatedAt,
+                String imageUrl,
+                Integer nudgeCount,
+                Instant lastNudgedAt,
+                Boolean isExpedited
+        ) {
+            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, imageUrl, nudgeCount, lastNudgedAt, isExpedited, null);
+        }
+
         public OrderItemResponse(
                 UUID id,
                 UUID dishId,
@@ -97,7 +122,7 @@ public final class OrderDtos {
                 Instant updatedAt,
                 String imageUrl
         ) {
-            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, imageUrl, 0, null, false);
+            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, imageUrl, 0, null, false, null);
         }
 
         public OrderItemResponse(
@@ -115,7 +140,7 @@ public final class OrderDtos {
                 Instant slaDeadline,
                 Instant updatedAt
         ) {
-            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, null, 0, null, false);
+            this(id, dishId, dishNameSnapshot, portionId, portionNameSnapshot, quantity, unitPrice, status, notes, allergyNote, createdAt, slaDeadline, updatedAt, null, 0, null, false, null);
         }
     }
 
@@ -134,6 +159,29 @@ public final class OrderDtos {
             String status
     ) {}
 
+    public record MergedMemberTableInfo(
+            UUID tableId,
+            String tableNumber,
+            Integer capacity,
+            String originalStatus
+    ) {}
+
+    public record MergeTablesRequest(
+            @NotEmpty(message = "Danh sách bàn cần gộp (sourceTableIds) không được để trống")
+            List<@NotNull(message = "ID bàn cần gộp không được để trống") UUID> sourceTableIds,
+            @NotNull(message = "Bàn chính (targetTableId) không được để trống")
+            UUID targetTableId,
+            String idempotencyKey
+    ) {}
+
+    public record SplitMergedTablesRequest(
+            @NotNull(message = "Bàn chính (masterTableId) không được để trống")
+            UUID masterTableId,
+            @NotEmpty(message = "Danh sách bàn cần tách (memberTableIds) không được để trống")
+            List<@NotNull(message = "ID bàn cần tách không được để trống") UUID> memberTableIds,
+            String idempotencyKey
+    ) {}
+
     public record TableResponse(
             UUID id,
             String tableNumber,
@@ -142,10 +190,26 @@ public final class OrderDtos {
             UUID currentOrderId,
             UUID zoneId,
             String zoneName,
-            Instant occupiedAt
+            Instant occupiedAt,
+            UUID mergedIntoTableId,
+            String mergedIntoTableNumber,
+            List<MergedMemberTableInfo> mergedMemberTables
     ) {
         public TableResponse(UUID id, String tableNumber, Integer capacity, String status, UUID currentOrderId) {
-            this(id, tableNumber, capacity, status, currentOrderId, null, null, null);
+            this(id, tableNumber, capacity, status, currentOrderId, null, null, null, null, null, null);
+        }
+
+        public TableResponse(
+                UUID id,
+                String tableNumber,
+                Integer capacity,
+                String status,
+                UUID currentOrderId,
+                UUID zoneId,
+                String zoneName,
+                Instant occupiedAt
+        ) {
+            this(id, tableNumber, capacity, status, currentOrderId, zoneId, zoneName, occupiedAt, null, null, null);
         }
     }
 

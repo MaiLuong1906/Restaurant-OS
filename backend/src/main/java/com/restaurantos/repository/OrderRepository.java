@@ -1,8 +1,11 @@
 package com.restaurantos.repository;
 
 import com.restaurantos.entity.OrderEntity;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -14,11 +17,19 @@ public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 
     Optional<OrderEntity> findByIdempotencyKey(String idempotencyKey);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM OrderEntity o WHERE o.id = :id")
+    Optional<OrderEntity> findByIdForUpdate(@Param("id") UUID id);
+
     List<OrderEntity> findByTableId(UUID tableId);
 
     List<OrderEntity> findByTableIdAndStatusIn(UUID tableId, List<String> statuses);
 
+    List<OrderEntity> findByTableIdAndStatusInOrderByOpenedAtAscCreatedAtAsc(UUID tableId, List<String> statuses);
+
     List<OrderEntity> findByStatusIn(List<String> statuses);
+
+    List<OrderEntity> findByStatusInOrderByOpenedAtAscCreatedAtAsc(List<String> statuses);
 
     @Query("""
         SELECT o FROM OrderEntity o

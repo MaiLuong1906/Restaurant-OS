@@ -18,8 +18,8 @@ interface SplitMergeModalProps {
   onClose: () => void;
   sourceTable: CashierTable;
   allTables: CashierTable[];
-  onMergeTables: (sourceTableIds: string[], targetTableId: string) => void;
-  onSplitMergedTables: (masterTableId: string, memberTableIds: string[]) => void;
+  onMergeTables: (sourceTableIds: string[], targetTableId: string, idempotencyKey?: string) => void;
+  onSplitMergedTables: (masterTableId: string, memberTableIds: string[], idempotencyKey?: string) => void;
 }
 
 const ORIGINAL_STATUS_LABEL: Record<CashierTableStatus, string> = {
@@ -123,6 +123,9 @@ export function SplitMergeModal({
   const previewMergePayable = previewMergeTables.reduce(
     (sum, t) => sum + computeTablePayable(t),
     0
+  );
+  const previewHasBillableItems = previewMergeTables.some((t) =>
+    t.items.some((it) => it.status !== 'REJECTED')
   );
 
   // Tính xem trước cho tab Tách Bàn
@@ -375,16 +378,18 @@ export function SplitMergeModal({
 
               <button
                 type="button"
-                disabled={effectiveSourceIds.length === 0}
+                disabled={effectiveSourceIds.length === 0 || !previewHasBillableItems}
                 onClick={() => {
                   onMergeTables(effectiveSourceIds, effectiveTargetTable.id);
                   onClose();
                 }}
                 className="min-h-13 w-full cursor-pointer rounded-xl bg-primary-500 text-sm font-bold text-white shadow-warm hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                {selectedMergeIds.length > 0
-                  ? `Xác nhận Gộp ${1 + selectedMergeIds.length} bàn vào ${effectiveTargetTable.label}`
-                  : 'Chọn ít nhất 1 bàn khác để gộp'}
+                {selectedMergeIds.length === 0
+                  ? 'Chọn ít nhất 1 bàn khác để gộp'
+                  : !previewHasBillableItems
+                  ? 'Cần ít nhất 1 bàn có món đang phục vụ để gộp'
+                  : `Xác nhận Gộp ${1 + selectedMergeIds.length} bàn vào ${effectiveTargetTable.label}`}
               </button>
             </div>
           ) : (
