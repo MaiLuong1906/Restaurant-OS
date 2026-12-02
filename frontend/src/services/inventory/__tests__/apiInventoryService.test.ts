@@ -368,6 +368,32 @@ describe('ApiInventoryService', () => {
     ).toBeNull();
   });
 
+  it('validateReceivePurchaseOrderInput requires quantityReceived === 0 when REJECTED', () => {
+    expect(
+      validateReceivePurchaseOrderInput([
+        {
+          itemId: 'item-1',
+          quantityReceived: 2,
+          remainingQuantity: 5,
+          qualityStatus: 'REJECTED',
+          rejectionReason: 'Hàng hư',
+        },
+      ])
+    ).toMatch(/bằng 0/);
+
+    expect(
+      validateReceivePurchaseOrderInput([
+        {
+          itemId: 'item-1',
+          quantityReceived: 0,
+          remainingQuantity: 5,
+          qualityStatus: 'REJECTED',
+          rejectionReason: 'Hàng hư',
+        },
+      ])
+    ).toBeNull();
+  });
+
   it('RBAC allows OWNER/MANAGER/CHEF to access /inventory/purchase-orders and blocks WAITER', () => {
     expect(canAccessRoute('/inventory/purchase-orders', 'OWNER', false)).toBe(true);
     expect(canAccessRoute('/inventory/purchase-orders', 'MANAGER', false)).toBe(true);

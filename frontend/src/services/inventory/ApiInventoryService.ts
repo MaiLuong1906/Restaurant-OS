@@ -224,6 +224,9 @@ export function validateReceivePurchaseOrderInput(rows: ReceiveValidationRow[]):
       return `Dòng ${i + 1}: Số lượng nhận vượt quá số còn lại (${row.remainingQuantity})`;
     }
     if (row.qualityStatus === 'REJECTED') {
+      if (row.quantityReceived > 0) {
+        return `Dòng ${i + 1}: Mặt hàng bị từ chối phải có số lượng nhận bằng 0`;
+      }
       if (!row.rejectionReason || !row.rejectionReason.trim()) {
         return `Dòng ${i + 1}: Vui lòng nhập lý do từ chối`;
       }

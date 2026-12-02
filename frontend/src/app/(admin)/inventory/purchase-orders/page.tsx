@@ -239,17 +239,33 @@ export default function PurchaseOrdersPage() {
     }
   };
 
+  const detailRequestIdRef = React.useRef(0);
+
+  const closeDetailDrawer = () => {
+    detailRequestIdRef.current += 1;
+    setSelectedPo(null);
+    setDetailLoading(false);
+    setDetailError(null);
+  };
+
   const openDetailDrawer = async (po: PurchaseOrder) => {
+    const reqId = ++detailRequestIdRef.current;
     setSelectedPo(po);
     setDetailError(null);
     setDetailLoading(true);
     try {
       const fresh = await apiInventoryService.getPurchaseOrder(po.id);
-      setSelectedPo(fresh);
+      if (detailRequestIdRef.current === reqId) {
+        setSelectedPo(fresh);
+      }
     } catch (err) {
-      setDetailError(formatPurchaseOrderError(err, 'Không thể tải chi tiết đơn mua hàng.'));
+      if (detailRequestIdRef.current === reqId) {
+        setDetailError(formatPurchaseOrderError(err, 'Không thể tải chi tiết đơn mua hàng.'));
+      }
     } finally {
-      setDetailLoading(false);
+      if (detailRequestIdRef.current === reqId) {
+        setDetailLoading(false);
+      }
     }
   };
 
@@ -290,12 +306,19 @@ export default function PurchaseOrdersPage() {
 
   const openReceiveModal = () => {
     if (!selectedPo) return;
-    const rows: ReceiveFormRow[] = selectedPo.items.map((item) => {
-      const remaining = Math.max(
-        0,
-        Number((item.quantityOrdered - (item.quantityReceived || 0)).toFixed(3))
-      );
-      return {
+    const rows: ReceiveFormRow[] = selectedPo.items
+      .map((item) => {
+        const remaining = Math.max(
+          0,
+          Number((item.quantityOrdered - (item.quantityReceived || 0)).toFixed(3))
+        );
+        return {
+          item,
+          remaining,
+        };
+      })
+      .filter(({ item, remaining }) => remaining > 0 && item.qualityStatus !== 'REJECTED')
+      .map(({ item, remaining }) => ({
         itemId: item.itemId,
         itemName: item.itemName || item.itemId,
         unit: item.unit || '',
@@ -305,8 +328,13 @@ export default function PurchaseOrdersPage() {
         quantityReceived: String(remaining),
         qualityStatus: 'ACCEPTED',
         rejectionReason: '',
-      };
-    });
+      }));
+
+    if (rows.length === 0) {
+      showToast('PO này không còn mặt hàng nào cần nhận');
+      return;
+    }
+
     setReceiveRows(rows);
     setReceiveKey(generateIdempotencyKey());
     setReceiveError(null);
@@ -315,7 +343,14 @@ export default function PurchaseOrdersPage() {
 
   const updateReceiveRow = (itemId: string, patch: Partial<ReceiveFormRow>) => {
     setReceiveRows((prev) =>
-      prev.map((row) => (row.itemId === itemId ? { ...row, ...patch } : row))
+      prev.map((row) => {
+        if (row.itemId !== itemId) return row;
+        const nextPatch: Partial<ReceiveFormRow> =
+          patch.qualityStatus === 'REJECTED'
+            ? { ...patch, quantityReceived: '0' }
+            : patch;
+        return { ...row, ...nextPatch };
+      })
     );
     setReceiveError(null);
   };
@@ -696,7 +731,7 @@ export default function PurchaseOrdersPage() {
 
               <button
                 type="button"
-                onClick={() => setSelectedPo(null)}
+                onClick={closeDetailDrawer}
                 aria-label="Đóng chi tiết PO"
                 className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center rounded-lg text-[#6F6659] hover:bg-[#F6F4F0] cursor-pointer"
               >
@@ -859,12 +894,13 @@ export default function PurchaseOrdersPage() {
                         step="0.001"
                         min="0"
                         max={row.remaining}
+                        disabled={row.qualityStatus === 'REJECTED' || receiving}
                         aria-label={`Số lượng nhận ${row.itemName}`}
                         value={row.quantityReceived}
                         onChange={(e) =>
                           updateReceiveRow(row.itemId, { quantityReceived: e.target.value })
                         }
-                        className="w-full min-h-[48px] px-3 rounded-lg border border-[#E9E4DC] bg-white text-sm text-[#2B2118] tabular-nums"
+                        className="w-full min-h-[48px] px-3 rounded-lg border border-[#E9E4DC] bg-white text-sm text-[#2B2118] tabular-nums disabled:bg-[#F6F4F0] disabled:text-[#6F6659]"
                       />
                     </div>
 
