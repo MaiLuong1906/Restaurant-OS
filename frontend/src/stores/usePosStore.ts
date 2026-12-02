@@ -121,7 +121,6 @@ interface BackendCashShiftResponse {
   expectedCashInDrawer: number;
   bankTransferSales: number;
   cardSales: number;
-  eWalletSales: number;
   qrAndCardSales: number;
   totalOrdersSettled: number;
   totalRevenue: number;
@@ -129,6 +128,8 @@ interface BackendCashShiftResponse {
   discrepancy?: number | null;
   discrepancyReason?: string | null;
   status: string;
+  verifiedBy?: string | null;
+  verifiedByName?: string | null;
   notes?: string | null;
   payoutLogs?: BackendCashPayoutResponse[] | null;
 }
@@ -321,8 +322,13 @@ function mapBackendShiftToFrontend(
     };
   });
 
-  const normalizedStatus: 'OPEN' | 'SETTLED' =
-    (remote.status || '').toUpperCase() === 'OPEN' ? 'OPEN' : 'SETTLED';
+  const rawStatus = (remote.status || '').toUpperCase();
+  const normalizedStatus: 'OPEN' | 'PENDING_APPROVAL' | 'SETTLED' =
+    rawStatus === 'OPEN'
+      ? 'OPEN'
+      : rawStatus === 'PENDING_APPROVAL'
+      ? 'PENDING_APPROVAL'
+      : 'SETTLED';
 
   const notesList = remote.notes && remote.notes.trim().length > 0 ? [remote.notes.trim()] : [];
 
@@ -336,15 +342,14 @@ function mapBackendShiftToFrontend(
     checkedInAt: formatTimeHHMM(validStart),
     cashierName: remote.cashierName || prevShift.cashierName || 'Thu ngân',
     openingCash: Math.max(0, Math.round(Number(remote.openingCash) || 0)),
-    cashSales: Math.max(0, Math.round(Number(remote.cashSales) || 0)),
+    cashSales: Math.round(Number(remote.cashSales) || 0),
     depositCashCollected: Math.max(0, Math.round(Number(remote.depositCashCollected) || 0)),
     cashRefundsOrPayouts: Math.max(0, Math.round(Number(remote.cashRefundsOrPayouts) || 0)),
     bankTransferSales: Math.max(0, Math.round(Number(remote.bankTransferSales) || 0)),
     cardSales: Math.max(0, Math.round(Number(remote.cardSales) || 0)),
-    eWalletSales: Math.max(0, Math.round(Number(remote.eWalletSales) || 0)),
     qrAndCardSales: Math.max(0, Math.round(Number(remote.qrAndCardSales) || 0)),
     totalOrdersSettled: Math.max(0, Math.round(Number(remote.totalOrdersSettled) || 0)),
-    totalRevenue: Math.max(0, Math.round(Number(remote.totalRevenue) || 0)),
+    totalRevenue: Math.round(Number(remote.totalRevenue) || 0),
     actualCountedCash:
       typeof remote.actualCountedCash === 'number'
         ? Math.max(0, Math.round(remote.actualCountedCash))
@@ -352,6 +357,7 @@ function mapBackendShiftToFrontend(
     discrepancyReason: remote.discrepancyReason ?? '',
     status: normalizedStatus,
     settledAt,
+    verifiedByName: remote.verifiedByName ?? null,
     payoutLogs: mappedPayouts,
     notes: notesList,
   };
@@ -382,7 +388,6 @@ function createInitialShift(now: Date = new Date()): ShiftSettlementRecord {
     payoutLogs: [],
     bankTransferSales: 0,
     cardSales: 0,
-    eWalletSales: 0,
     totalOrdersSettled: 0,
     totalRevenue: 0,
     notes: [],
@@ -2298,6 +2303,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
   },
 
   // UC5: Ghi nhận phiếu chi nội bộ có ghi chú & Settle Cash
+  // SF-16: Chặn thao tác tiền tệ khi ca chưa đồng bộ được UUID thật từ máy chủ (không giả lập local-only)
   recordInternalPayout: (amount, note) => {
     const amountInt = Math.max(0, Math.round(amount));
     const trimmedNote = note.trim();
@@ -2308,14 +2314,22 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
       return null;
     }
 
-    const idempotencyKey = generateIdempotencyKey();
     const { shift } = get();
+    const isUuidShift = UUID_V4_REGEX.test(shift.shiftId);
+    if (!isUuidShift) {
+      set({
+        lastActionToast:
+          'Không thể ghi nhận chi nội bộ: Ca thu ngân chưa được đồng bộ UUID từ máy chủ. Vui lòng mở ca mới hoặc tải lại.',
+      });
+      return null;
+    }
+
+    const idempotencyKey = generateIdempotencyKey();
     const prevShiftSnapshot: ShiftSettlementRecord = {
       ...shift,
       payoutLogs: [...shift.payoutLogs],
       drawerOpenLogs: [...shift.drawerOpenLogs],
     };
-    const isUuidShift = UUID_V4_REGEX.test(shift.shiftId);
     const timestamp = formatTimeHHMMSS(new Date());
 
     const newPayout: CashPayoutEntry = {
@@ -2342,50 +2356,53 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         payoutLogs: [newPayout, ...shift.payoutLogs],
         drawerOpenLogs: [newDrawerLog, ...shift.drawerOpenLogs],
       },
-      lastActionToast: isUuidShift
-        ? `Đang lưu phiếu chi nội bộ -${amountInt.toLocaleString('vi-VN')} ₫ lên máy chủ...`
-        : `Đã ghi nhận chi nội bộ -${amountInt.toLocaleString(
-            'vi-VN'
-          )} ₫: "${trimmedNote}"`,
+      lastActionToast: `Đang lưu phiếu chi nội bộ -${amountInt.toLocaleString('vi-VN')} ₫ lên máy chủ...`,
     });
 
-    if (isUuidShift) {
-      fetchApi<BackendCashShiftResponse>('/pos/shifts/payouts', {
-        method: 'POST',
-        headers: { 'X-Idempotency-Key': idempotencyKey },
-        body: JSON.stringify({
-          shiftId: shift.shiftId,
-          amount: amountInt,
-          note: trimmedNote,
-          idempotencyKey,
-        }),
+    fetchApi<BackendCashShiftResponse>('/pos/shifts/payouts', {
+      method: 'POST',
+      headers: { 'X-Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({
+        shiftId: shift.shiftId,
+        amount: amountInt,
+        note: trimmedNote,
+        idempotencyKey,
+      }),
+    })
+      .then((updatedShift) => {
+        set((state) => ({
+          shift: mapBackendShiftToFrontend(updatedShift, state.shift),
+          lastActionToast: `Đã ghi nhận chi nội bộ -${amountInt.toLocaleString(
+            'vi-VN'
+          )} ₫: "${trimmedNote}"`,
+        }));
       })
-        .then((updatedShift) => {
-          set((state) => ({
-            shift: mapBackendShiftToFrontend(updatedShift, state.shift),
-            lastActionToast: `Đã ghi nhận chi nội bộ -${amountInt.toLocaleString(
-              'vi-VN'
-            )} ₫: "${trimmedNote}"`,
-          }));
-        })
-        .catch((err) => {
-          const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi lưu phiếu chi';
-          set({
-            shift: prevShiftSnapshot,
-            lastActionToast: `Không thể ghi nhận phiếu chi nội bộ: ${reason} (Đã hoàn tác số liệu két).`,
-          });
+      .catch((err) => {
+        const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi lưu phiếu chi';
+        set({
+          shift: prevShiftSnapshot,
+          lastActionToast: `Không thể ghi nhận phiếu chi nội bộ: ${reason} (Đã hoàn tác số liệu két).`,
         });
-    }
+      });
 
     return newPayout;
   },
 
   // UC5: Settle Cash & Balance Shift
+  // SF-16: Bắt buộc ca đã đồng bộ UUID từ máy chủ mới cho phép chốt ca
   settleShiftAndBalance: (actualCountedCash, discrepancyReason) => {
-    const idempotencyKey = generateIdempotencyKey();
     const { shift } = get();
-    const prevShiftSnapshot: ShiftSettlementRecord = { ...shift };
     const isUuidShift = UUID_V4_REGEX.test(shift.shiftId);
+    if (!isUuidShift) {
+      set({
+        lastActionToast:
+          'Không thể chốt ca thu ngân: Ca hiện tại chưa được đồng bộ UUID từ máy chủ. Vui lòng mở ca mới hoặc tải lại.',
+      });
+      return;
+    }
+
+    const idempotencyKey = generateIdempotencyKey();
+    const prevShiftSnapshot: ShiftSettlementRecord = { ...shift };
     const countedInt = Math.max(0, Math.round(actualCountedCash));
 
     set({
@@ -2396,81 +2413,69 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         status: 'SETTLED',
         settledAt: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
       },
-      lastActionToast: isUuidShift
-        ? `Đang gửi biên bản đối soát & chốt ca (${shift.shiftName}) lên máy chủ...`
-        : `Đã đối soát tiền mặt & chốt kết ca (${shift.shiftName}) thành công!`,
+      lastActionToast: `Đang gửi biên bản đối soát & chốt ca (${shift.shiftName}) lên máy chủ...`,
     });
 
-    if (isUuidShift) {
-      fetchApi<BackendCashShiftResponse>('/pos/shifts/settle', {
-        method: 'POST',
-        headers: { 'X-Idempotency-Key': idempotencyKey },
-        body: JSON.stringify({
-          shiftId: shift.shiftId,
-          actualCountedCash: countedInt,
-          discrepancyReason: discrepancyReason.trim(),
-          idempotencyKey,
-        }),
-      })
-        .then((settledShift) => {
-          set((state) => ({
-            shift: mapBackendShiftToFrontend(settledShift, state.shift),
-            lastActionToast: `Đã đối soát tiền mặt & chốt kết ca (${shift.shiftName}) thành công!`,
-          }));
-        })
-        .catch((err) => {
-          const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi chốt ca';
-          set({
-            shift: prevShiftSnapshot,
-            lastActionToast: `Không thể chốt ca thu ngân: ${reason} (Vui lòng kiểm tra lại và thử lại).`,
-          });
+    fetchApi<BackendCashShiftResponse>('/pos/shifts/settle', {
+      method: 'POST',
+      headers: { 'X-Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({
+        shiftId: shift.shiftId,
+        actualCountedCash: countedInt,
+        discrepancyReason: discrepancyReason.trim(),
+        idempotencyKey,
+      }),
+    })
+      .then((settledShift) => {
+        const mapped = mapBackendShiftToFrontend(settledShift, prevShiftSnapshot);
+        set({
+          shift: mapped,
+          lastActionToast:
+            mapped.status === 'PENDING_APPROVAL'
+              ? `Đã gửi biên bản chốt ca (${shift.shiftName}) — chờ Quản lý phê duyệt chênh lệch két.`
+              : `Đã đối soát tiền mặt & chốt kết ca (${shift.shiftName}) thành công!`,
         });
-    }
+      })
+      .catch((err) => {
+        const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi chốt ca';
+        set({
+          shift: prevShiftSnapshot,
+          lastActionToast: `Không thể chốt ca thu ngân: ${reason} (Vui lòng kiểm tra lại và thử lại).`,
+        });
+      });
   },
 
   reopenShiftDemo: () => {
     const idempotencyKey = generateIdempotencyKey();
     const { shift } = get();
     const prevShiftSnapshot: ShiftSettlementRecord = { ...shift };
-    const isUuidShift = UUID_V4_REGEX.test(shift.shiftId);
 
     set({
-      shift: {
-        ...shift,
-        status: 'OPEN',
-        actualCountedCash: null,
-        discrepancyReason: '',
-        settledAt: undefined,
-      },
-      lastActionToast: isUuidShift
-        ? 'Đang mở ca thu ngân mới trên máy chủ...'
-        : 'Đã mở lại ca thu ngân mới.',
+      lastActionToast: 'Đang mở ca thu ngân mới trên máy chủ...',
     });
 
-    if (isUuidShift) {
-      fetchApi<BackendCashShiftResponse>('/pos/shifts/open', {
-        method: 'POST',
-        headers: { 'X-Idempotency-Key': idempotencyKey },
-        body: JSON.stringify({
-          openingCash: prevShiftSnapshot.actualCountedCash ?? 0,
-          notes: 'Mở ca làm việc mới từ màn hình chốt ca POS',
-          idempotencyKey,
-        }),
+    fetchApi<BackendCashShiftResponse>('/pos/shifts/open', {
+      method: 'POST',
+      headers: { 'X-Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({
+        openingCash: prevShiftSnapshot.actualCountedCash ?? 0,
+        notes: 'Mở ca làm việc mới từ màn hình chốt ca POS',
+        idempotencyKey,
+      }),
+    })
+      .then((openedShift) => {
+        set((state) => ({
+          shift: mapBackendShiftToFrontend(openedShift, state.shift),
+          lastActionToast: 'Đã mở ca thu ngân mới thành công!',
+        }));
       })
-        .then((openedShift) => {
-          set((state) => ({
-            shift: mapBackendShiftToFrontend(openedShift, state.shift),
-            lastActionToast: 'Đã mở ca thu ngân mới thành công!',
-          }));
-        })
-        .catch((err) => {
-          const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi mở ca mới';
-          set({
-            shift: prevShiftSnapshot,
-            lastActionToast: `Không thể mở ca thu ngân mới: ${reason}.`,
-          });
+      .catch((err) => {
+        const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi mở ca mới';
+        set({
+          shift: prevShiftSnapshot,
+          lastActionToast: `Không thể mở ca thu ngân mới: ${reason}.`,
         });
-    }
+      });
   },
 
   // UC6: Cashier Timekeeping (Chấm công Thu ngân)
