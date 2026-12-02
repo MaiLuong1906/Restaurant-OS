@@ -8,17 +8,23 @@ import com.restaurantos.enums.DepositMethod;
 import com.restaurantos.enums.ReservationStatus;
 import com.restaurantos.enums.TableStatus;
 import com.restaurantos.exception.BusinessException;
+import com.restaurantos.exception.ResourceNotFoundException;
 import com.restaurantos.repository.DiningZoneRepository;
 import com.restaurantos.repository.RestaurantTableRepository;
 import com.restaurantos.repository.TableReservationRepository;
 import com.restaurantos.service.impl.ReservationServiceImpl;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -73,6 +79,11 @@ class ReservationServiceImplTest {
                 .build();
 
         futureSlot = Instant.now().plus(1, ChronoUnit.HOURS);
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
     }
 
     @Test
@@ -165,6 +176,16 @@ class ReservationServiceImplTest {
 
     @Test
     void checkInReservation_transitionsToSeatedAndTableServing() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(
+                        "cashier-1",
+                        null,
+                        List.of(
+                                new SimpleGrantedAuthority("TABLE:RESERVATION:VIEW"),
+                                new SimpleGrantedAuthority("TABLE:RESERVATION:UPDATE")
+                        )
+                )
+        );
         table03.setStatus(TableStatus.RESERVED);
         UUID resId = UUID.randomUUID();
         TableReservationEntity entity = TableReservationEntity.builder()
@@ -232,5 +253,264 @@ class ReservationServiceImplTest {
 
         assertEquals(1, available.size());
         assertEquals("Bàn 03", available.get(0).tableNumber());
+    }
+
+    @Test
+    void qrCodeToken_isHiddenForAnonymousGuests_inAvailableTablesAndReservationResponse() {
+        SecurityContextHolder.clearContext();
+        when(tableRepository.findAllWithMinCapacity(4)).thenReturn(List.of(table03));
+        when(reservationRepository.findConflictingTableIds(any(), any(), anySet())).thenReturn(Set.of());
+
+        List<AvailableTableResponse> available = reservationService.getAvailableTables(futureSlot, 4, null);
+        assertEquals(1, available.size());
+        assertNull(available.get(0).qrCodeToken());
+
+        UUID resId = UUID.randomUUID();
+        TableReservationEntity entity = TableReservationEntity.builder()
+                .id(resId)
+                .table(table03)
+                .customerName("Khách Ẩn Danh")
+                .customerPhone("0901234567")
+                .guestCount(2)
+                .reservationTime(futureSlot)
+                .depositAmount(0L)
+                .status(ReservationStatus.CONFIRMED)
+                .build();
+        when(reservationRepository.findByIdWithTableAndZone(resId)).thenReturn(Optional.of(entity));
+
+        ReservationResponse detail = reservationService.getReservationById(resId);
+        assertNull(detail.qrCodeToken());
+    }
+
+    @Test
+    void qrCodeToken_isVisibleForStaffWithReservationViewAuthority() {
+        var auth = new UsernamePasswordAuthenticationToken(
+                "staff-1",
+                null,
+                List.of(new SimpleGrantedAuthority("TABLE:RESERVATION:VIEW"))
+        );
+        SecurityContextHolder.getContext().setAuthentication(auth);
+
+        when(tableRepository.findAllWithMinCapacity(4)).thenReturn(List.of(table03));
+        when(reservationRepository.findConflictingTableIds(any(), any(), anySet())).thenReturn(Set.of());
+
+        List<AvailableTableResponse> available = reservationService.getAvailableTables(futureSlot, 4, null);
+        assertEquals(1, available.size());
+        assertEquals("token-table-03", available.get(0).qrCodeToken());
+
+        UUID resId = UUID.randomUUID();
+        TableReservationEntity entity = TableReservationEntity.builder()
+                .id(resId)
+                .table(table03)
+                .customerName("Khách Staff Xem")
+                .customerPhone("0901234567")
+                .guestCount(2)
+                .reservationTime(futureSlot)
+                .depositAmount(0L)
+                .status(ReservationStatus.CONFIRMED)
+                .build();
+        when(reservationRepository.findByIdWithTableAndZone(resId)).thenReturn(Optional.of(entity));
+
+        ReservationResponse detail = reservationService.getReservationById(resId);
+        assertEquals("token-table-03", detail.qrCodeToken());
+    }
+
+    @Test
+    void cancelReservationByCode_withReason_cancelsReleasesTableAndPublishesStomp() {
+        table03.setStatus(TableStatus.RESERVED);
+        UUID resId = UUID.randomUUID();
+        TableReservationEntity entity = TableReservationEntity.builder()
+                .id(resId)
+                .table(table03)
+                .customerName("Khách Hủy")
+                .customerPhone("0901234567")
+                .guestCount(2)
+                .reservationTime(futureSlot)
+                .depositAmount(0L)
+                .status(ReservationStatus.CONFIRMED)
+                .build();
+
+        when(reservationRepository.findByIdWithTableAndZone(resId)).thenReturn(Optional.of(entity));
+        when(reservationRepository.save(any(TableReservationEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table03));
+        when(reservationRepository.existsUpcomingActiveReservationForTable(eq(tableId), eq(resId), anySet(), any()))
+                .thenReturn(false);
+
+        ReservationResponse res = reservationService.cancelReservationByCode(
+                new GuestCancelReservationRequest(resId.toString(), "0901234567", "Đổi kế hoạch"),
+                "idem-cancel-1"
+        );
+
+        assertEquals(ReservationStatus.CANCELLED, res.status());
+        assertEquals("Đổi kế hoạch", res.cancelReason());
+        assertNotNull(res.cancelledAt());
+        assertEquals(TableStatus.VACANT, table03.getStatus());
+        verify(reservationRepository).save(entity);
+        verify(tableRepository).save(table03);
+        verify(messagingTemplate).convertAndSend(eq("/topic/pos/tables"), any(Object.class));
+    }
+
+    @Test
+    void cancelReservationByCode_withoutReason_usesDefaultReason() {
+        table03.setStatus(TableStatus.RESERVED);
+        UUID resId = UUID.randomUUID();
+        TableReservationEntity entity = TableReservationEntity.builder()
+                .id(resId)
+                .table(table03)
+                .customerName("Khách Hủy")
+                .customerPhone("0901234567")
+                .guestCount(2)
+                .reservationTime(futureSlot)
+                .depositAmount(0L)
+                .status(ReservationStatus.CONFIRMED)
+                .build();
+
+        when(reservationRepository.findByIdWithTableAndZone(resId)).thenReturn(Optional.of(entity));
+        when(reservationRepository.save(any(TableReservationEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table03));
+        when(reservationRepository.existsUpcomingActiveReservationForTable(eq(tableId), eq(resId), anySet(), any()))
+                .thenReturn(false);
+
+        ReservationResponse res = reservationService.cancelReservationByCode(
+                new GuestCancelReservationRequest(resId.toString(), "0901234567", null),
+                "idem-cancel-2"
+        );
+
+        assertEquals(ReservationStatus.CANCELLED, res.status());
+        assertEquals("Khách hủy qua trợ lý AI", res.cancelReason());
+    }
+
+    @Test
+    void cancelReservationByCode_phoneWithSpaces_matchesStoredPhone() {
+        table03.setStatus(TableStatus.RESERVED);
+        UUID resId = UUID.randomUUID();
+        TableReservationEntity entity = TableReservationEntity.builder()
+                .id(resId)
+                .table(table03)
+                .customerName("Khách Hủy")
+                .customerPhone("0901234567")
+                .guestCount(2)
+                .reservationTime(futureSlot)
+                .depositAmount(0L)
+                .status(ReservationStatus.CONFIRMED)
+                .build();
+
+        when(reservationRepository.findByIdWithTableAndZone(resId)).thenReturn(Optional.of(entity));
+        when(reservationRepository.save(any(TableReservationEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table03));
+        when(reservationRepository.existsUpcomingActiveReservationForTable(eq(tableId), eq(resId), anySet(), any()))
+                .thenReturn(false);
+
+        ReservationResponse res = reservationService.cancelReservationByCode(
+                new GuestCancelReservationRequest(resId.toString(), "090 123 4567", "Bận đột xuất"),
+                null
+        );
+
+        assertEquals(ReservationStatus.CANCELLED, res.status());
+    }
+
+    @Test
+    void cancelReservationByCode_wrongPhone_throws403PhoneMismatch() {
+        UUID resId = UUID.randomUUID();
+        TableReservationEntity entity = TableReservationEntity.builder()
+                .id(resId)
+                .table(table03)
+                .customerName("Khách Hủy")
+                .customerPhone("0901234567")
+                .guestCount(2)
+                .reservationTime(futureSlot)
+                .depositAmount(0L)
+                .status(ReservationStatus.CONFIRMED)
+                .build();
+
+        when(reservationRepository.findByIdWithTableAndZone(resId)).thenReturn(Optional.of(entity));
+
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                reservationService.cancelReservationByCode(
+                        new GuestCancelReservationRequest(resId.toString(), "0999999999", null),
+                        null
+                )
+        );
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
+        assertEquals("PHONE_MISMATCH", ex.getErrorCode());
+    }
+
+    @Test
+    void cancelReservationByCode_invalidUuid_throws400InvalidBookingCode() {
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                reservationService.cancelReservationByCode(
+                        new GuestCancelReservationRequest("not-a-uuid", "0901234567", null),
+                        null
+                )
+        );
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
+        assertEquals("INVALID_BOOKING_CODE", ex.getErrorCode());
+    }
+
+    @Test
+    void cancelReservationByCode_notFound_throwsResourceNotFound() {
+        UUID resId = UUID.randomUUID();
+        when(reservationRepository.findByIdWithTableAndZone(resId)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () ->
+                reservationService.cancelReservationByCode(
+                        new GuestCancelReservationRequest(resId.toString(), "0901234567", null),
+                        null
+                )
+        );
+    }
+
+    @Test
+    void cancelReservationByCode_nullStoredPhone_throws403() {
+        UUID resId = UUID.randomUUID();
+        TableReservationEntity entity = TableReservationEntity.builder()
+                .id(resId)
+                .table(table03)
+                .customerName("Khách Không SĐT")
+                .customerPhone(null)
+                .guestCount(2)
+                .reservationTime(futureSlot)
+                .depositAmount(0L)
+                .status(ReservationStatus.CONFIRMED)
+                .build();
+
+        when(reservationRepository.findByIdWithTableAndZone(resId)).thenReturn(Optional.of(entity));
+
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                reservationService.cancelReservationByCode(
+                        new GuestCancelReservationRequest(resId.toString(), "0901234567", null),
+                        null
+                )
+        );
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
+    }
+
+    @Test
+    void cancelReservationByCode_retryWhenAlreadyCancelled_isIdempotentAndReturns200() {
+        UUID resId = UUID.randomUUID();
+        Instant cancelledAt = Instant.now().minus(5, ChronoUnit.MINUTES);
+        TableReservationEntity entity = TableReservationEntity.builder()
+                .id(resId)
+                .table(table03)
+                .customerName("Khách Hủy")
+                .customerPhone("0901234567")
+                .guestCount(2)
+                .reservationTime(futureSlot)
+                .depositAmount(0L)
+                .status(ReservationStatus.CANCELLED)
+                .cancelledAt(cancelledAt)
+                .cancelReason("Khách hủy qua trợ lý AI")
+                .build();
+
+        when(reservationRepository.findByIdWithTableAndZone(resId)).thenReturn(Optional.of(entity));
+
+        ReservationResponse res = reservationService.cancelReservationByCode(
+                new GuestCancelReservationRequest(resId.toString(), "0901234567", null),
+                "idem-retry-1"
+        );
+
+        assertEquals(ReservationStatus.CANCELLED, res.status());
+        assertEquals(cancelledAt, res.cancelledAt());
+        verify(reservationRepository, never()).save(any());
     }
 }

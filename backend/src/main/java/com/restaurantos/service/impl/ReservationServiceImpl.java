@@ -28,6 +28,9 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -364,6 +367,10 @@ public class ReservationServiceImpl implements ReservationService {
             throw new BusinessException(HttpStatus.FORBIDDEN, "PHONE_MISMATCH", "Số điện thoại không khớp với thông tin đặt bàn");
         }
 
+        if (reservation.getStatus() == ReservationStatus.CANCELLED) {
+            return toResponse(reservation);
+        }
+
         ensureEditableStatus(reservation);
 
         reservation.setStatus(ReservationStatus.CANCELLED);
@@ -529,6 +536,17 @@ public class ReservationServiceImpl implements ReservationService {
         }
     }
 
+    private boolean canViewQrCodeToken() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null
+                || !authentication.isAuthenticated()
+                || authentication instanceof AnonymousAuthenticationToken) {
+            return false;
+        }
+        return authentication.getAuthorities().stream()
+                .anyMatch(a -> "TABLE:RESERVATION:VIEW".equals(a.getAuthority()));
+    }
+
     private AvailableTableResponse toAvailableTableResponse(RestaurantTableEntity table) {
         DiningZoneEntity zone = table.getZone();
         return new AvailableTableResponse(
@@ -538,7 +556,7 @@ public class ReservationServiceImpl implements ReservationService {
                 table.getStatus(),
                 zone != null ? zone.getId() : null,
                 zone != null ? zone.getName() : null,
-                table.getQrCodeToken()
+                canViewQrCodeToken() ? table.getQrCodeToken() : null
         );
     }
 
@@ -551,7 +569,7 @@ public class ReservationServiceImpl implements ReservationService {
                 table != null ? table.getTableNumber() : null,
                 table != null ? table.getCapacity() : null,
                 table != null ? table.getStatus() : null,
-                table != null ? table.getQrCodeToken() : null,
+                (table != null && canViewQrCodeToken()) ? table.getQrCodeToken() : null,
                 zone != null ? zone.getId() : null,
                 zone != null ? zone.getName() : null,
                 entity.getCustomerName(),

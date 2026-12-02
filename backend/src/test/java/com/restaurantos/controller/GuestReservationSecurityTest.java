@@ -62,7 +62,7 @@ class GuestReservationSecurityTest {
         UUID tableId = UUID.randomUUID();
         when(reservationService.getAvailableTables(any(Instant.class), eq(4), any()))
                 .thenReturn(List.of(new AvailableTableResponse(
-                        tableId, "T01", 4, TableStatus.VACANT, UUID.randomUUID(), "Sảnh chính", "token-t01"
+                        tableId, "T01", 4, TableStatus.VACANT, UUID.randomUUID(), "Sảnh chính", null
                 )));
 
         mockMvc.perform(get("/api/v1/reservations/available-tables")
@@ -70,7 +70,8 @@ class GuestReservationSecurityTest {
                         .param("guestCount", "4"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.data[0].tableNumber").value("T01"));
+                .andExpect(jsonPath("$.data[0].tableNumber").value("T01"))
+                .andExpect(jsonPath("$.data[0].qrCodeToken").doesNotExist());
     }
 
     @Test
@@ -81,7 +82,7 @@ class GuestReservationSecurityTest {
 
         when(reservationService.createReservation(any(CreateReservationRequest.class), eq("idem-guest-1")))
                 .thenReturn(new ReservationResponse(
-                        reservationId, tableId, "T01", 4, TableStatus.RESERVED, "token-t01",
+                        reservationId, tableId, "T01", 4, TableStatus.RESERVED, null,
                         UUID.randomUUID(), "Sảnh chính",
                         "Nguyen Van A", "0901234567", 4, time,
                         0L, DepositMethod.VIETQR, ReservationStatus.CONFIRMED,
@@ -98,7 +99,8 @@ class GuestReservationSecurityTest {
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.data.id").value(reservationId.toString()));
+                .andExpect(jsonPath("$.data.id").value(reservationId.toString()))
+                .andExpect(jsonPath("$.data.qrCodeToken").doesNotExist());
     }
 
     @Test
