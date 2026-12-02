@@ -7,6 +7,7 @@ import com.restaurantos.dto.reservation.DiningZoneResponse;
 import com.restaurantos.dto.reservation.PosTableEvent;
 import com.restaurantos.dto.reservation.ReservationResponse;
 import com.restaurantos.dto.reservation.UpdateReservationRequest;
+import com.restaurantos.entity.CashShiftEntity;
 import com.restaurantos.entity.DiningZoneEntity;
 import com.restaurantos.entity.RestaurantTableEntity;
 import com.restaurantos.entity.TableReservationEntity;
@@ -15,6 +16,7 @@ import com.restaurantos.enums.ReservationStatus;
 import com.restaurantos.enums.TableStatus;
 import com.restaurantos.exception.BusinessException;
 import com.restaurantos.exception.ResourceNotFoundException;
+import com.restaurantos.repository.CashShiftRepository;
 import com.restaurantos.repository.DiningZoneRepository;
 import com.restaurantos.repository.RestaurantTableRepository;
 import com.restaurantos.repository.TableReservationRepository;
@@ -23,6 +25,7 @@ import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -56,6 +59,7 @@ public class ReservationServiceImpl implements ReservationService {
     private final RestaurantTableRepository tableRepository;
     private final DiningZoneRepository diningZoneRepository;
     private final SimpMessagingTemplate messagingTemplate;
+    private final ObjectProvider<CashShiftRepository> cashShiftRepositoryProvider;
 
     @Override
     @Transactional(readOnly = true)
@@ -130,6 +134,11 @@ public class ReservationServiceImpl implements ReservationService {
         if (table.getStatus() == TableStatus.VACANT) {
             table.setStatus(TableStatus.RESERVED);
             tableRepository.save(table);
+        }
+
+        // MF-6: Nếu thu tiền cọc đặt bàn bằng TIỀN MẶT -> cộng vào depositCashCollected & closingCashSystem của ca đang mở (có khóa bi quan)
+        if (depositAmount > 0L && depositMethod == DepositMethod.CASH) {
+            recordCashDepositIntoOpenShift(request.createdBy(), depositAmount);
         }
 
         ReservationResponse response = toResponse(saved);
@@ -368,6 +377,37 @@ public class ReservationServiceImpl implements ReservationService {
                     "INVALID_RESERVATION_STATUS",
                     "Không thể thay đổi đơn đặt bàn đang ở trạng thái: " + reservation.getStatus()
             );
+        }
+    }
+
+    private void recordCashDepositIntoOpenShift(UUID cashierId, long cashDepositAmount) {
+        CashShiftRepository shiftRepo = cashShiftRepositoryProvider != null
+                ? cashShiftRepositoryProvider.getIfAvailable()
+                : null;
+        if (shiftRepo == null || cashDepositAmount <= 0L) {
+            return;
+        }
+        CashShiftEntity openShift = null;
+        if (cashierId != null) {
+            List<CashShiftEntity> ownShifts = shiftRepo
+                    .findByCashierIdAndStatusOrderByStartTimeDescForUpdate(cashierId, "OPEN");
+            if (!ownShifts.isEmpty()) {
+                openShift = ownShifts.get(0);
+            }
+        }
+        if (openShift == null) {
+            List<CashShiftEntity> anyOpen = shiftRepo.findByStatusOrderByStartTimeDescForUpdate("OPEN");
+            if (!anyOpen.isEmpty()) {
+                openShift = anyOpen.get(0);
+            }
+        }
+        if (openShift != null) {
+            long prevDeposit = openShift.getDepositCashCollected() != null ? openShift.getDepositCashCollected() : 0L;
+            long prevSystemCash = openShift.getClosingCashSystem() != null ? openShift.getClosingCashSystem() : 0L;
+            openShift.setDepositCashCollected(prevDeposit + cashDepositAmount);
+            openShift.setClosingCashSystem(prevSystemCash + cashDepositAmount);
+            openShift.setUpdatedAt(Instant.now());
+            shiftRepo.save(openShift);
         }
     }
 

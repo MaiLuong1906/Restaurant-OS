@@ -22,6 +22,10 @@ public interface CashShiftRepository extends JpaRepository<CashShiftEntity, UUID
     Optional<CashShiftEntity> findFirstByCashierIdAndStatusOrderByStartTimeDesc(UUID cashierId, String status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM CashShiftEntity s WHERE s.id = :id")
+    Optional<CashShiftEntity> findByIdForUpdate(@Param("id") UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT s FROM CashShiftEntity s WHERE s.cashierId = :cashierId AND s.status = :status ORDER BY s.startTime DESC")
     List<CashShiftEntity> findByCashierIdAndStatusOrderByStartTimeDescForUpdate(
             @Param("cashierId") UUID cashierId,
@@ -33,4 +37,6 @@ public interface CashShiftRepository extends JpaRepository<CashShiftEntity, UUID
     List<CashShiftEntity> findByStatusOrderByStartTimeDescForUpdate(@Param("status") String status);
 
     Optional<CashShiftEntity> findByIdempotencyKey(String idempotencyKey);
+
+    Optional<CashShiftEntity> findBySettleIdempotencyKey(String settleIdempotencyKey);
 }

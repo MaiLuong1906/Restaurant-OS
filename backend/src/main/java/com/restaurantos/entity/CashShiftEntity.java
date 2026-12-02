@@ -87,6 +87,9 @@ public class CashShiftEntity {
     @Column(name = "idempotency_key", unique = true, length = 100)
     private String idempotencyKey;
 
+    @Column(name = "settle_idempotency_key", unique = true, length = 100)
+    private String settleIdempotencyKey;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 

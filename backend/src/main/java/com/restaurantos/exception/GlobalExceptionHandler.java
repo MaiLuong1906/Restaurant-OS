@@ -102,6 +102,12 @@ public class GlobalExceptionHandler {
             msg = "Giao dịch thanh toán với khóa chống trùng lặp này đang được xử lý hoặc đã hoàn tất.";
         } else if (detail != null && detail.contains("bills_bill_code_key")) {
             msg = "Xung đột mã hóa đơn đồng thời. Vui lòng thử lại.";
+        } else if (detail != null && detail.contains("uq_cash_shifts_single_open")) {
+            msg = "Đã có một ca thu ngân đang mở. Vui lòng chốt ca hiện tại trước khi mở ca mới.";
+        } else if (detail != null && detail.contains("cash_shift_payouts_idempotency_key_key")) {
+            msg = "Phiếu chi nội bộ với khóa chống trùng lặp này đang được xử lý hoặc đã tồn tại.";
+        } else if (detail != null && detail.contains("chk_cash_shifts_closing_cash_non_negative")) {
+            msg = "Số tiền chi vượt quá số dư tiền mặt khả dụng trong két.";
         }
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(ApiResponse.error("CONFLICT", msg, detail));
