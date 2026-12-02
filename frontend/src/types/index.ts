@@ -59,6 +59,9 @@ export interface OrderItem {
   stationId?: string; // Trạm bếp phụ trách
   status: OrderItemStatus;
   createdAt: string;
+  isExpedited?: boolean;
+  nudgeCount?: number;
+  lastNudgedAt?: string | null;
 }
 
 export interface Ticket {
@@ -264,6 +267,9 @@ export interface CartItem {
     extraPrice: number;
   }[];
   note?: string;
+  addedByDeviceId?: string;
+  addedByName?: string;
+  addedAt?: string;
 }
 
 export interface ApiResponse<T> {

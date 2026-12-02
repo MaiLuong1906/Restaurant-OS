@@ -16,9 +16,9 @@ import com.restaurantos.repository.OrderRepository;
 import com.restaurantos.repository.OrderTableRepository;
 import com.restaurantos.repository.PosTableOperationRepository;
 import com.restaurantos.repository.TableRepository;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
@@ -46,7 +46,6 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class TableService {
 
@@ -72,6 +71,62 @@ public class TableService {
     private final ObjectProvider<DiningZoneRepository> diningZoneRepositoryProvider;
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
     private final ObjectProvider<ObjectMapper> objectMapperProvider;
+    private final ObjectProvider<TableSessionService> tableSessionServiceProvider;
+
+    public TableService(
+            TableRepository tableRepository,
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            ObjectProvider<DiningZoneRepository> diningZoneRepositoryProvider,
+            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider) {
+        this(tableRepository, orderRepository, orderItemRepository, null, null, diningZoneRepositoryProvider, messagingTemplateProvider, null, null);
+    }
+
+    public TableService(
+            TableRepository tableRepository,
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            ObjectProvider<DiningZoneRepository> diningZoneRepositoryProvider,
+            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider,
+            ObjectProvider<TableSessionService> tableSessionServiceProvider) {
+        this(tableRepository, orderRepository, orderItemRepository, null, null, diningZoneRepositoryProvider, messagingTemplateProvider, null, tableSessionServiceProvider);
+    }
+
+    public TableService(
+            TableRepository tableRepository,
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            ObjectProvider<OrderTableRepository> orderTableRepositoryProvider,
+            ObjectProvider<PosTableOperationRepository> posTableOperationRepositoryProvider,
+            ObjectProvider<DiningZoneRepository> diningZoneRepositoryProvider,
+            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider,
+            ObjectProvider<ObjectMapper> objectMapperProvider) {
+        this(tableRepository, orderRepository, orderItemRepository, orderTableRepositoryProvider,
+                posTableOperationRepositoryProvider, diningZoneRepositoryProvider,
+                messagingTemplateProvider, objectMapperProvider, null);
+    }
+
+    @Autowired
+    public TableService(
+            TableRepository tableRepository,
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            ObjectProvider<OrderTableRepository> orderTableRepositoryProvider,
+            ObjectProvider<PosTableOperationRepository> posTableOperationRepositoryProvider,
+            ObjectProvider<DiningZoneRepository> diningZoneRepositoryProvider,
+            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider,
+            ObjectProvider<ObjectMapper> objectMapperProvider,
+            ObjectProvider<TableSessionService> tableSessionServiceProvider) {
+        this.tableRepository = tableRepository;
+        this.orderRepository = orderRepository;
+        this.orderItemRepository = orderItemRepository;
+        this.orderTableRepositoryProvider = orderTableRepositoryProvider;
+        this.posTableOperationRepositoryProvider = posTableOperationRepositoryProvider;
+        this.diningZoneRepositoryProvider = diningZoneRepositoryProvider;
+        this.messagingTemplateProvider = messagingTemplateProvider;
+        this.objectMapperProvider = objectMapperProvider;
+        this.tableSessionServiceProvider = tableSessionServiceProvider;
+    }
 
     /**
      * Lấy danh sách tất cả bàn trong nhà hàng kèm thông tin phân khu (zoneName), đơn đang mở (currentOrderId)
@@ -335,6 +390,17 @@ public class TableService {
         table.setStatus(targetStatus);
         table.setOccupiedAt(nextOccupiedAt);
         table.setUpdatedAt(now);
+
+        if ("VACANT".equals(targetStatus) && tableSessionServiceProvider != null) {
+            TableSessionService sessionService = tableSessionServiceProvider.getIfAvailable();
+            if (sessionService != null) {
+                try {
+                    sessionService.closeSession(tableId);
+                } catch (Exception ex) {
+                    log.warn("Không thể đóng phiên bàn {}: {}", tableId, ex.getMessage());
+                }
+            }
+        }
 
         publishTableStatusEventAfterCommit(table, currentOrderId, now);
 

@@ -73,6 +73,13 @@ public class OrderItemEntity {
     @Column(name = "expedited_at")
     private Instant expeditedAt;
 
+    @Builder.Default
+    @Column(name = "nudge_count", nullable = false)
+    private Integer nudgeCount = 0;
+
+    @Column(name = "last_nudged_at")
+    private Instant lastNudgedAt;
+
     @Column(name = "served_at")
     private Instant servedAt;
 
