@@ -35,6 +35,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -54,6 +55,7 @@ public class PurchaseOrderService {
 
     private final PurchaseOrderRepository purchaseOrderRepository;
     private final PurchaseOrderItemRepository purchaseOrderItemRepository;
+    private final PurchaseOrderWriter purchaseOrderWriter;
     private final PoReceiptRepository poReceiptRepository;
     private final SupplierRepository supplierRepository;
     private final InventoryItemRepository inventoryItemRepository;
@@ -147,14 +149,17 @@ public class PurchaseOrderService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Không tìm thấy nhà cung cấp với ID: " + req.getSupplierId()));
 
-        List<UUID> itemIds = req.getItems().stream()
-                .map(CreatePurchaseOrderItemRequest::getItemId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
-        if (itemIds.size() != req.getItems().stream().map(CreatePurchaseOrderItemRequest::getItemId).distinct().count()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "itemId không được để trống");
+        Set<UUID> uniqueItemIds = new HashSet<>();
+        for (CreatePurchaseOrderItemRequest reqItem : req.getItems()) {
+            if (reqItem.getItemId() == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "itemId không được để trống");
+            }
+            if (!uniqueItemIds.add(reqItem.getItemId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Nguyên liệu không được lặp lại trong đơn mua hàng");
+            }
         }
+        List<UUID> itemIds = new ArrayList<>(uniqueItemIds);
 
         Map<UUID, InventoryItemEntity> invItemMap = inventoryItemRepository.findAllById(itemIds).stream()
                 .collect(Collectors.toMap(InventoryItemEntity::getId, i -> i));
@@ -221,7 +226,7 @@ public class PurchaseOrderService {
                     .updatedAt(now)
                     .build();
             try {
-                savedPo = purchaseOrderRepository.save(po);
+                savedPo = purchaseOrderWriter.insertPurchaseOrder(po, itemEntities);
                 break;
             } catch (DataIntegrityViolationException ex) {
                 if (attempt == MAX_PO_CODE_RETRIES - 1) {
@@ -236,7 +241,6 @@ public class PurchaseOrderService {
                     "Không thể sinh mã PO duy nhất, vui lòng thử lại");
         }
 
-        purchaseOrderItemRepository.saveAll(itemEntities);
         return toResponse(savedPo, supplier.getName(), itemEntities, invItemMap);
     }
 
@@ -283,6 +287,17 @@ public class PurchaseOrderService {
         PurchaseOrderEntity po = purchaseOrderRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn mua hàng với ID: " + id));
 
+        if (trimmedKey != null) {
+            Optional<PoReceiptEntity> lockedReceipt = poReceiptRepository.findByIdempotencyKey(trimmedKey);
+            if (lockedReceipt.isPresent()) {
+                if (!lockedReceipt.get().getPoId().equals(id)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "idempotencyKey đã được sử dụng cho đơn mua hàng khác");
+                }
+                return buildResponseForPo(po);
+            }
+        }
+
         if (!"ORDERED".equals(po.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Chỉ đơn hàng ở trạng thái ORDERED mới có thể nhận hàng");
@@ -298,9 +313,14 @@ public class PurchaseOrderService {
         Instant now = ZonedDateTime.now(VIETNAM_ZONE).toInstant();
 
         // Validate all items before mutating stock
+        Set<UUID> seenReceiveItemIds = new HashSet<>();
         for (ReceivePurchaseOrderItemRequest reqItem : req.getItems()) {
             if (reqItem.getItemId() == null) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "itemId không được để trống");
+            }
+            if (!seenReceiveItemIds.add(reqItem.getItemId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Nguyên liệu không được lặp lại trong đơn mua hàng");
             }
             PurchaseOrderItemEntity poItem = poItemByInvId.get(reqItem.getItemId());
             if (poItem == null) {
@@ -409,6 +429,15 @@ public class PurchaseOrderService {
         if (!"DRAFT".equals(po.getStatus()) && !"ORDERED".equals(po.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Không thể hủy đơn hàng đã hoàn tất hoặc đã hủy");
+        }
+
+        List<PurchaseOrderItemEntity> items = purchaseOrderItemRepository.findByPoIdForUpdate(id);
+        boolean hasPartialReceipt = items.stream()
+                .anyMatch(item -> item.getQuantityReceived() != null
+                        && item.getQuantityReceived().compareTo(BigDecimal.ZERO) > 0);
+        if (hasPartialReceipt) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Không thể hủy đơn hàng đã nhận một phần");
         }
 
         Instant now = ZonedDateTime.now(VIETNAM_ZONE).toInstant();

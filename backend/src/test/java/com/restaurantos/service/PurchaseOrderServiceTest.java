@@ -72,6 +72,7 @@ class PurchaseOrderServiceTest {
     private DishRepository dishRepository;
 
     private InventoryService inventoryService;
+    private PurchaseOrderWriter purchaseOrderWriter;
     private PurchaseOrderService purchaseOrderService;
     private UUID ownerId;
 
@@ -83,9 +84,13 @@ class PurchaseOrderServiceTest {
                 inventoryTransactionRepository,
                 dishRecipeRepository,
                 dishRepository);
+        purchaseOrderWriter = new PurchaseOrderWriter(
+                purchaseOrderRepository,
+                purchaseOrderItemRepository);
         purchaseOrderService = new PurchaseOrderService(
                 purchaseOrderRepository,
                 purchaseOrderItemRepository,
+                purchaseOrderWriter,
                 poReceiptRepository,
                 supplierRepository,
                 inventoryItemRepository,
@@ -120,7 +125,7 @@ class PurchaseOrderServiceTest {
                 InventoryItemEntity.builder().id(itemId2).name("Xương bò").unit("kg").build()));
         when(purchaseOrderRepository.countByPoCodeStartingWith(anyString())).thenReturn(0L);
         when(purchaseOrderRepository.existsByPoCode(anyString())).thenReturn(false);
-        when(purchaseOrderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(purchaseOrderRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
         CreatePurchaseOrderRequest req = CreatePurchaseOrderRequest.builder()
                 .supplierId(supplierId)
@@ -216,7 +221,7 @@ class PurchaseOrderServiceTest {
         when(purchaseOrderRepository.existsByPoCode(anyString())).thenReturn(false);
 
         // Lần 1 collision, lần 2 thành công
-        when(purchaseOrderRepository.save(any()))
+        when(purchaseOrderRepository.saveAndFlush(any()))
                 .thenThrow(new DataIntegrityViolationException("duplicate key"))
                 .thenAnswer(inv -> inv.getArgument(0));
 
@@ -230,7 +235,7 @@ class PurchaseOrderServiceTest {
         assertThat(okRes.getPoCode()).endsWith("-02");
 
         // Trùng cả 3 lần -> 409
-        when(purchaseOrderRepository.save(any()))
+        when(purchaseOrderRepository.saveAndFlush(any()))
                 .thenThrow(new DataIntegrityViolationException("duplicate key"));
         assertThatThrownBy(() -> purchaseOrderService.createPurchaseOrder(req))
                 .isInstanceOf(ResponseStatusException.class)
@@ -465,6 +470,7 @@ class PurchaseOrderServiceTest {
         when(purchaseOrderRepository.findByIdForUpdate(poId)).thenReturn(Optional.of(draftPo));
         when(supplierRepository.findById(supplierId)).thenReturn(Optional.of(
                 SupplierEntity.builder().id(supplierId).name("NCC").build()));
+        when(purchaseOrderItemRepository.findByPoIdForUpdate(poId)).thenReturn(List.of());
         when(purchaseOrderItemRepository.findByPoId(poId)).thenReturn(List.of());
 
         assertThat(purchaseOrderService.cancelPurchaseOrder(poId).getStatus()).isEqualTo("CANCELLED");
@@ -499,5 +505,122 @@ class PurchaseOrderServiceTest {
         assertThat(suppliers).hasSize(2);
         assertThat(suppliers).extracting(SupplierSummaryResponse::getName)
                 .containsExactly("Chợ Hàn — Sạp Rau Củ", "NCC Thực Phẩm Miền Trung");
+    }
+
+    @Test
+    @DisplayName("MF 1.1: createPurchaseOrder trùng itemId -> 400 BAD_REQUEST, không lưu PO")
+    void createPurchaseOrder_duplicateItemId_throws400() {
+        UUID supplierId = UUID.randomUUID();
+        UUID itemId = UUID.randomUUID();
+        when(supplierRepository.findById(supplierId)).thenReturn(Optional.of(
+                SupplierEntity.builder().id(supplierId).name("NCC").isActive(true).build()));
+
+        CreatePurchaseOrderRequest req = CreatePurchaseOrderRequest.builder()
+                .supplierId(supplierId)
+                .items(List.of(
+                        CreatePurchaseOrderItemRequest.builder()
+                                .itemId(itemId).quantityOrdered(new BigDecimal("2")).unitCost(10_000L).build(),
+                        CreatePurchaseOrderItemRequest.builder()
+                                .itemId(itemId).quantityOrdered(new BigDecimal("3")).unitCost(10_000L).build()))
+                .build();
+
+        assertThatThrownBy(() -> purchaseOrderService.createPurchaseOrder(req))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        verify(purchaseOrderRepository, never()).saveAndFlush(any());
+        verify(purchaseOrderItemRepository, never()).saveAll(any());
+    }
+
+    @Test
+    @DisplayName("MF 1.1: receivePurchaseOrder trùng itemId (6 + 6 trên đặt 10) -> 400 BAD_REQUEST, không cộng kho")
+    void receivePurchaseOrder_duplicateItemId_throws400WithoutMutatingStock() {
+        UUID poId = UUID.randomUUID();
+        UUID supplierId = UUID.randomUUID();
+        UUID itemId = UUID.randomUUID();
+
+        PurchaseOrderEntity po = PurchaseOrderEntity.builder()
+                .id(poId).poCode("PO-20261202-10").supplierId(supplierId).status("ORDERED")
+                .orderedBy(ownerId).createdAt(Instant.now()).updatedAt(Instant.now()).build();
+        PurchaseOrderItemEntity poItem = PurchaseOrderItemEntity.builder()
+                .id(UUID.randomUUID()).poId(poId).inventoryItemId(itemId)
+                .quantityOrdered(new BigDecimal("10.000")).quantityReceived(new BigDecimal("0.000"))
+                .unitCost(100_000L).qualityStatus("PENDING").build();
+
+        when(purchaseOrderRepository.findByIdForUpdate(poId)).thenReturn(Optional.of(po));
+        when(purchaseOrderItemRepository.findByPoIdForUpdate(poId)).thenReturn(List.of(poItem));
+
+        ReceivePurchaseOrderRequest req = ReceivePurchaseOrderRequest.builder()
+                .items(List.of(
+                        ReceivePurchaseOrderItemRequest.builder()
+                                .itemId(itemId).quantityReceived(new BigDecimal("6.000")).qualityStatus("ACCEPTED").build(),
+                        ReceivePurchaseOrderItemRequest.builder()
+                                .itemId(itemId).quantityReceived(new BigDecimal("6.000")).qualityStatus("ACCEPTED").build()))
+                .build();
+
+        assertThatThrownBy(() -> purchaseOrderService.receivePurchaseOrder(poId, req, null))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        assertThat(poItem.getQuantityReceived()).isEqualByComparingTo("0.000");
+        verify(inventoryItemRepository, never()).save(any());
+        verify(inventoryTransactionRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("MF 1.3: cancelPurchaseOrder PO đã nhận một phần -> 409 CONFLICT")
+    void cancelPurchaseOrder_partiallyReceived_throws409() {
+        UUID poId = UUID.randomUUID();
+        UUID supplierId = UUID.randomUUID();
+        PurchaseOrderEntity orderedPo = PurchaseOrderEntity.builder()
+                .id(poId).poCode("PO-20261202-11").supplierId(supplierId).status("ORDERED")
+                .orderedBy(ownerId).createdAt(Instant.now()).updatedAt(Instant.now()).build();
+        PurchaseOrderItemEntity partialItem = PurchaseOrderItemEntity.builder()
+                .id(UUID.randomUUID()).poId(poId).inventoryItemId(UUID.randomUUID())
+                .quantityOrdered(new BigDecimal("10.000")).quantityReceived(new BigDecimal("4.000"))
+                .unitCost(100_000L).qualityStatus("ACCEPTED").build();
+
+        when(purchaseOrderRepository.findByIdForUpdate(poId)).thenReturn(Optional.of(orderedPo));
+        when(purchaseOrderItemRepository.findByPoIdForUpdate(poId)).thenReturn(List.of(partialItem));
+
+        assertThatThrownBy(() -> purchaseOrderService.cancelPurchaseOrder(poId))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+
+        verify(purchaseOrderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("MF 1.4: receivePurchaseOrder race condition -> phát hiện receipt sau khi giữ lock và trả replay 200")
+    void receivePurchaseOrder_idempotencyRaceDetectedAfterLock_returnsReplay() {
+        UUID poId = UUID.randomUUID();
+        UUID supplierId = UUID.randomUUID();
+
+        PurchaseOrderEntity po = PurchaseOrderEntity.builder()
+                .id(poId).poCode("PO-20261202-12").supplierId(supplierId).status("RECEIVED")
+                .orderedBy(ownerId).createdAt(Instant.now()).updatedAt(Instant.now()).build();
+        PoReceiptEntity committedByConcurrentTx = PoReceiptEntity.builder()
+                .id(UUID.randomUUID()).poId(poId).idempotencyKey("rec-race-1").build();
+
+        // Lần 1 (trước lock): empty; Lần 2 (sau khi giữ lock): đã có receipt do request song song vừa commit
+        when(poReceiptRepository.findByIdempotencyKey("rec-race-1"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(committedByConcurrentTx));
+        when(purchaseOrderRepository.findByIdForUpdate(poId)).thenReturn(Optional.of(po));
+        when(supplierRepository.findById(supplierId)).thenReturn(Optional.of(
+                SupplierEntity.builder().id(supplierId).name("NCC").build()));
+        when(purchaseOrderItemRepository.findByPoId(poId)).thenReturn(List.of());
+
+        ReceivePurchaseOrderRequest req = ReceivePurchaseOrderRequest.builder()
+                .items(List.of(ReceivePurchaseOrderItemRequest.builder()
+                        .itemId(UUID.randomUUID()).quantityReceived(BigDecimal.ONE).qualityStatus("ACCEPTED").build()))
+                .build();
+
+        PurchaseOrderResponse replay = purchaseOrderService.receivePurchaseOrder(poId, req, "rec-race-1");
+        assertThat(replay.getId()).isEqualTo(poId);
+        assertThat(replay.getStatus()).isEqualTo("RECEIVED");
+        verify(inventoryItemRepository, never()).save(any());
+        verify(inventoryTransactionRepository, never()).save(any());
+        verify(poReceiptRepository, never()).save(any());
     }
 }
