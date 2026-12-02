@@ -188,31 +188,56 @@ public class InventoryService {
             supplierName = supplier.getName();
         }
 
-        BigDecimal oldStock = item.getCurrentStock() != null ? item.getCurrentStock() : BigDecimal.ZERO;
-        BigDecimal effectiveOldStock = oldStock.max(BigDecimal.ZERO);
-        long oldCost = item.getCostPerUnit() != null ? item.getCostPerUnit() : 0L;
-
         BigDecimal inQty = req.getQuantity().setScale(3, RoundingMode.HALF_UP);
         if (inQty.compareTo(BigDecimal.ZERO) <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số lượng nhập phải lớn hơn 0");
         }
+        Instant now = ZonedDateTime.now(VIETNAM_ZONE).toInstant();
+        String combinedNotes = buildStockInNotes(supplierName, req.getNotes());
+
+        InventoryTransactionEntity tx = applyPurchaseIn(
+                item, inQty, req.getUnitCost(), null, combinedNotes, idemKey, performedBy, now);
+
+        return InventoryStockInResponse.builder()
+                .itemId(item.getId())
+                .newStock(item.getCurrentStock())
+                .newCostPerUnit(item.getCostPerUnit())
+                .balanceAfter(item.getCurrentStock())
+                .transactionId(tx.getId())
+                .build();
+    }
+
+    /**
+     * Cộng tồn kho, tính lại giá vốn bình quân gia quyền (HALF_UP VND) và ghi sổ cái PURCHASE_IN.
+     * Dùng chung cho nhập kho trực tiếp (INV-2) và nhận hàng theo PO (INV-3).
+     */
+    public InventoryTransactionEntity applyPurchaseIn(
+            InventoryItemEntity item,
+            BigDecimal inQty,
+            Long unitCost,
+            UUID referenceId,
+            String notes,
+            String idempotencyKey,
+            UUID performedBy,
+            Instant now) {
+        BigDecimal oldStock = item.getCurrentStock() != null ? item.getCurrentStock() : BigDecimal.ZERO;
+        BigDecimal effectiveOldStock = oldStock.max(BigDecimal.ZERO);
+        long oldCost = item.getCostPerUnit() != null ? item.getCostPerUnit() : 0L;
+
         BigDecimal newStock = oldStock.add(inQty).setScale(3, RoundingMode.HALF_UP);
 
         BigDecimal oldTotalValue = effectiveOldStock.multiply(BigDecimal.valueOf(oldCost));
-        BigDecimal inTotalValue = inQty.multiply(BigDecimal.valueOf(req.getUnitCost()));
+        BigDecimal inTotalValue = inQty.multiply(BigDecimal.valueOf(unitCost));
         BigDecimal denominator = effectiveOldStock.add(inQty);
         long newCostPerUnit = oldTotalValue.add(inTotalValue)
                 .divide(denominator, 0, RoundingMode.HALF_UP)
                 .longValueExact();
-
-        Instant now = ZonedDateTime.now(VIETNAM_ZONE).toInstant();
 
         item.setCurrentStock(newStock);
         item.setCostPerUnit(newCostPerUnit);
         item.setUpdatedAt(now);
         inventoryItemRepository.save(item);
 
-        String combinedNotes = buildStockInNotes(supplierName, req.getNotes());
         UUID txId = UUID.randomUUID();
         InventoryTransactionEntity tx = InventoryTransactionEntity.builder()
                 .id(txId)
@@ -220,22 +245,15 @@ public class InventoryService {
                 .transactionType("PURCHASE_IN")
                 .quantityChange(inQty)
                 .balanceAfter(newStock)
-                .costPrice(req.getUnitCost())
-                .referenceId(null)
-                .notes(combinedNotes)
-                .idempotencyKey(idemKey)
+                .costPrice(unitCost)
+                .referenceId(referenceId)
+                .notes(notes)
+                .idempotencyKey(idempotencyKey)
                 .performedBy(performedBy)
                 .createdAt(now)
                 .build();
         inventoryTransactionRepository.save(tx);
-
-        return InventoryStockInResponse.builder()
-                .itemId(item.getId())
-                .newStock(newStock)
-                .newCostPerUnit(newCostPerUnit)
-                .balanceAfter(newStock)
-                .transactionId(txId)
-                .build();
+        return tx;
     }
 
     private String buildStockInNotes(String supplierName, String rawNotes) {
