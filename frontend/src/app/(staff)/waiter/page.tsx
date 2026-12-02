@@ -5,6 +5,10 @@ import { useSearchParams } from 'next/navigation';
 import { useWaiterStore } from '@/stores/useWaiterStore';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { createStaffStompClient } from '@/lib/stomp';
+import {
+  formatWaiterRealtimeAlert,
+  type WaiterRealtimeAlertPayload,
+} from '@/lib/waiterRealtimeAlerts';
 import { WaiterBottomNav } from '@/components/waiter/WaiterBottomNav';
 import { WaiterFloorPlan } from '@/components/waiter/WaiterFloorPlan';
 import { WaiterOrderView } from '@/components/waiter/WaiterOrderView';
@@ -38,24 +42,17 @@ function WaiterMainContent() {
       alertSub = client.subscribe('/topic/waiter/alerts', (message) => {
         if (!isActive) return;
         try {
-          const payload = JSON.parse(message.body) as {
-            action?: string;
-            message?: string;
-            tableNumber?: string;
-            dishName?: string;
-          };
-          if (payload?.action === 'WAITER_NUDGE_ALERT') {
+          const payload = JSON.parse(message.body) as WaiterRealtimeAlertPayload;
+          const formatted = formatWaiterRealtimeAlert(payload);
+          if (formatted) {
             if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
               try {
-                navigator.vibrate([200, 100, 200]);
+                navigator.vibrate(formatted.vibrationPattern);
               } catch {
                 // Ignore unsupported devices
               }
             }
-            const alertText =
-              payload.message ||
-              `Bàn ${payload.tableNumber || ''} đang đợi món ${payload.dishName || ''}`;
-            showToast(`⚠️ ${alertText}`);
+            showToast(formatted.toastMessage);
           }
         } catch {
           // Ignore malformed frame
