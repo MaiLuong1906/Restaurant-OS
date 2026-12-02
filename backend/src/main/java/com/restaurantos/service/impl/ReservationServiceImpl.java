@@ -529,7 +529,8 @@ public class ReservationServiceImpl implements ReservationService {
                 entity.getCancelledAt(),
                 entity.getCancelReason(),
                 entity.getCreatedAt(),
-                entity.getUpdatedAt()
+                entity.getUpdatedAt(),
+                entity.getDepositAppliedBillId()
         );
     }
 

@@ -3,6 +3,7 @@ import {
   PRESET_DISCOUNTS,
   computeTablePayable,
   computeTableSubtotal,
+  computeTableVat,
   usePosStore,
 } from '../usePosStore';
 import { CashierTable } from '../../types';
@@ -697,6 +698,205 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     expect(firstMergeKey).toBeTruthy();
     expect(secondMergeKey).toBe(firstMergeKey);
     expect(usePosStore.getState().tables.find((t) => t.id === masterUuid)?.mergedMemberTables).toHaveLength(1);
+
+    spy.mockRestore();
+  });
+
+  it('UC_CASH_04: phải tính VAT 8% SAU giảm giá, KHÔNG in/mở két khi API lỗi, giữ nguyên idempotencyKey khi retry, và chỉ in/mở két sau khi BE xác nhận', async () => {
+    const tableUuid = '55555555-5555-4555-8555-555555555555';
+    usePosStore.setState({
+      lastPrintedReceipt: null,
+      isCashDrawerOpen: false,
+      tables: [
+        {
+          id: tableUuid,
+          label: 'Bàn 05',
+          seats: 4,
+          area: 'Sảnh Tầng 1',
+          status: 'LOCKED',
+          guests: 2,
+          seatedMin: 30,
+          staff: 'Phục vụ',
+          depositAmount: 50000,
+          discountAmount: 20000,
+          discountLabel: 'VIP (-10%)',
+          items: [{ id: 'it-1', name: 'Phở Bò', qty: 2, unitPrice: 100000, status: 'SERVED' }],
+        },
+      ],
+    });
+
+    const table = usePosStore.getState().tables[0];
+    // subtotal = 200,000; discount = 20,000 -> taxable = 180,000 -> VAT 8% = 14,400 -> final = 194,400 -> trừ cọc 50,000 = 144,400
+    expect(computeTableSubtotal(table)).toBe(200000);
+    expect(computeTableVat(table)).toBe(14400);
+    expect(computeTablePayable(table)).toBe(144400);
+
+    const prevCashSales = usePosStore.getState().shift.cashSales;
+    const spy = vi.spyOn(apiClient, 'fetchApi').mockRejectedValueOnce(new Error('500 Settlement Failed'));
+
+    // 1. Lần gọi đầu bị lỗi -> KHÔNG in hóa đơn, KHÔNG mở két tiền, KHÔNG đổi trạng thái bàn / doanh thu ca (MF-7)
+    const ok1 = await usePosStore.getState().processCounterSettlement({
+      tableId: tableUuid,
+      method: 'CASH',
+      cashReceived: 200000,
+      printEscPos: true,
+      openCashDrawer: true,
+    });
+    expect(ok1).toBe(false);
+
+    const unchanged = usePosStore.getState().tables.find((t) => t.id === tableUuid)!;
+    expect(unchanged.status).toBe('LOCKED');
+    expect(unchanged.items).toHaveLength(1);
+    expect(usePosStore.getState().shift.cashSales).toBe(prevCashSales);
+    expect(usePosStore.getState().lastPrintedReceipt).toBeNull();
+    expect(usePosStore.getState().isCashDrawerOpen).toBe(false);
+    expect(usePosStore.getState().lastActionToast).toContain('Không thể quyết toán');
+
+    const firstSettleKey = (spy.mock.calls[0]?.[1]?.headers as Record<string, string>)?.['X-Idempotency-Key'];
+    expect(firstSettleKey).toBeTruthy();
+
+    // 2. Retry sau lỗi -> gửi ĐÚNG idempotencyKey cũ (MF-4), và CHỈ in/mở két sau khi BE trả thành công (MF-7)
+    spy.mockImplementation(async (endpoint: string) => {
+      if (endpoint.endsWith('/settle')) {
+        return {
+          billId: 'bill-01',
+          billCode: 'HD-20261202-ABCD1234',
+          orderId: 'ord-01',
+          tableId: tableUuid,
+          tableNumber: 'Bàn 05',
+          settledTableIds: [tableUuid],
+          subtotal: 200000,
+          discountAmount: 20000,
+          discountReason: 'VIP (-10%)',
+          taxAmount: 14400,
+          serviceCharge: 0,
+          finalAmount: 194400,
+          depositDeducted: 50000,
+          amountPaid: 144400,
+          paymentMethod: 'CASH',
+          tenderedAmount: 200000,
+          changeAmount: 55600,
+          idempotencyKey: firstSettleKey,
+          paidAt: new Date().toISOString(),
+          items: [
+            {
+              orderItemId: 'it-1',
+              dishName: 'Phở Bò',
+              quantity: 2,
+              unitPrice: 100000,
+              amount: 200000,
+            },
+          ],
+        };
+      }
+      return { acknowledged: true, simulated: true };
+    });
+
+    const ok2 = await usePosStore.getState().processCounterSettlement({
+      tableId: tableUuid,
+      method: 'CASH',
+      cashReceived: 200000,
+      printEscPos: true,
+      openCashDrawer: true,
+    });
+    expect(ok2).toBe(true);
+
+    const settleCalls = spy.mock.calls.filter(([ep]) => ep.endsWith('/settle'));
+    expect(settleCalls).toHaveLength(2);
+    const secondSettleKey = (settleCalls[1]?.[1]?.headers as Record<string, string>)?.['X-Idempotency-Key'];
+    expect(secondSettleKey).toBe(firstSettleKey);
+
+    expect(usePosStore.getState().tables.find((t) => t.id === tableUuid)?.status).toBe('CLEANING');
+    expect(usePosStore.getState().shift.cashSales).toBe(prevCashSales + 144400);
+    expect(usePosStore.getState().lastPrintedReceipt?.receiptNo).toBe('HD-20261202-ABCD1234');
+    expect(usePosStore.getState().lastPrintedReceipt?.totalPaid).toBe(144400);
+    expect(usePosStore.getState().isCashDrawerOpen).toBe(true);
+
+    spy.mockRestore();
+  });
+
+  it('SF-4: syncWithBackend không được gắn cọc của reservation CONFIRMED vào bàn đang có đơn phục vụ hoặc reservation đã khấu trừ cọc', async () => {
+    const occupiedUuid = '77777777-7777-4777-8777-777777777777';
+    const nowIso = new Date().toISOString();
+
+    const spy = vi.spyOn(apiClient, 'fetchApi').mockImplementation(async (endpoint: string) => {
+      if (endpoint === '/tables') {
+        return [
+          {
+            id: occupiedUuid,
+            tableNumber: 'Bàn 07',
+            capacity: 4,
+            status: 'SERVING',
+            currentOrderId: 'ord-07',
+            zoneName: 'Tầng 1 - Sảnh Chính',
+          },
+        ];
+      }
+      if (endpoint === '/orders/active') {
+        return [
+          {
+            id: 'ord-07',
+            tableId: occupiedUuid,
+            status: 'SERVED',
+            totalAmount: 100000,
+            openedAt: nowIso,
+            items: [
+              {
+                id: 'it-7',
+                dishId: 'd-1',
+                dishNameSnapshot: 'Phở Bò',
+                quantity: 1,
+                unitPrice: 100000,
+                status: 'SERVED',
+              },
+            ],
+          },
+        ];
+      }
+      if (endpoint === '/reservations') {
+        return [
+          {
+            id: 'res-confirmed-future',
+            tableId: occupiedUuid,
+            tableNumber: 'Bàn 07',
+            tableCapacity: 4,
+            tableStatus: 'SERVING',
+            customerName: 'Khách tối',
+            customerPhone: '0901112222',
+            guestCount: 4,
+            reservationTime: nowIso,
+            depositAmount: 300000,
+            depositMethod: 'VIETQR',
+            status: 'CONFIRMED',
+            notes: null,
+            depositAppliedBillId: null,
+          },
+          {
+            id: 'res-seated-already-used',
+            tableId: occupiedUuid,
+            tableNumber: 'Bàn 07',
+            tableCapacity: 4,
+            tableStatus: 'SERVING',
+            customerName: 'Khách lượt trước',
+            customerPhone: '0903334444',
+            guestCount: 2,
+            reservationTime: nowIso,
+            depositAmount: 200000,
+            depositMethod: 'CASH',
+            status: 'SEATED',
+            notes: null,
+            depositAppliedBillId: 'bill-old-01',
+          },
+        ];
+      }
+      return [];
+    });
+
+    await usePosStore.getState().syncWithBackend();
+
+    const table7 = usePosStore.getState().tables.find((t) => t.id === occupiedUuid)!;
+    expect(table7.status).toBe('OCCUPIED');
+    expect(table7.depositAmount).toBe(0);
 
     spy.mockRestore();
   });

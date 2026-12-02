@@ -17,6 +17,7 @@ import {
   PRESET_DISCOUNTS,
   computeTablePayable,
   computeTableSubtotal,
+  computeTableVat,
   usePosStore,
 } from '@/stores/usePosStore';
 import { useQuickActionIntentStore } from '@/stores/useQuickActionIntentStore';
@@ -151,7 +152,7 @@ export default function PosFloorPage() {
   };
 
   const selectedSubtotal = selectedTable ? computeTableSubtotal(selectedTable) : 0;
-  const selectedVat = Math.round(selectedSubtotal * 0.08);
+  const selectedVat = selectedTable ? computeTableVat(selectedTable) : 0;
   const selectedPayable = selectedTable ? computeTablePayable(selectedTable) : 0;
   const linkedReservation = reservations.find(
     (r) => r.id === selectedTable?.reservationId && r.status === 'CONFIRMED'

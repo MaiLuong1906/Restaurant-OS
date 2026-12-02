@@ -33,6 +33,10 @@ public class OrderEntity {
     @Column(name = "total_amount", nullable = false)
     private Long totalAmount;
 
+    @Column(name = "final_amount", nullable = false)
+    @Builder.Default
+    private Long finalAmount = 0L;
+
     @Column(name = "idempotency_key", length = 100)
     private String idempotencyKey;
 

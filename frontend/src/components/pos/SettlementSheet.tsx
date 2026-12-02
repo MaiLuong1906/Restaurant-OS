@@ -17,6 +17,7 @@ import {
   PRESET_DISCOUNTS,
   computeTablePayable,
   computeTableSubtotal,
+  computeTableVat,
 } from '@/stores/usePosStore';
 import { formatVND } from '@/lib/utils';
 
@@ -35,7 +36,9 @@ interface SettlementSheetProps {
     cashReceived: number;
     printEscPos: boolean;
     openCashDrawer: boolean;
-  }) => void;
+    idempotencyKey?: string;
+    managerApprovalToken?: string;
+  }) => Promise<boolean> | void;
 }
 
 export function SettlementSheet({
@@ -54,14 +57,16 @@ export function SettlementSheet({
   const [autoPrintEscPos, setAutoPrintEscPos] = React.useState(true);
   const [autoOpenDrawer, setAutoOpenDrawer] = React.useState(true);
   const [showReceiptPreview, setShowReceiptPreview] = React.useState(false);
+  const [isSubmitting, setIsSubmitting] = React.useState(false);
 
   const subtotal = computeTableSubtotal(table);
-  const vat = Math.round(subtotal * 0.08);
+  const vat = computeTableVat(table);
   const payable = computeTablePayable(table);
 
   React.useEffect(() => {
     if (open) {
       setCashInput(String(payable));
+      setIsSubmitting(false);
     }
   }, [open, payable]);
 
@@ -453,23 +458,36 @@ export function SettlementSheet({
             <div className="mt-5 flex flex-col gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  onConfirmSettlement({
-                    tableId: table.id,
-                    method,
-                    cashReceived: cashReceivedNum,
-                    printEscPos: autoPrintEscPos,
-                    openCashDrawer: autoOpenDrawer,
-                  });
-                  onClose();
+                disabled={isSubmitting || (method === 'CASH' && changeAmount < 0)}
+                onClick={async () => {
+                  if (isSubmitting) return;
+                  setIsSubmitting(true);
+                  try {
+                    const ok = await onConfirmSettlement({
+                      tableId: table.id,
+                      method,
+                      cashReceived: cashReceivedNum,
+                      printEscPos: autoPrintEscPos,
+                      openCashDrawer: autoOpenDrawer,
+                    });
+                    if (ok !== false) {
+                      onClose();
+                    }
+                  } finally {
+                    setIsSubmitting(false);
+                  }
                 }}
-                className="flex min-h-13 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary-500 px-6 py-3.5 text-base font-bold text-white shadow-warm transition-colors hover:bg-primary-600"
+                className="flex min-h-13 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary-500 px-6 py-3.5 text-base font-bold text-white shadow-warm transition-colors hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <CheckCircle2 className="h-5 w-5" />
-                <span>Hoàn tất Thanh toán ({formatVND(payable)})</span>
+                <span>
+                  {isSubmitting
+                    ? 'Đang xác nhận thanh toán...'
+                    : `Hoàn tất Thanh toán (${formatVND(payable)})`}
+                </span>
               </button>
               <p className="text-center text-[11px] text-muted">
-                Giao dịch tự động sinh UUID Idempotency-Key chống trừ tiền 2 lần
+                Giao dịch giữ ổn định UUID Idempotency-Key theo bàn &amp; chặn bấm đúp chống trừ tiền 2 lần
               </p>
             </div>
           </div>
