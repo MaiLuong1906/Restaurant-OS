@@ -57,6 +57,28 @@ class ChatEngine:
             return True
         return False
 
+    def _extract_voucher_code(self, user_message: str) -> Optional[str]:
+        """Trích xuất mã voucher cụ thể sau 'áp mã'/'code', tránh bắt nhầm từ thông dụng."""
+        match = re.search(
+            r'(áp mã|ap ma|code)\s+(?:(?:voucher|giảm giá|giam gia|khuyến mãi|khuyen mai|ưu đãi|uu dai)\s+)?(?<!\w)([A-Za-z0-9_-]{3,20})(?!\w)',
+            user_message,
+            re.IGNORECASE,
+        )
+        if not match:
+            return None
+        trigger = match.group(1).lower()
+        token = match.group(2)
+        token_upper = token.upper()
+        common_words = {
+            "VOUCHER", "GIAM", "KHUYEN", "MAI", "NAO", "FOR", "TODAY",
+            "AVAILABLE", "CUA", "QUAN", "GIUP", "TOI", "MINH", "BAN", "KHONG", "NHA",
+        }
+        if token_upper in common_words:
+            return None
+        if trigger == "code" and not (token.isupper() or any(c.isdigit() for c in token)):
+            return None
+        return token_upper
+
     def _is_complaint_intent(self, msg: str) -> bool:
         complaint_phrases = [
             "không hài lòng", "khong hai long", "phàn nàn", "phan nan",
@@ -247,14 +269,14 @@ class ChatEngine:
             uuid_match = re.search(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', message)
             code_match = re.search(r'PC-[A-Z0-9]+', message, re.IGNORECASE)
             phone_match = re.search(r'0\d{8,10}', msg)
-            session_code = merged_slots.get("last_booking_code") or getattr(self, "_last_created_booking_code", None)
+            session_code = merged_slots.get("last_booking_code")
             booking_code = (
                 uuid_match.group(0) if uuid_match
                 else (code_match.group(0).upper() if code_match else session_code)
             )
             if not booking_code:
                 return None
-            phone = phone_match.group(0) if phone_match else (merged_slots.get("phone") or getattr(self, "_last_booking_phone", None))
+            phone = phone_match.group(0) if phone_match else merged_slots.get("phone")
             return {
                 "name": "cancel_booking",
                 "arguments": {
@@ -463,9 +485,10 @@ class ChatEngine:
 
                 if tool_name == "create_booking" and tool_result.get("status") == "success":
                     booking = tool_result.get("booking", {})
-                    self._last_created_booking_code = booking.get("booking_code")
-                    self._last_booking_phone = args.get("phone")
-                    self._session_slots.setdefault(session_id, {})["last_booking_code"] = booking.get("booking_code")
+                    slot_entry = self._session_slots.setdefault(session_id, {})
+                    slot_entry["last_booking_code"] = booking.get("booking_code")
+                    if args.get("phone"):
+                        slot_entry["phone"] = args.get("phone")
                     yield {"event": "booking_card", "data": json.dumps(booking, ensure_ascii=False)}
                     live_reply = self._generate_live_reply(
                         full_system, user_message, executed_tools, history=history, session_slots=session_slots
@@ -499,9 +522,8 @@ class ChatEngine:
                     break
                 elif tool_name == "get_voucher":
                     vouchers = tool_result.get("vouchers", [])
-                    code_match = re.search(r'(?:áp mã|ap ma|code)\s+([A-Za-z0-9_-]{3,20})', user_message, re.IGNORECASE)
-                    if code_match:
-                        req_code = code_match.group(1).upper()
+                    req_code = self._extract_voucher_code(user_message)
+                    if req_code:
                         matched = [v for v in vouchers if str(v.get("code", "")).upper() == req_code]
                         if matched:
                             for v in matched:

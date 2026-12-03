@@ -215,3 +215,43 @@ def test_cancel_booking_failure_does_not_claim_success():
     combined = " ".join(text_chunks)
     assert "không khớp" in combined
     assert "đã hoàn lại" not in combined.lower()
+
+
+def test_cancel_booking_does_not_leak_across_sessions():
+    adapter = MockBackendAdapter()
+    executor = ToolExecutor(adapter=adapter)
+    engine = ChatEngine(tool_executor=executor, force_mock_llm=True)
+
+    session_a = str(uuid.uuid4())
+    session_b = str(uuid.uuid4())
+
+    # Guest A books a table in session_a
+    events_a = list(
+        engine.process_chat_stream(
+            session_a,
+            "Đặt bàn 2 người tối nay lúc 19h, bàn TB-01, tên An, SĐT 0901234567",
+        )
+    )
+    assert any(e["event"] == "booking_card" for e in events_a)
+
+    # Guest B in session_b tries to cancel without providing a code
+    decision_b = engine._simulate_tool_decision("Hủy bàn tôi vừa đặt", session_id=session_b)
+    assert decision_b is None, "Không được lấy booking_code/phone của session_a sang session_b"
+
+    events_b = list(engine.process_chat_stream(session_b, "Hủy bàn tôi vừa đặt"))
+    text_b = " ".join(e["data"] for e in events_b if e["event"] == "text")
+    assert "mã đặt bàn" in text_b.lower()
+    assert "0901234567" not in text_b
+
+
+def test_extract_voucher_code_avoids_common_words_and_handles_filler():
+    engine = ChatEngine(force_mock_llm=True)
+
+    assert engine._extract_voucher_code("Cho mình xin code khuyến mãi") is None
+    assert engine._extract_voucher_code("cho minh xin code giam gia") is None
+    assert engine._extract_voucher_code("co code nao khong") is None
+    assert engine._extract_voucher_code("Do you have any discount code today?") is None
+
+    assert engine._extract_voucher_code("Áp mã voucher PHOCO10") == "PHOCO10"
+    assert engine._extract_voucher_code("Áp mã GIAM50XYZ") == "GIAM50XYZ"
+    assert engine._extract_voucher_code("Dùng code PHOCO10") == "PHOCO10"
