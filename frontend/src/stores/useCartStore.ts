@@ -1,9 +1,13 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import type { Client, StompSubscription } from '@stomp/stompjs';
-import type { Dish, CartItem } from '../types';
+import type { Dish, CartItem, OrderItemStatus } from '../types';
 import type { PlacedBatch } from '../lib/customer-menu-data';
-import { syncOrderResponseToBatches } from '../lib/customerOrderAdapter';
+import {
+  syncOrderResponseToBatches,
+  mapBackendStatusToItemStatus,
+  getEtaText,
+} from '../lib/customerOrderAdapter';
 import { createTableStompClient } from '../lib/stomp';
 import { generateIdempotencyKey } from '../lib/utils';
 import {
@@ -15,6 +19,7 @@ import {
   type SharedCartItemDto,
   type SharedCartActionRequest,
   type SharedCartErrorEvent,
+  type TableOrderRealtimeEvent,
 } from '../services/customerMenuService';
 
 export type CustomerPaymentMethod = 'vietqr' | 'cash' | 'pos';
@@ -196,6 +201,11 @@ interface CartState {
   setActorName: (name: string) => void;
   setActiveOrderId: (orderId: string | null) => void;
   syncOrder: (order: CustomerOrderResponse) => void;
+  applyRealtimeOrderItemStatus: (event: TableOrderRealtimeEvent) => {
+    status: OrderItemStatus | null;
+    found: boolean;
+    changed: boolean;
+  };
   recordItemNudge: (itemId: string, nudgeCount: number, lastNudgedAt: string) => void;
   addItem: (
     dish: Dish,
@@ -510,6 +520,97 @@ export const useCartStore = create<CartState>()(
             placedBatches: updatedBatches,
           };
         });
+      },
+
+      applyRealtimeOrderItemStatus: (event) => {
+        if (
+          event?.type !== 'ORDER_ITEM_STATUS_UPDATED' ||
+          !event.itemId ||
+          !event.status
+        ) {
+          return { status: null, found: false, changed: false };
+        }
+
+        const currentState = get();
+        if (
+          currentState.activeOrderId &&
+          event.orderId &&
+          currentState.activeOrderId !== event.orderId
+        ) {
+          return { status: null, found: false, changed: false };
+        }
+
+        const nextStatus = mapBackendStatusToItemStatus(event.status);
+        let found = false;
+        let changed = false;
+
+        for (const batch of currentState.placedBatches) {
+          for (const it of batch.items) {
+            if (it.id === event.itemId) {
+              found = true;
+              if (it.status !== nextStatus) {
+                changed = true;
+              }
+              break;
+            }
+          }
+          if (found) break;
+        }
+
+        if (!found || !changed) {
+          return { status: nextStatus, found, changed: false };
+        }
+
+        set((state) => {
+          const nextBatches = state.placedBatches.map((batch) => {
+            let batchTouched = false;
+            const updatedItems = batch.items.map((item) => {
+              if (item.id !== event.itemId) return item;
+              batchTouched = true;
+              return {
+                ...item,
+                status: nextStatus,
+                etaText: getEtaText(nextStatus, item.slaDeadline),
+              };
+            });
+            if (!batchTouched) return batch;
+            const isCompleted =
+              updatedItems.length > 0 &&
+              updatedItems.every(
+                (it) => it.status === 'SERVED' || it.status === 'REJECTED'
+              );
+            return {
+              ...batch,
+              isCompleted,
+              items: updatedItems,
+            };
+          });
+
+          let nextOrderTotal = state.activeOrderTotal;
+          if (typeof event.finalAmount === 'number' && Number.isFinite(event.finalAmount)) {
+            nextOrderTotal = Math.round(event.finalAmount);
+          } else if (nextStatus === 'REJECTED') {
+            nextOrderTotal = nextBatches.reduce(
+              (batchSum, batch) =>
+                batchSum +
+                batch.items.reduce(
+                  (itemSum, item) =>
+                    item.status === 'REJECTED'
+                      ? itemSum
+                      : itemSum + item.unitPrice * item.quantity,
+                  0
+                ),
+              0
+            );
+          }
+
+          return {
+            placedBatches: nextBatches,
+            activeOrderTotal: nextOrderTotal,
+          };
+        });
+
+        return { status: nextStatus, found: true, changed: true };
       },
 
       recordItemNudge: (itemId, nudgeCount, lastNudgedAt) => {
@@ -1235,7 +1336,10 @@ export const useCartStore = create<CartState>()(
           (batchSum, batch) =>
             batchSum +
             batch.items.reduce(
-              (itemSum, item) => itemSum + item.unitPrice * item.quantity,
+              (itemSum, item) =>
+                item.status === 'REJECTED'
+                  ? itemSum
+                  : itemSum + item.unitPrice * item.quantity,
               0
             ),
           0
@@ -1247,7 +1351,11 @@ export const useCartStore = create<CartState>()(
         return placedBatches.reduce(
           (batchSum, batch) =>
             batchSum +
-            batch.items.reduce((itemSum, item) => itemSum + item.quantity, 0),
+            batch.items.reduce(
+              (itemSum, item) =>
+                item.status === 'REJECTED' ? itemSum : itemSum + item.quantity,
+              0
+            ),
           0
         );
       },

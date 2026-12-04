@@ -84,6 +84,54 @@ export interface CustomerNudgeResponse {
   message: string;
 }
 
+export interface TableOrderRealtimeEvent {
+  type: 'ORDER_ITEM_STATUS_UPDATED' | 'ORDER_PAID';
+  tableId?: string;
+  orderId?: string;
+  orderCode?: string | null;
+  itemId?: string;
+  status?: string;
+  billCode?: string | null;
+  finalAmount?: number | null;
+  paymentMethod?: string | null;
+  timestamp?: string | null;
+}
+
+export interface CallStaffRequest {
+  tags?: string[];
+  note?: string | null;
+  idempotencyKey?: string;
+}
+
+export interface CallStaffResponse {
+  tableId: string;
+  tableNumber: string;
+  summary: string;
+  cooldownSecondsLeft: number;
+  requestedAt: string;
+  message: string;
+}
+
+export function extractCooldownSecondsFromError(
+  err: unknown,
+  fallbackSeconds = 60
+): number {
+  const details = (err as { details?: { cooldownSecondsLeft?: unknown } })?.details;
+  const rawFromDetails = Number(details?.cooldownSecondsLeft);
+  if (Number.isFinite(rawFromDetails) && rawFromDetails > 0) {
+    return Math.ceil(rawFromDetails);
+  }
+  const message = (err as { message?: string })?.message || '';
+  const match = message.match(/(\d+)\s*giây/i);
+  if (match) {
+    const parsed = Number(match[1]);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.ceil(parsed);
+    }
+  }
+  return fallbackSeconds;
+}
+
 export interface TableSessionStatusResponse {
   tableId: string;
   tableNumber: string;
@@ -468,6 +516,32 @@ export const customerMenuService = {
       {
         method: 'POST',
         body: JSON.stringify(req),
+      }
+    );
+  },
+
+  /**
+   * Slice 2: Khách hàng gọi nhân viên hỗ trợ tại bàn (xác thực X-Table-Token, cooldown 60s/bàn)
+   * Endpoint: POST /api/v1/customer/tables/{tableId}/call-staff
+   */
+  async callStaff(
+    tableId: string,
+    req: CallStaffRequest,
+    idempotencyKey: string = generateIdempotencyKey()
+  ): Promise<CallStaffResponse> {
+    if (!isUuid(tableId)) {
+      throw new ApiError('INVALID_TABLE_ID', 'Mã bàn không hợp lệ', 400);
+    }
+    return await fetchApi<CallStaffResponse>(
+      `/customer/tables/${tableId}/call-staff`,
+      {
+        method: 'POST',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({
+          tags: req.tags ?? [],
+          note: req.note ?? null,
+          idempotencyKey,
+        }),
       }
     );
   },
