@@ -180,17 +180,50 @@ def test_create_booking_backend_error_no_hallucination():
     assert "Bàn đã có người đặt trước" in res["message"]
 
 def test_cancel_booking():
+    captured = {}
+
     def mock_handler(request: httpx.Request) -> httpx.Response:
-        if "/cancel" in request.url.path:
+        if request.url.path.endswith("/reservations/cancel-by-code") and request.method == "POST":
+            import json
+            captured["body"] = json.loads(request.content.decode("utf-8"))
+            captured["idem"] = request.headers.get("x-idempotency-key")
             return httpx.Response(200, json={"success": True, "message": "Cancelled"})
         return httpx.Response(404)
 
     client = httpx.Client(transport=httpx.MockTransport(mock_handler))
     adapter = RealBackendAdapter(base_url="http://localhost:8080/api/v1", client=client)
 
-    res = adapter.cancel_booking(booking_code="77778888-9999-aaaa-bbbb-ccccddddeeee", phone="0912345678")
+    res = adapter.cancel_booking(
+        booking_code="77778888-9999-aaaa-bbbb-ccccddddeeee",
+        phone="0912345678",
+        idempotency_key="idem-cancel-1",
+    )
     assert res["status"] == "success"
     assert res["booking_code"] == "77778888-9999-aaaa-bbbb-ccccddddeeee"
+    assert captured["body"]["bookingCode"] == "77778888-9999-aaaa-bbbb-ccccddddeeee"
+    assert captured["body"]["phone"] == "0912345678"
+    assert captured["idem"] == "idem-cancel-1"
+
+
+def test_cancel_booking_wrong_phone_returns_failed():
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/reservations/cancel-by-code") and request.method == "POST":
+            return httpx.Response(
+                403,
+                json={"success": False, "error": {"code": "PHONE_MISMATCH", "message": "Mismatch"}},
+            )
+        return httpx.Response(404)
+
+    client = httpx.Client(transport=httpx.MockTransport(mock_handler))
+    adapter = RealBackendAdapter(base_url="http://localhost:8080/api/v1", client=client)
+
+    res = adapter.cancel_booking(
+        booking_code="77778888-9999-aaaa-bbbb-ccccddddeeee",
+        phone="0999999999",
+    )
+    assert res["status"] == "failed"
+    assert "không khớp" in res["message"].lower()
+    assert "PHONE_MISMATCH" not in res["message"]
 
 def test_vouchers_seed_data_in_real_adapter():
     adapter = RealBackendAdapter(base_url="http://localhost:8080/api/v1")

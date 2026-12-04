@@ -89,14 +89,17 @@ def test_phone_hashing_privacy():
     assert ChatLogger.hash_phone(None) is None
 
 def test_tool_decision_extracts_explicit_date_and_table():
+    import datetime
+    future_dm = (datetime.date.today() + datetime.timedelta(days=2)).strftime("%d/%m")
+    future_iso = (datetime.date.today() + datetime.timedelta(days=2)).strftime("%Y-%m-%d")
     engine = ChatEngine(force_mock_llm=True)
     decision = engine._simulate_tool_decision(
-        "Đặt bàn 2 người ngày 25/11 lúc 19h, bàn TB-01, tên Huy, SĐT 0912345678"
+        f"Đặt bàn 2 người ngày {future_dm} lúc 19h, bàn TB-01, tên Huy, SĐT 0912345678"
     )
     assert decision is not None
     assert decision["name"] == "create_booking"
     args = decision["arguments"]
-    assert args["date"] == "2026-11-25"
+    assert args["date"] == future_iso
     assert args["time"] == "19:00"
     assert args["party_size"] == 2
     assert args["table_id"] == "TB-01"
@@ -104,13 +107,16 @@ def test_tool_decision_extracts_explicit_date_and_table():
     assert args["phone"] == "0912345678"
 
 def test_multi_turn_booking_slot_carry_over():
+    import datetime
+    future_dm = (datetime.date.today() + datetime.timedelta(days=2)).strftime("%d/%m")
+    future_iso = (datetime.date.today() + datetime.timedelta(days=2)).strftime("%Y-%m-%d")
     adapter = MockBackendAdapter()
     executor = ToolExecutor(adapter=adapter)
     engine = ChatEngine(tool_executor=executor, force_mock_llm=True)
     session_id = str(uuid.uuid4())
 
     # Lượt 1: khách cung cấp số người, ngày, giờ
-    events_turn1 = list(engine.process_chat_stream(session_id, "Tôi muốn đặt bàn 2 người ngày 25/11 lúc 19h"))
+    events_turn1 = list(engine.process_chat_stream(session_id, f"Tôi muốn đặt bàn 2 người ngày {future_dm} lúc 19h"))
     event_names_1 = [e["event"] for e in events_turn1]
     assert "booking_card" not in event_names_1
     assert "done" in event_names_1
@@ -122,7 +128,7 @@ def test_multi_turn_booking_slot_carry_over():
 
     booking_event = next(e for e in events_turn2 if e["event"] == "booking_card")
     booking_data = json.loads(booking_event["data"])
-    assert booking_data["date"] == "2026-11-25"
+    assert booking_data["date"] == future_iso
     assert booking_data["time"] == "19:00"
     assert booking_data["party_size"] == 2
     assert booking_data["table_id"] == "TB-01"
@@ -189,3 +195,63 @@ def test_single_turn_booking_without_table_id_asks_for_table_selection():
     assert "booking_card" not in event_names, "Không được phát booking_card khi khách chưa chọn bàn"
     full_text = "\n".join(e["data"] for e in events if e["event"] == "text")
     assert "bàn trống" in full_text.lower() or "chọn bàn" in full_text.lower()
+
+
+def test_cancel_booking_failure_does_not_claim_success():
+    class FailingCancelAdapter(MockBackendAdapter):
+        def cancel_booking(self, booking_code: str, phone: str, idempotency_key=None):
+            return {
+                "is_mock": False,
+                "status": "failed",
+                "message": "Số điện thoại không khớp với thông tin đặt bàn",
+            }
+
+    executor = ToolExecutor(adapter=FailingCancelAdapter())
+    engine = ChatEngine(tool_executor=executor, force_mock_llm=True)
+    session_id = str(uuid.uuid4())
+
+    events = list(engine.process_chat_stream(session_id, "Hủy bàn mã PC-999 giúp mình SĐT 0900000000"))
+    text_chunks = [e["data"] for e in events if e["event"] == "text"]
+    combined = " ".join(text_chunks)
+    assert "không khớp" in combined
+    assert "đã hoàn lại" not in combined.lower()
+
+
+def test_cancel_booking_does_not_leak_across_sessions():
+    adapter = MockBackendAdapter()
+    executor = ToolExecutor(adapter=adapter)
+    engine = ChatEngine(tool_executor=executor, force_mock_llm=True)
+
+    session_a = str(uuid.uuid4())
+    session_b = str(uuid.uuid4())
+
+    # Guest A books a table in session_a
+    events_a = list(
+        engine.process_chat_stream(
+            session_a,
+            "Đặt bàn 2 người tối nay lúc 19h, bàn TB-01, tên An, SĐT 0901234567",
+        )
+    )
+    assert any(e["event"] == "booking_card" for e in events_a)
+
+    # Guest B in session_b tries to cancel without providing a code
+    decision_b = engine._simulate_tool_decision("Hủy bàn tôi vừa đặt", session_id=session_b)
+    assert decision_b is None, "Không được lấy booking_code/phone của session_a sang session_b"
+
+    events_b = list(engine.process_chat_stream(session_b, "Hủy bàn tôi vừa đặt"))
+    text_b = " ".join(e["data"] for e in events_b if e["event"] == "text")
+    assert "mã đặt bàn" in text_b.lower()
+    assert "0901234567" not in text_b
+
+
+def test_extract_voucher_code_avoids_common_words_and_handles_filler():
+    engine = ChatEngine(force_mock_llm=True)
+
+    assert engine._extract_voucher_code("Cho mình xin code khuyến mãi") is None
+    assert engine._extract_voucher_code("cho minh xin code giam gia") is None
+    assert engine._extract_voucher_code("co code nao khong") is None
+    assert engine._extract_voucher_code("Do you have any discount code today?") is None
+
+    assert engine._extract_voucher_code("Áp mã voucher PHOCO10") == "PHOCO10"
+    assert engine._extract_voucher_code("Áp mã GIAM50XYZ") == "GIAM50XYZ"
+    assert engine._extract_voucher_code("Dùng code PHOCO10") == "PHOCO10"
