@@ -6,6 +6,8 @@ import {
   getAiChatService,
   liveAiChatService,
   parseSseBlock,
+  LIVE_FIRST_TOKEN_TIMEOUT_MS,
+  LIVE_FALLBACK_NOTICE,
 } from '../../../lib/ai-chat-client';
 import { mockAiChatService } from '../../../lib/ai-chat-mock';
 import { ChatStreamEvent } from '../../../lib/ai-chat-contract';
@@ -448,6 +450,188 @@ describe('AiChatWidget & AI Client Tests', () => {
     it('asserts SSE text chunks concatenate directly without newline in source', () => {
       expect(widgetSource).toContain('textAccumulator += event.text;');
       expect(widgetSource).not.toContain('`${textAccumulator}\\n${event.text}`');
+    });
+  });
+
+  describe('Group C: Live SSE client timeout & mock fallback tests', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it('streams live text + dish_card + done without falling back to mock', async () => {
+      const encoder = new TextEncoder();
+      const ssePayload =
+        'event: text\r\ndata: Phở Bò Đặc Biệt có giá 75.000 VND.\r\n\r\n' +
+        'event: dish_card\r\ndata: {"dish_id":"D-01","name":"Phở Bò Đặc Biệt","price":75000,"available":true}\r\n\r\n' +
+        'event: done\r\ndata: {"status":"completed"}\r\n\r\n';
+
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(ssePayload));
+          controller.close();
+        },
+      });
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue({
+          ok: true,
+          status: 200,
+          body: stream,
+        })
+      );
+
+      const events: ChatStreamEvent[] = [];
+      const onError = vi.fn();
+      const onDone = vi.fn();
+
+      await liveAiChatService.sendMessage({
+        sessionId: '11111111-1111-4111-8111-111111111111',
+        message: 'Phở bò giá bao nhiêu?',
+        onEvent: (e) => events.push(e),
+        onError,
+        onDone,
+      });
+
+      expect(onError).not.toHaveBeenCalled();
+      expect(onDone).toHaveBeenCalledTimes(1);
+      expect(events).toEqual([
+        { type: 'text', text: 'Phở Bò Đặc Biệt có giá 75.000 VND.' },
+        {
+          type: 'dish_card',
+          dish: expect.objectContaining({
+            id: 'D-01',
+            name: 'Phở Bò Đặc Biệt',
+            price: 75000,
+          }),
+        },
+        { type: 'done' },
+      ]);
+      expect(
+        events.some((e) => e.type === 'text' && e.text.includes('bản demo'))
+      ).toBe(false);
+    });
+
+    it('falls back to mock with demo notice first when live fetch rejects immediately', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
+      );
+
+      const events: ChatStreamEvent[] = [];
+      const onError = vi.fn();
+      const onDone = vi.fn();
+
+      await liveAiChatService.sendMessage({
+        sessionId: `fallback-reject-${Date.now()}`,
+        message: 'Voucher hôm nay',
+        onEvent: (e) => events.push(e),
+        onError,
+        onDone,
+      });
+
+      expect(onError).not.toHaveBeenCalled();
+      expect(onDone).toHaveBeenCalledTimes(1);
+      expect(events.length).toBeGreaterThan(2);
+      // Notice text MUST be emitted before any mock reply
+      expect(events[0]).toEqual({ type: 'text', text: LIVE_FALLBACK_NOTICE });
+      const voucherCard = events.find((e) => e.type === 'voucher_card');
+      expect(voucherCard).toBeDefined();
+      if (voucherCard && voucherCard.type === 'voucher_card') {
+        expect(voucherCard.voucher.isSample).toBe(true);
+      }
+    });
+
+    it('aborts hanging live fetch after 30s timeout and falls back to mock', async () => {
+      vi.useFakeTimers();
+
+      const mockSpy = vi
+        .spyOn(mockAiChatService, 'sendMessage')
+        .mockImplementation(async ({ onEvent, onDone }) => {
+          onEvent({ type: 'text', text: 'Mock reply after timeout' });
+          onEvent({ type: 'done' });
+          onDone();
+        });
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockImplementation(
+          (_url: string, init?: RequestInit) =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () => {
+                reject(new DOMException('Aborted', 'AbortError'));
+              });
+            })
+        )
+      );
+
+      const events: ChatStreamEvent[] = [];
+      const onError = vi.fn();
+      const onDone = vi.fn();
+
+      const promise = liveAiChatService.sendMessage({
+        sessionId: '22222222-2222-4222-8222-222222222222',
+        message: 'Gợi ý món chay',
+        onEvent: (e) => events.push(e),
+        onError,
+        onDone,
+      });
+
+      await vi.advanceTimersByTimeAsync(LIVE_FIRST_TOKEN_TIMEOUT_MS);
+      await promise;
+
+      expect(LIVE_FIRST_TOKEN_TIMEOUT_MS).toBe(30_000);
+      expect(onError).not.toHaveBeenCalled();
+      expect(onDone).toHaveBeenCalledTimes(1);
+      expect(mockSpy).toHaveBeenCalledTimes(1);
+      expect(events[0]).toEqual({ type: 'text', text: LIVE_FALLBACK_NOTICE });
+      expect(events[1]).toEqual({ type: 'text', text: 'Mock reply after timeout' });
+    });
+
+    it('does NOT fallback to mock if error happens after at least 1 event was streamed', async () => {
+      const encoder = new TextEncoder();
+      const mockSpy = vi.spyOn(mockAiChatService, 'sendMessage');
+
+      let readCount = 0;
+      const reader = {
+        async read() {
+          readCount += 1;
+          if (readCount === 1) {
+            return {
+              done: false,
+              value: encoder.encode('event: text\ndata: Đang kiểm tra...\n\n'),
+            };
+          }
+          throw new Error('Mid-stream network disconnect');
+        },
+      };
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue({
+          ok: true,
+          status: 200,
+          body: { getReader: () => reader },
+        })
+      );
+
+      const events: ChatStreamEvent[] = [];
+      const onError = vi.fn();
+      const onDone = vi.fn();
+
+      await liveAiChatService.sendMessage({
+        sessionId: '33333333-3333-4333-8333-333333333333',
+        message: 'Kiểm tra bàn trống',
+        onEvent: (e) => events.push(e),
+        onError,
+        onDone,
+      });
+
+      expect(events).toEqual([{ type: 'text', text: 'Đang kiểm tra...' }]);
+      expect(mockSpy).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onDone).not.toHaveBeenCalled();
     });
   });
 });

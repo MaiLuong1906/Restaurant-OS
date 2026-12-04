@@ -193,12 +193,33 @@ export function getOrCreateSessionId(): string {
 }
 
 /**
- * Client kết nối SSE Live
+ * Thời gian chờ tối đa (ms) để nhận event đầu tiên từ AI live trước khi abort & fallback mock
+ */
+export const LIVE_FIRST_TOKEN_TIMEOUT_MS = 30_000;
+
+export const LIVE_FALLBACK_NOTICE =
+  'Dạ AI trực tuyến tạm bận, em trả lời tạm bằng bản demo ạ — đặt bàn/voucher trong bản demo chỉ là mẫu, chưa phải đặt thật.';
+
+/**
+ * Client kết nối SSE Live (có timeout token đầu 30s + fallback mock khi chưa nhận event nào)
  */
 export const liveAiChatService: AiChatService = {
   async sendMessage({ sessionId, message, onEvent, onError, onDone }: SendMessageParams) {
     const endpointUrl =
       process.env.NEXT_PUBLIC_AI_CHAT_URL || 'http://localhost:8000/api/v1/chat';
+
+    const controller = new AbortController();
+    let gotEvent = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      controller.abort();
+    }, LIVE_FIRST_TOKEN_TIMEOUT_MS);
+
+    const clearFirstTokenTimeout = () => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    };
 
     try {
       const response = await fetch(endpointUrl, {
@@ -211,6 +232,7 @@ export const liveAiChatService: AiChatService = {
           session_id: sessionId,
           message,
         }),
+        signal: controller.signal,
       });
 
       if (!response.ok) {
@@ -230,12 +252,14 @@ export const liveAiChatService: AiChatService = {
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
-        const blocks = buffer.split('\n\n');
+        const blocks = buffer.split(/\r?\n\r?\n/);
         buffer = blocks.pop() || '';
 
         for (const block of blocks) {
           const event = parseSseBlock(block);
           if (event) {
+            gotEvent = true;
+            clearFirstTokenTimeout();
             onEvent(event);
             if (event.type === 'done') {
               onDone();
@@ -248,14 +272,31 @@ export const liveAiChatService: AiChatService = {
       if (buffer.trim()) {
         const event = parseSseBlock(buffer);
         if (event) {
+          gotEvent = true;
+          clearFirstTokenTimeout();
           onEvent(event);
         }
       }
 
+      clearFirstTokenTimeout();
       onEvent({ type: 'done' });
       onDone();
     } catch {
-      // Luôn trả về thông báo lỗi thân thiện tiếng Việt cho người dùng
+      clearFirstTokenTimeout();
+
+      if (!gotEvent) {
+        onEvent({ type: 'text', text: LIVE_FALLBACK_NOTICE });
+        await mockAiChatService.sendMessage({
+          sessionId,
+          message,
+          onEvent,
+          onError,
+          onDone,
+        });
+        return;
+      }
+
+      // Đã nhận được event rồi mới lỗi: không fallback để tránh chồng câu trả lời
       onError(
         new Error('Dạ hiện tại máy chủ AI chưa sẵn sàng. Quý khách vui lòng thử lại sau giây lát ạ!')
       );
