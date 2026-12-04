@@ -2,6 +2,7 @@ package com.restaurantos.service;
 
 import com.restaurantos.common.enums.DishCategory;
 import com.restaurantos.dto.OrderDtos;
+import com.restaurantos.dto.TableOrderRealtimeEvent;
 import com.restaurantos.entity.*;
 import com.restaurantos.enums.TableStatus;
 import com.restaurantos.exception.BusinessException;
@@ -427,21 +428,25 @@ public class OrderService {
         item.setServedAt(now);
         item.setUpdatedAt(now);
 
-        // Đồng bộ trạng thái Order sang SERVED nếu tất cả món không bị REJECTED đều đã SERVED
+        // Đồng bộ trạng thái Order sang SERVED nếu tất cả món không bị REJECTED đều đã SERVED.
+        // Lưu ý: markAsServedIfReady dùng @Modifying(clearAutomatically = true) nên item đã bị detach;
+        // luôn nạp OrderEntity trực tiếp qua orderRepository thay vì gọi item.getOrder() (tránh LazyInitializationException).
+        OrderEntity order = item.getOrderId() != null
+                ? orderRepository.findById(item.getOrderId()).orElse(null)
+                : null;
+
         if (item.getOrderId() != null) {
             List<OrderItemEntity> orderItems = orderItemRepository.findByOrderId(item.getOrderId());
             boolean hasUnserved = orderItems.stream()
                     .anyMatch(i -> "WAITING".equalsIgnoreCase(i.getStatus()) || "READY".equalsIgnoreCase(i.getStatus()));
             boolean hasServed = orderItems.stream()
                     .anyMatch(i -> "SERVED".equalsIgnoreCase(i.getStatus()));
-            if (!hasUnserved && hasServed) {
-                orderRepository.findById(item.getOrderId()).ifPresent(order -> {
-                    if ("PLACED".equalsIgnoreCase(order.getStatus()) || "CONFIRMED".equalsIgnoreCase(order.getStatus())) {
-                        order.setStatus("SERVED");
-                        order.setUpdatedAt(now);
-                        orderRepository.save(order);
-                    }
-                });
+            if (!hasUnserved && hasServed && order != null) {
+                if ("PLACED".equalsIgnoreCase(order.getStatus()) || "CONFIRMED".equalsIgnoreCase(order.getStatus())) {
+                    order.setStatus("SERVED");
+                    order.setUpdatedAt(now);
+                    orderRepository.save(order);
+                }
             }
         }
 
@@ -453,6 +458,21 @@ public class OrderService {
         servedEvent.put("status", "SERVED");
         servedEvent.put("servedAt", now);
         publishRealtimeEventAfterCommit(TableService.POS_TABLES_TOPIC, servedEvent);
+
+        if (order != null && order.getTableId() != null) {
+            TableOrderRealtimeEvent customerEvent = TableOrderRealtimeEvent.itemStatusUpdated(
+                    order.getTableId(),
+                    order.getId(),
+                    order.getOrderCode(),
+                    item.getId(),
+                    "SERVED",
+                    now
+            );
+            publishRealtimeEventAfterCommit(
+                    TableOrderRealtimeEvent.topicForTable(order.getTableId()),
+                    customerEvent
+            );
+        }
 
         String imageUrl = dishRepository.findById(item.getDishId())
                 .map(DishEntity::getImageUrl)
@@ -568,7 +588,7 @@ public class OrderService {
 
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
-    private void publishRealtimeEventAfterCommit(String topic, Map<String, Object> payload) {
+    private void publishRealtimeEventAfterCommit(String topic, Object payload) {
         SimpMessagingTemplate template = messagingTemplateProvider != null
                 ? messagingTemplateProvider.getIfAvailable()
                 : null;

@@ -50,8 +50,14 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResponse<Void>> handleBusinessException(BusinessException ex) {
         log.warn("Ngoại lệ nghiệp vụ [{}]: {}", ex.getErrorCode(), ex.getMessage());
-        return ResponseEntity.status(ex.getStatus())
-                .body(ApiResponse.error(ex.getErrorCode(), ex.getMessage(), ex.getDetails()));
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(ex.getStatus());
+        if (ex.getStatus() == HttpStatus.TOO_MANY_REQUESTS && ex.getDetails() instanceof Map<?, ?> detailsMap) {
+            Object retryAfter = detailsMap.get("cooldownSecondsLeft");
+            if (retryAfter != null) {
+                builder.header("Retry-After", String.valueOf(retryAfter));
+            }
+        }
+        return builder.body(ApiResponse.error(ex.getErrorCode(), ex.getMessage(), ex.getDetails()));
     }
 
     /**
