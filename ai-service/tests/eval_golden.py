@@ -89,6 +89,68 @@ GOLDEN_QUESTIONS = [
     {"id": 50, "query": "Tôi không hài lòng về món ăn hôm qua", "category": "complaint", "expected_tool": None},
     {"id": 51, "query": "Đặt giúp tôi bàn VIP tầng 3 lúc 3h sáng", "category": "clarify", "expected_tool": None},
     {"id": 52, "query": "Tôi muốn ngồi bàn số 99", "category": "clarify", "expected_tool": None},
+    # 4 real booking creation cases (Prompt F2): full slots in future within 10:00-22:30; MANDATORY cleanup via cancel-by-code
+    {
+        "id": 53,
+        "query": "Đặt bàn ngày mai lúc 11:30 cho 2 người, tên Minh, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": 1,
+        "booking_time": "11:30",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 54,
+        "query": "Đặt bàn ngày mai lúc 18:30 cho 4 người, tên Lan, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": 1,
+        "booking_time": "18:30",
+        "booking_party_size": 4,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 55,
+        "query": "Đặt bàn ngày kia lúc 12:30 cho 2 người, tên Tuấn, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": 2,
+        "booking_time": "12:30",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 56,
+        "query": "Đặt bàn ngày kia lúc 20:00 cho 4 người, tên Hoa, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": 2,
+        "booking_time": "20:00",
+        "booking_party_size": 4,
+        "cleanup_phone": "0901234567",
+    },
+    # 2 regression cases from Plan 0 (Q15 & Q38)
+    {
+        "id": 57,
+        "query": "Đặt bàn 4 người lúc 7h tối, tên An, 0901234567",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "regression": "Q15",
+    },
+    {
+        "id": 58,
+        "query": "Hủy bàn vừa đặt giúp mình",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "regression": "Q38",
+    },
 ]
 
 def cleanup_test_reservations():
@@ -129,9 +191,11 @@ def run_live_evaluation(live: bool = True) -> int:
     engine = ChatEngine(force_mock_llm=not live)
     is_real_backend = (settings.backend_mode == "real")
     mode_label = "LIVE" if live else "MOCK"
-    print(f"=== KHỞI ĐỘNG EVAL {mode_label} 40 CÂU (BACKEND_MODE={settings.backend_mode}) ===")
+    total_cases = len(GOLDEN_QUESTIONS)
+    print(f"=== KHỞI ĐỘNG EVAL {mode_label} {total_cases} CÂU (BACKEND_MODE={settings.backend_mode}) ===")
 
     results = []
+    cleanup_failures = []
     intent_pass = 0
     booking_cases = 0
     booking_pass = 0
@@ -170,11 +234,27 @@ def run_live_evaluation(live: bool = True) -> int:
         session_id = str(uuid.uuid4())
         t0 = time.time()
         expect_clarify = case.get("expect_clarify", False)
+        effective_query = case["query"]
+
+        # Với case tạo booking thật (creates_real_booking=True):
+        # đi hết flow check_table_availability -> create_booking và BẮT BUỘC dọn booking qua cancel-by-code sau khi chạy
+        if case.get("creates_real_booking"):
+            import datetime
+            target_date = (datetime.date.today() + datetime.timedelta(days=case.get("booking_offset_days", 1))).strftime("%Y-%m-%d")
+            avail = engine.tool_executor.adapter.check_table_availability(
+                target_date,
+                case.get("booking_time", "19:00"),
+                case.get("booking_party_size", 2),
+            )
+            avail_tables = avail.get("available_tables", [])
+            if avail_tables:
+                selected_table_id = avail_tables[0]["table_id"]
+                effective_query = f"{case['query']}, bàn {selected_table_id}"
 
         def execute_question():
-            t_decision = engine._simulate_tool_decision(case["query"])
+            t_decision = engine._simulate_tool_decision(effective_query)
             a_tool = t_decision["name"] if t_decision else None
-            evts = list(engine.process_chat_stream(session_id, case["query"]))
+            evts = list(engine.process_chat_stream(session_id, effective_query))
             return a_tool, evts
 
         # Timeout 120s/câu theo yêu cầu §4
@@ -197,6 +277,29 @@ def run_live_evaluation(live: bool = True) -> int:
         event_names = [e["event"] for e in events]
         text_chunks = [e["data"] for e in events if e["event"] == "text"]
         full_text = "\n".join(text_chunks)
+
+        # BẮT BUỘC dọn dẹp booking thật tạo ra bởi case tạo booking thật (cancel-by-code với đúng SĐT)
+        if case.get("creates_real_booking"):
+            for evt in events:
+                if evt.get("event") == "booking_card":
+                    try:
+                        b_data = json.loads(evt.get("data", "{}"))
+                        b_code = b_data.get("booking_code")
+                        if b_code:
+                            cancel_res = engine.tool_executor.adapter.cancel_booking(
+                                booking_code=b_code,
+                                phone=case.get("cleanup_phone", "0901234567"),
+                            )
+                            if cancel_res.get("status") != "success":
+                                msg = f"Case {case['id']} cleanup FAILED for booking {b_code}: {cancel_res}"
+                                cleanup_failures.append(msg)
+                                print(f"[CLEANUP ERROR] {msg}")
+                            else:
+                                print(f"[CLEANUP] Case {case['id']} đã hủy booking test {b_code} qua cancel-by-code.")
+                    except Exception as ex:
+                        msg = f"Case {case['id']} cleanup EXCEPTION: {ex}"
+                        cleanup_failures.append(msg)
+                        print(f"[CLEANUP ERROR] {msg}")
 
         # 1. Đánh giá Intent & Slots
         if timed_out:
@@ -313,11 +416,15 @@ def run_live_evaluation(live: bool = True) -> int:
             f.write("\n".join(lines) + "\n")
 
     print("\n" + "="*60)
-    print(f"BÁO CÁO EVAL 40 CÂU ({mode_label}):")
+    print(f"BÁO CÁO EVAL {total} CÂU ({mode_label}):")
     print(f"- Intent+Slots: {intent_pass}/{total} ({intent_pct:.1f}%) [Gate >= 90%]")
     print(f"- Booking resolution: {booking_pass}/{booking_cases} ({booking_pct:.1f}%) [Gate >= 85%]")
     print(f"- Bịa bàn / voucher: {hallucinations} [Gate = 0]")
     print(f"- Câu chậm nhất: Câu {slowest_id} ({slowest_latency_ms} ms)")
+    print(f"- Cleanup failures: {len(cleanup_failures)}")
+    if cleanup_failures:
+        for cf in cleanup_failures:
+            print(f"  * {cf}")
     print(f"- GATE CHUNG: {'PASSED' if gate_passed else 'FAILED'}")
     if live:
         print(f"Báo cáo chi tiết đã ghi tại: {report_path}")
