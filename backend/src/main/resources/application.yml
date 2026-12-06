@@ -62,3 +62,8 @@ logging:
     root: INFO
     com.restaurantos: DEBUG
     org.springframework.web.socket: INFO
+
+vietqr:
+  bank-id: ${VIETQR_BANK_ID:MB}
+  account-no: ${VIETQR_ACCOUNT_NO:0000123456789}
+  account-name: ${VIETQR_ACCOUNT_NAME:PHO CO RESTAURANT DEMO}

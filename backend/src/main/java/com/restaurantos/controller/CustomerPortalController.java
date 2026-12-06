@@ -1,13 +1,17 @@
 package com.restaurantos.controller;
 
 import com.restaurantos.common.dto.ApiResponse;
+import com.restaurantos.dto.BillingDtos;
 import com.restaurantos.dto.CartDtos;
 import com.restaurantos.dto.CustomerSupportDtos;
 import com.restaurantos.dto.OrderDtos;
+import com.restaurantos.dto.ReviewDtos;
 import com.restaurantos.dto.TableSessionDtos;
 import com.restaurantos.security.CustomerTableAuthService;
+import com.restaurantos.service.BillingService;
 import com.restaurantos.service.CustomerSupportService;
 import com.restaurantos.service.OrderService;
+import com.restaurantos.service.ReviewService;
 import com.restaurantos.service.TableCartService;
 import com.restaurantos.service.TableSessionService;
 import jakarta.validation.Valid;
@@ -31,6 +35,8 @@ public class CustomerPortalController {
     private final TableCartService tableCartService;
     private final CustomerTableAuthService customerTableAuthService;
     private final CustomerSupportService customerSupportService;
+    private final BillingService billingService;
+    private final ReviewService reviewService;
 
     /**
      * POST /api/v1/customer/orders/items/{itemId}/nudge
@@ -124,6 +130,35 @@ public class CustomerPortalController {
         UUID uuid = parseUuid(tableId, "tableId");
         CustomerSupportDtos.CallStaffResponse response =
                 customerSupportService.callStaff(uuid, tableToken, idempotencyKey, request);
+        return ResponseEntity.ok(ApiResponse.success(response, response.message()));
+    }
+
+    /**
+     * POST /api/v1/customer/orders/{orderId}/request-payment
+     * Khách hàng yêu cầu thanh toán tại bàn (chuyển SERVING -> BILLING, sinh VietQR NAPAS động, báo POS & Waiter).
+     */
+    @PostMapping("/orders/{orderId}/request-payment")
+    public ResponseEntity<ApiResponse<BillingDtos.RequestPaymentResponse>> requestPayment(
+            @PathVariable String orderId,
+            @Valid @RequestBody(required = false) BillingDtos.RequestPaymentRequest request,
+            @RequestHeader(value = "X-Table-Token", required = false) String tableToken,
+            @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey) {
+        UUID uuid = parseUuid(orderId, "orderId");
+        BillingDtos.RequestPaymentResponse response =
+                billingService.requestPayment(uuid, tableToken, idempotencyKey, request);
+        return ResponseEntity.ok(ApiResponse.success(response, response.message()));
+    }
+
+    /**
+     * POST /api/v1/customer/reviews
+     * Khách hàng gửi đánh giá sao & nhận xét sau khi thanh toán (cửa sổ 2h, chống trùng 409, Red Alert tiêu cực).
+     */
+    @PostMapping("/reviews")
+    public ResponseEntity<ApiResponse<ReviewDtos.ReviewResponse>> createReview(
+            @Valid @RequestBody ReviewDtos.CreateReviewRequest request,
+            @RequestHeader(value = "X-Table-Token", required = false) String tableToken,
+            @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey) {
+        ReviewDtos.ReviewResponse response = reviewService.createReview(tableToken, idempotencyKey, request);
         return ResponseEntity.ok(ApiResponse.success(response, response.message()));
     }
 

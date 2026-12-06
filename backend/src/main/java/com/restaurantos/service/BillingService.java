@@ -1,0 +1,592 @@
+package com.restaurantos.service;
+
+import com.restaurantos.config.VietQrProperties;
+import com.restaurantos.dto.BillingDtos.RequestPaymentRequest;
+import com.restaurantos.dto.BillingDtos.RequestPaymentResponse;
+import com.restaurantos.dto.BillingDtos.SettleOrderRequest;
+import com.restaurantos.dto.BillingDtos.SettleOrderResponse;
+import com.restaurantos.dto.TableOrderRealtimeEvent;
+import com.restaurantos.entity.BillEntity;
+import com.restaurantos.entity.OrderEntity;
+import com.restaurantos.entity.OrderItemEntity;
+import com.restaurantos.entity.PaymentEntity;
+import com.restaurantos.entity.TableEntity;
+import com.restaurantos.exception.BusinessException;
+import com.restaurantos.repository.BillRepository;
+import com.restaurantos.repository.OrderItemRepository;
+import com.restaurantos.repository.OrderRepository;
+import com.restaurantos.repository.PaymentRepository;
+import com.restaurantos.repository.TableRepository;
+import com.restaurantos.security.CustomerTableAuthService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Nghiệp vụ Thanh toán khách tại bàn & Thu ngân POS (UC05 - Slice 3):
+ * - requestPayment: Khách yêu cầu thanh toán -> không tạo bills (do bills.cashier_id NOT NULL),
+ *   chuyển bàn sang BILLING, sinh VietQR động chuẩn NAPAS và thông báo POS + Waiter.
+ * - settleOrder: Thu ngân POS xác nhận thu tiền -> ghi DB đúng thứ tự ràng buộc V3
+ *   (Bill UNPAID -> Payment COMPLETED -> Bill PAID) thỏa chk_bills_math_balance và
+ *   trg_verify_bill_payment_on_paid, đổi order PAID, đóng table_sessions nếu hết đơn mở,
+ *   chuyển bàn CLEANING và phát ORDER_PAID tới /topic/table/{tableId}/orders.
+ */
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class BillingService {
+
+    private static final Set<String> ALLOWED_PAYMENT_METHODS = Set.of("VIETQR", "CASH", "POS_CARD");
+    private static final List<String> OPEN_ORDER_STATUSES = List.of("PLACED", "CONFIRMED", "SERVED");
+
+    private final OrderRepository orderRepository;
+    private final OrderItemRepository orderItemRepository;
+    private final TableRepository tableRepository;
+    private final BillRepository billRepository;
+    private final PaymentRepository paymentRepository;
+    private final CustomerTableAuthService customerTableAuthService;
+    private final VietQrProperties vietQrProperties;
+    private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
+    private final ObjectProvider<TableSessionService> tableSessionServiceProvider;
+
+    /**
+     * POST /api/v1/customer/orders/{orderId}/request-payment
+     */
+    @Transactional
+    public RequestPaymentResponse requestPayment(
+            UUID orderId,
+            String tableToken,
+            String headerIdempotencyKey,
+            RequestPaymentRequest request
+    ) {
+        String normalizedKey = resolveIdempotencyKey(
+                headerIdempotencyKey,
+                request != null ? request.idempotencyKey() : null
+        );
+        String paymentMethod = normalizePaymentMethod(
+                request != null && request.paymentMethod() != null ? request.paymentMethod() : "VIETQR"
+        );
+
+        OrderEntity order = orderRepository.findByIdForUpdate(orderId)
+                .or(() -> orderRepository.findById(orderId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Không tìm thấy đơn hàng: " + orderId));
+
+        customerTableAuthService.verifyCanViewOrder(order.getTableId(), tableToken, null);
+
+        String orderStatus = order.getStatus() != null ? order.getStatus().trim().toUpperCase(Locale.ROOT) : "";
+        if ("COMPLETED".equals(orderStatus) || "PAID".equals(orderStatus)) {
+            throw BusinessException.conflict(
+                    "ORDER_ALREADY_PAID",
+                    "Đơn hàng này đã được thanh toán hoàn tất."
+            );
+        }
+        if ("CANCELLED".equals(orderStatus)) {
+            throw BusinessException.conflict(
+                    "ORDER_CANCELLED",
+                    "Đơn hàng đã bị hủy, không thể yêu cầu thanh toán."
+            );
+        }
+
+        TableEntity table = tableRepository.findByIdForUpdate(order.getTableId())
+                .or(() -> tableRepository.findById(order.getTableId()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bàn của đơn hàng"));
+
+        Instant now = Instant.now();
+        long subtotal = resolveCanonicalSubtotal(order);
+        if (!Long.valueOf(subtotal).equals(order.getTotalAmount())) {
+            order.setTotalAmount(subtotal);
+            order.setUpdatedAt(now);
+            orderRepository.save(order);
+        }
+
+        long discountAmount = 0L;
+        long taxAmount = 0L;
+        long serviceCharge = 0L;
+        long finalAmount = (subtotal - discountAmount) + taxAmount + serviceCharge;
+
+        boolean statusChangedToBilling = false;
+        if (!"BILLING".equalsIgnoreCase(table.getStatus())) {
+            table.setStatus("BILLING");
+            table.setUpdatedAt(now);
+            tableRepository.save(table);
+            statusChangedToBilling = true;
+        }
+
+        String tableNumber = table.getTableNumber() != null ? table.getTableNumber() : "Bàn";
+        String orderCode = order.getOrderCode() != null ? order.getOrderCode() : order.getId().toString().substring(0, 8).toUpperCase(Locale.ROOT);
+        String transferContent = buildTransferContent(tableNumber, orderCode);
+
+        String bankId = safeTrim(vietQrProperties.getBankId(), "MB");
+        String accountNo = safeTrim(vietQrProperties.getAccountNo(), "0000123456789");
+        String accountName = safeTrim(vietQrProperties.getAccountName(), "PHO CO RESTAURANT DEMO");
+
+        String vietQrUrl = ("VIETQR".equals(paymentMethod) && finalAmount > 0)
+                ? buildVietQrUrl(bankId, accountNo, accountName, finalAmount, transferContent)
+                : null;
+
+        // Broadcast realtime tới POS và Waiter sau khi commit
+        Map<String, Object> posPayload = new LinkedHashMap<>();
+        posPayload.put("eventType", "CUSTOMER_REQUEST_PAYMENT");
+        posPayload.put("type", statusChangedToBilling ? "TABLE_STATUS_CHANGED" : "CUSTOMER_REQUEST_PAYMENT");
+        posPayload.put("tableId", table.getId());
+        posPayload.put("tableNumber", tableNumber);
+        posPayload.put("orderId", order.getId());
+        posPayload.put("orderCode", orderCode);
+        posPayload.put("status", "BILLING");
+        posPayload.put("tableStatus", "BILLING");
+        posPayload.put("paymentMethod", paymentMethod);
+        posPayload.put("finalAmount", finalAmount);
+        posPayload.put("idempotencyKey", normalizedKey);
+        posPayload.put("timestamp", now);
+        publishRealtimeEventAfterCommit(TableService.POS_TABLES_TOPIC, posPayload);
+
+        Map<String, Object> waiterPayload = new LinkedHashMap<>();
+        waiterPayload.put("action", "CUSTOMER_REQUEST_PAYMENT");
+        waiterPayload.put("type", "CUSTOMER_REQUEST_PAYMENT");
+        waiterPayload.put("tableId", table.getId().toString());
+        waiterPayload.put("tableNumber", tableNumber);
+        waiterPayload.put("orderId", order.getId().toString());
+        waiterPayload.put("orderCode", orderCode);
+        waiterPayload.put("paymentMethod", paymentMethod);
+        waiterPayload.put("finalAmount", finalAmount);
+        waiterPayload.put("message", tableNumber + " yêu cầu thanh toán (" + paymentMethod + ") - " + finalAmount + " VND");
+        waiterPayload.put("timestamp", now.toString());
+        publishRealtimeEventAfterCommit(CustomerSupportService.WAITER_ALERTS_TOPIC, waiterPayload);
+
+        return new RequestPaymentResponse(
+                order.getId(),
+                orderCode,
+                table.getId(),
+                tableNumber,
+                "BILLING",
+                paymentMethod,
+                subtotal,
+                discountAmount,
+                taxAmount,
+                serviceCharge,
+                finalAmount,
+                vietQrUrl,
+                bankId,
+                accountNo,
+                accountName,
+                transferContent,
+                "Đã gửi yêu cầu thanh toán tới quầy Thu ngân."
+        );
+    }
+
+    /**
+     * POST /api/v1/pos/orders/{orderId}/settle
+     */
+    @Transactional
+    public SettleOrderResponse settleOrder(
+            UUID orderId,
+            UUID cashierId,
+            String headerIdempotencyKey,
+            SettleOrderRequest request
+    ) {
+        if (cashierId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Yêu cầu tài khoản Thu ngân hợp lệ để chốt hóa đơn.");
+        }
+
+        String normalizedKey = resolveIdempotencyKey(
+                headerIdempotencyKey,
+                request != null ? request.idempotencyKey() : null
+        );
+        String paymentMethod = normalizePaymentMethod(
+                request != null ? request.paymentMethod() : null
+        );
+
+        // 1. Idempotency replay check trước khi ghi DB
+        var existingPaymentOpt = paymentRepository.findByIdempotencyKey(normalizedKey);
+        if (existingPaymentOpt.isPresent()) {
+            return buildReplaySettleResponse(orderId, existingPaymentOpt.get());
+        }
+
+        // 2. Khóa bi quan Order & Table để chống chốt bill trùng đồng thời
+        OrderEntity order = orderRepository.findByIdForUpdate(orderId)
+                .or(() -> orderRepository.findById(orderId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Không tìm thấy đơn hàng: " + orderId));
+
+        // Kiểm tra lại idempotency sau khi giữ khóa order
+        var existingAfterLock = paymentRepository.findByIdempotencyKey(normalizedKey);
+        if (existingAfterLock.isPresent()) {
+            return buildReplaySettleResponse(orderId, existingAfterLock.get());
+        }
+
+        if ("COMPLETED".equalsIgnoreCase(order.getStatus()) || "PAID".equalsIgnoreCase(order.getStatus())) {
+            throw BusinessException.conflict(
+                    "ORDER_ALREADY_PAID",
+                    "Đơn hàng này đã được thanh toán hoàn tất trước đó."
+            );
+        }
+        if ("CANCELLED".equalsIgnoreCase(order.getStatus())) {
+            throw BusinessException.conflict(
+                    "ORDER_CANCELLED",
+                    "Đơn hàng đã bị hủy, không thể chốt thanh toán."
+            );
+        }
+
+        TableEntity table = tableRepository.findByIdForUpdate(order.getTableId())
+                .or(() -> tableRepository.findById(order.getTableId()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bàn của đơn hàng"));
+
+        Instant now = Instant.now();
+
+        // 3. Công thức tiền tệ nguyên VND khớp tuyệt đối chk_bills_math_balance (V3)
+        long subtotal = resolveCanonicalSubtotal(order);
+        long discountAmount = (request != null && request.discountAmount() != null) ? request.discountAmount() : 0L;
+        if (discountAmount < 0 || discountAmount > subtotal) {
+            throw BusinessException.badRequest(
+                    "INVALID_DISCOUNT_AMOUNT",
+                    "Số tiền giảm giá phải nằm trong khoảng từ 0 đến " + subtotal + " VND."
+            );
+        }
+        long taxAmount = 0L;
+        long serviceCharge = 0L;
+        long finalAmount = (subtotal - discountAmount) + taxAmount + serviceCharge;
+
+        long tenderedAmount;
+        long changeAmount;
+        if ("CASH".equals(paymentMethod) && request != null && request.tenderedAmount() != null) {
+            if (request.tenderedAmount() < finalAmount) {
+                throw BusinessException.badRequest(
+                        "INSUFFICIENT_TENDERED_AMOUNT",
+                        "Tiền khách đưa (" + request.tenderedAmount() + " VND) nhỏ hơn tổng cần thanh toán (" + finalAmount + " VND)."
+                );
+            }
+            tenderedAmount = request.tenderedAmount();
+            changeAmount = tenderedAmount - finalAmount;
+        } else {
+            tenderedAmount = finalAmount;
+            changeAmount = 0L;
+        }
+
+        String billCode = generateBillCode(now);
+        String orderCode = order.getOrderCode() != null ? order.getOrderCode() : order.getId().toString().substring(0, 8).toUpperCase(Locale.ROOT);
+        String tableNumber = table.getTableNumber() != null ? table.getTableNumber() : "Bàn";
+
+        // 4. Thứ tự ghi DB bắt buộc theo V3 (chk_bills_math_balance + trg_verify_bill_payment_on_paid):
+        //    (1) Insert Bill(UNPAID) -> saveAndFlush
+        //    (2) Insert Payment(COMPLETED, amount = finalAmount) -> saveAndFlush
+        //    (3) Update Bill(PAID, paidAt = now) -> saveAndFlush
+        BillEntity bill;
+        PaymentEntity payment;
+        try {
+            bill = BillEntity.builder()
+                    .id(UUID.randomUUID())
+                    .orderId(order.getId())
+                    .billCode(billCode)
+                    .subtotal(subtotal)
+                    .discountAmount(discountAmount)
+                    .discountReason(request != null ? trimToNull(request.discountReason()) : null)
+                    .taxAmount(taxAmount)
+                    .serviceCharge(serviceCharge)
+                    .finalAmount(finalAmount)
+                    .status("UNPAID")
+                    .cashierId(cashierId)
+                    .createdAt(now)
+                    .updatedAt(now)
+                    .build();
+            bill = billRepository.saveAndFlush(bill);
+
+            payment = PaymentEntity.builder()
+                    .id(UUID.randomUUID())
+                    .billId(bill.getId())
+                    .paymentMethod(paymentMethod)
+                    .amount(finalAmount)
+                    .tenderedAmount(tenderedAmount)
+                    .changeAmount(changeAmount)
+                    .idempotencyKey(normalizedKey)
+                    .transactionCode(request != null ? trimToNull(request.transactionCode()) : null)
+                    .status("COMPLETED")
+                    .createdAt(now)
+                    .build();
+            payment = paymentRepository.saveAndFlush(payment);
+
+            bill.setStatus("PAID");
+            bill.setPaidAt(now);
+            bill.setUpdatedAt(now);
+            bill = billRepository.saveAndFlush(bill);
+        } catch (DataIntegrityViolationException ex) {
+            log.warn("Xung đột ràng buộc duy nhất khi chốt bill cho đơn {} (idempotencyKey={}): {}",
+                    orderId, normalizedKey, ex.getMessage());
+            throw BusinessException.conflict(
+                    "SETTLEMENT_IDEMPOTENCY_CONFLICT",
+                    "Giao dịch thanh toán đang được xử lý hoặc idempotencyKey đã được sử dụng."
+            );
+        }
+
+        // 5. Cập nhật Order COMPLETED (khớp chk_orders_status V3) + closedAt
+        order.setStatus("COMPLETED");
+        order.setClosedAt(now);
+        order.setTotalAmount(finalAmount);
+        order.setUpdatedAt(now);
+        orderRepository.save(order);
+
+        // 6. Chỉ đóng table_sessions và chuyển bàn sang CLEANING khi bàn không còn đơn mở nào khác
+        List<OrderEntity> remainingOpenOrders = orderRepository
+                .findByTableIdAndStatusIn(table.getId(), OPEN_ORDER_STATUSES).stream()
+                .filter(o -> !order.getId().equals(o.getId()))
+                .toList();
+
+        if (remainingOpenOrders.isEmpty()) {
+            TableSessionService sessionService = tableSessionServiceProvider != null
+                    ? tableSessionServiceProvider.getIfAvailable()
+                    : null;
+            if (sessionService != null) {
+                sessionService.closeSession(table.getId());
+            }
+            table.setStatus("CLEANING");
+            table.setUpdatedAt(now);
+            tableRepository.save(table);
+        }
+
+        // 7. Broadcast ORDER_PAID tới bàn khách và POS sau khi commit
+        TableOrderRealtimeEvent paidEvent = TableOrderRealtimeEvent.orderPaid(
+                table.getId(),
+                order.getId(),
+                orderCode,
+                bill.getBillCode(),
+                finalAmount,
+                paymentMethod,
+                now
+        );
+        publishRealtimeEventAfterCommit(TableOrderRealtimeEvent.topicForTable(table.getId()), paidEvent);
+
+        Map<String, Object> posPaidPayload = new LinkedHashMap<>();
+        posPaidPayload.put("eventType", "ORDER_PAID");
+        posPaidPayload.put("type", "ORDER_PAID");
+        posPaidPayload.put("tableId", table.getId());
+        posPaidPayload.put("tableNumber", tableNumber);
+        posPaidPayload.put("orderId", order.getId());
+        posPaidPayload.put("orderCode", orderCode);
+        posPaidPayload.put("billId", bill.getId());
+        posPaidPayload.put("billCode", bill.getBillCode());
+        posPaidPayload.put("finalAmount", finalAmount);
+        posPaidPayload.put("paymentMethod", paymentMethod);
+        posPaidPayload.put("status", table.getStatus());
+        posPaidPayload.put("tableStatus", table.getStatus());
+        posPaidPayload.put("timestamp", now);
+        publishRealtimeEventAfterCommit(TableService.POS_TABLES_TOPIC, posPaidPayload);
+
+        return new SettleOrderResponse(
+                bill.getId(),
+                bill.getBillCode(),
+                payment.getId(),
+                order.getId(),
+                orderCode,
+                table.getId(),
+                tableNumber,
+                table.getStatus(),
+                paymentMethod,
+                bill.getSubtotal(),
+                bill.getDiscountAmount(),
+                bill.getTaxAmount(),
+                bill.getServiceCharge(),
+                bill.getFinalAmount(),
+                payment.getTenderedAmount(),
+                payment.getChangeAmount(),
+                bill.getPaidAt(),
+                "Xác nhận thanh toán hoàn tất."
+        );
+    }
+
+    // ─── Helpers ──────────────────────────────────────────────────────────────
+
+    private SettleOrderResponse buildReplaySettleResponse(UUID requestedOrderId, PaymentEntity existingPayment) {
+        BillEntity existingBill = billRepository.findById(existingPayment.getBillId())
+                .orElseThrow(() -> BusinessException.conflict(
+                        "IDEMPOTENCY_KEY_REUSED",
+                        "Idempotency key này đã được sử dụng cho một giao dịch thanh toán khác."
+                ));
+        if (!requestedOrderId.equals(existingBill.getOrderId())) {
+            throw BusinessException.conflict(
+                    "IDEMPOTENCY_KEY_REUSED",
+                    "Idempotency key này đã được sử dụng cho một đơn hàng khác."
+            );
+        }
+        OrderEntity order = orderRepository.findById(existingBill.getOrderId()).orElse(null);
+        TableEntity table = order != null ? tableRepository.findById(order.getTableId()).orElse(null) : null;
+        return new SettleOrderResponse(
+                existingBill.getId(),
+                existingBill.getBillCode(),
+                existingPayment.getId(),
+                existingBill.getOrderId(),
+                order != null ? order.getOrderCode() : null,
+                table != null ? table.getId() : (order != null ? order.getTableId() : null),
+                table != null ? table.getTableNumber() : "Bàn",
+                table != null ? table.getStatus() : "CLEANING",
+                existingPayment.getPaymentMethod(),
+                existingBill.getSubtotal(),
+                existingBill.getDiscountAmount(),
+                existingBill.getTaxAmount(),
+                existingBill.getServiceCharge(),
+                existingBill.getFinalAmount(),
+                existingPayment.getTenderedAmount(),
+                existingPayment.getChangeAmount(),
+                existingBill.getPaidAt(),
+                "Giao dịch thanh toán đã được xác nhận trước đó."
+        );
+    }
+
+    private long resolveCanonicalSubtotal(OrderEntity order) {
+        List<OrderItemEntity> items = orderItemRepository.findByOrderId(order.getId());
+        if (items == null || items.isEmpty()) {
+            return order.getTotalAmount() != null ? Math.max(0L, order.getTotalAmount()) : 0L;
+        }
+        return items.stream()
+                .filter(i -> !"REJECTED".equalsIgnoreCase(i.getStatus()))
+                .mapToLong(i -> (i.getUnitPrice() != null ? i.getUnitPrice() : 0L)
+                        * (i.getQuantity() != null ? i.getQuantity() : 0))
+                .sum();
+    }
+
+    private String normalizePaymentMethod(String rawMethod) {
+        if (rawMethod == null || rawMethod.isBlank()) {
+            throw BusinessException.badRequest(
+                    "INVALID_PAYMENT_METHOD",
+                    "Bắt buộc chọn phương thức thanh toán hợp lệ (VIETQR, CASH hoặc POS_CARD)."
+            );
+        }
+        String normalized = rawMethod.trim().toUpperCase(Locale.ROOT);
+        if ("POS".equals(normalized) || "CARD".equals(normalized)) {
+            normalized = "POS_CARD";
+        }
+        if (!ALLOWED_PAYMENT_METHODS.contains(normalized)) {
+            throw BusinessException.badRequest(
+                    "INVALID_PAYMENT_METHOD",
+                    "Phương thức thanh toán không hợp lệ: " + rawMethod + ". Hỗ trợ: VIETQR, CASH, POS_CARD."
+            );
+        }
+        return normalized;
+    }
+
+    private String resolveIdempotencyKey(String headerKey, String bodyKey) {
+        String h = headerKey != null && !headerKey.isBlank() ? headerKey.trim() : null;
+        String b = bodyKey != null && !bodyKey.isBlank() ? bodyKey.trim() : null;
+        if (h == null && b == null) {
+            throw BusinessException.badRequest(
+                    "MISSING_IDEMPOTENCY_KEY",
+                    "Bắt buộc cung cấp UUID idempotencyKey khi thực hiện thao tác thanh toán."
+            );
+        }
+        if (h != null && b != null && !h.equals(b)) {
+            throw BusinessException.badRequest(
+                    "IDEMPOTENCY_KEY_MISMATCH",
+                    "X-Idempotency-Key trên header không khớp với idempotencyKey trong body."
+            );
+        }
+        String resolved = h != null ? h : b;
+        if (resolved.length() > 100) {
+            throw BusinessException.badRequest(
+                    "INVALID_IDEMPOTENCY_KEY",
+                    "idempotencyKey không vượt quá 100 ký tự."
+            );
+        }
+        return resolved;
+    }
+
+    private String buildTransferContent(String tableNumber, String orderCode) {
+        String asciiTable = stripDiacritics(tableNumber)
+                .toUpperCase(Locale.ROOT)
+                .replaceAll("[^A-Z0-9]", "");
+        if (asciiTable.isBlank()) {
+            asciiTable = "BAN";
+        }
+        String asciiOrder = stripDiacritics(orderCode)
+                .toUpperCase(Locale.ROOT)
+                .replaceAll("[^A-Z0-9-]", "");
+        String combined = (asciiTable + " " + asciiOrder).trim();
+        return combined.length() > 50 ? combined.substring(0, 50) : combined;
+    }
+
+    private String buildVietQrUrl(
+            String bankId,
+            String accountNo,
+            String accountName,
+            long amountVnd,
+            String transferContent
+    ) {
+        String encodedInfo = urlEncodeQueryValue(transferContent);
+        String encodedName = urlEncodeQueryValue(accountName);
+        return "https://img.vietqr.io/image/" + bankId + "-" + accountNo
+                + "-compact2.png?amount=" + amountVnd
+                + "&addInfo=" + encodedInfo
+                + "&accountName=" + encodedName;
+    }
+
+    private String urlEncodeQueryValue(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    private String stripDiacritics(String input) {
+        if (input == null) {
+            return "";
+        }
+        String normalized = Normalizer.normalize(input, Normalizer.Form.NFD)
+                .replaceAll("\\p{InCombiningDiacriticalMarks}+", "")
+                .replace('đ', 'd')
+                .replace('Đ', 'D');
+        return normalized;
+    }
+
+    private String generateBillCode(Instant now) {
+        String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase(Locale.ROOT);
+        return "BILL-" + now.toEpochMilli() + "-" + suffix;
+    }
+
+    private String safeTrim(String value, String fallback) {
+        return (value != null && !value.isBlank()) ? value.trim() : fallback;
+    }
+
+    private String trimToNull(String value) {
+        return (value != null && !value.isBlank()) ? value.trim() : null;
+    }
+
+    private void publishRealtimeEventAfterCommit(String topic, Object payload) {
+        SimpMessagingTemplate template = messagingTemplateProvider != null
+                ? messagingTemplateProvider.getIfAvailable()
+                : null;
+        if (template == null) {
+            return;
+        }
+        Runnable sendAction = () -> {
+            try {
+                template.convertAndSend(topic, payload);
+            } catch (Exception ex) {
+                log.warn("Không thể gửi STOMP event tới {}: {}", topic, ex.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    sendAction.run();
+                }
+            });
+        } else {
+            sendAction.run();
+        }
+    }
+}
