@@ -543,6 +543,40 @@ describe('AiChatWidget & AI Client Tests', () => {
       }
     });
 
+    it('falls back to mock with trailing blank line notice when live returns HTTP 503', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue({
+          ok: false,
+          status: 503,
+        })
+      );
+
+      const events: ChatStreamEvent[] = [];
+      const onError = vi.fn();
+      const onDone = vi.fn();
+
+      await liveAiChatService.sendMessage({
+        sessionId: `fallback-503-${Date.now()}`,
+        message: 'Voucher hôm nay',
+        onEvent: (e) => events.push(e),
+        onError,
+        onDone,
+      });
+
+      expect(onError).not.toHaveBeenCalled();
+      expect(onDone).toHaveBeenCalledTimes(1);
+      expect(events[0]).toEqual({ type: 'text', text: LIVE_FALLBACK_NOTICE });
+      if (events[0] && events[0].type === 'text') {
+        expect(events[0].text.endsWith('\n\n')).toBe(true);
+      }
+      const voucherCard = events.find((e) => e.type === 'voucher_card');
+      expect(voucherCard).toBeDefined();
+      if (voucherCard && voucherCard.type === 'voucher_card') {
+        expect(voucherCard.voucher.isSample).toBe(true);
+      }
+    });
+
     it('aborts hanging live fetch after 30s timeout and falls back to mock', async () => {
       vi.useFakeTimers();
 

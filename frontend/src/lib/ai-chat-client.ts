@@ -198,7 +198,7 @@ export function getOrCreateSessionId(): string {
 export const LIVE_FIRST_TOKEN_TIMEOUT_MS = 30_000;
 
 export const LIVE_FALLBACK_NOTICE =
-  'Dạ AI trực tuyến tạm bận, em trả lời tạm bằng bản demo ạ — đặt bàn/voucher trong bản demo chỉ là mẫu, chưa phải đặt thật.';
+  'Dạ AI trực tuyến tạm bận, em trả lời tạm bằng bản demo ạ — đặt bàn/voucher trong bản demo chỉ là mẫu, chưa phải đặt thật.\n\n';
 
 /**
  * Client kết nối SSE Live (có timeout token đầu 30s + fallback mock khi chưa nhận event nào)
