@@ -1,6 +1,13 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { useCartStore } from '@/stores/useCartStore';
+import {
+  customerMenuService,
+  extractCooldownSecondsFromError,
+  isUuid,
+} from '@/services/customerMenuService';
+import { generateIdempotencyKey } from '@/lib/utils';
 import {
   STAFF_QUICK_REQUESTS,
   triggerHaptic,
@@ -18,22 +25,34 @@ import {
   Zap,
   X,
   FileEdit,
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
 
 export interface CallStaffSheetProps {
   isOpen: boolean;
   tableNumber: string;
+  tableId?: string | null;
   onClose: () => void;
 }
 
 export function CallStaffSheet({
   isOpen,
   tableNumber,
+  tableId,
   onClose,
 }: CallStaffSheetProps) {
+  const storeTableId = useCartStore((s) => s.tableId);
+  const effectiveTableId = tableId ?? storeTableId;
+
   const [selectedRequests, setSelectedRequests] = useState<string[]>([]);
   const [customNote, setCustomNote] = useState('');
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [cooldownLeft, setCooldownLeft] = useState(0);
+  const [submittedSummary, setSubmittedSummary] = useState<string | null>(null);
+  const pendingIdempotencyKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -46,10 +65,26 @@ export function CallStaffSheet({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    if (cooldownLeft <= 0) return;
+    const timer = setInterval(() => {
+      setCooldownLeft((prev) => {
+        if (prev <= 1) {
+          setErrorMessage(null);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldownLeft]);
+
   if (!isOpen) return null;
 
   const toggleRequest = (requestText: string) => {
     triggerHaptic(15);
+    pendingIdempotencyKeyRef.current = null;
+    setErrorMessage(null);
     setSelectedRequests((prev) =>
       prev.includes(requestText)
         ? prev.filter((r) => r !== requestText)
@@ -57,18 +92,80 @@ export function CallStaffSheet({
     );
   };
 
-  const handleSendRequest = () => {
+  const handleSendRequest = async () => {
+    if (isSubmitting || cooldownLeft > 0) return;
     triggerHaptic(25);
-    setIsSubmitted(true);
+    setErrorMessage(null);
+
+    if (!effectiveTableId || !isUuid(effectiveTableId)) {
+      setErrorMessage(
+        'Vui lòng quét mã QR tại bàn ăn để hệ thống xác định vị trí phục vụ.'
+      );
+      return;
+    }
+
+    const idempotencyKey =
+      pendingIdempotencyKeyRef.current || generateIdempotencyKey();
+    pendingIdempotencyKeyRef.current = idempotencyKey;
+
+    setIsSubmitting(true);
+    try {
+      const response = await customerMenuService.callStaff(
+        effectiveTableId,
+        {
+          tags: selectedRequests,
+          note: customNote.trim() || null,
+        },
+        idempotencyKey
+      );
+      pendingIdempotencyKeyRef.current = null;
+      setSubmittedSummary(response.summary || null);
+      setIsSubmitted(true);
+    } catch (err: unknown) {
+      const apiErr = err as { status?: number; message?: string };
+      if (apiErr.status === 429) {
+        pendingIdempotencyKeyRef.current = null;
+        const seconds = extractCooldownSecondsFromError(err, 60);
+        setCooldownLeft(seconds);
+        setErrorMessage(
+          apiErr.message ||
+            `Yêu cầu vừa được gửi. Vui lòng đợi ${seconds} giây trước khi gửi lại.`
+        );
+      } else if (
+        typeof apiErr.status === 'number' &&
+        apiErr.status >= 400 &&
+        apiErr.status < 500
+      ) {
+        pendingIdempotencyKeyRef.current = null;
+        setErrorMessage(
+          apiErr.message ||
+            'Không thể gửi yêu cầu hỗ trợ lúc này. Vui lòng quét lại mã QR bàn.'
+        );
+      } else {
+        // Lỗi mạng / 5xx: giữ nguyên idempotencyKey để khách bấm thử lại không bị nhân đôi
+        setErrorMessage(
+          apiErr.message && apiErr.message !== 'Failed to fetch'
+            ? apiErr.message
+            : 'Kết nối mạng chập chờn. Vui lòng bấm gửi lại.'
+        );
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleSendAnotherRequest = () => {
+    pendingIdempotencyKeyRef.current = null;
     setSelectedRequests([]);
     setCustomNote('');
+    setSubmittedSummary(null);
+    setErrorMessage(null);
     setIsSubmitted(false);
   };
 
   const handleDismissAll = () => {
+    setSubmittedSummary(null);
+    setErrorMessage(null);
     setIsSubmitted(false);
     onClose();
   };
@@ -212,11 +309,31 @@ export function CallStaffSheet({
               id="custom-staff-note"
               rows={2}
               value={customNote}
-              onChange={(e) => setCustomNote(e.target.value)}
+              onChange={(e) => {
+                pendingIdempotencyKeyRef.current = null;
+                setCustomNote(e.target.value);
+              }}
               placeholder="Ví dụ: Xin thêm 1 ghế trẻ em, nước canh bớt ngọt..."
               className="w-full resize-none rounded-lg bg-[#fbf2f0] p-2.5 text-xs text-[#1e1b1a] placeholder:text-[#89726a] focus:outline-none focus:ring-1 focus:ring-[#9a401c]"
             />
           </div>
+
+          {errorMessage ? (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-semibold text-amber-900"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <div className="min-w-0 flex-1 leading-snug">
+                <p>{errorMessage}</p>
+                {cooldownLeft > 0 ? (
+                  <p className="ops-nums mt-0.5 text-[11px] font-bold text-[#9a401c]">
+                    Có thể gửi lại sau: {cooldownLeft} giây
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
           {/* 60-second SLA Assurance */}
           <div className="flex items-center gap-3 rounded-xl bg-[#fbf2f0] p-3 border border-[#dcc1b8]/40">
@@ -236,11 +353,28 @@ export function CallStaffSheet({
           {/* Primary Submit CTA */}
           <button
             type="button"
+            disabled={isSubmitting || cooldownLeft > 0}
             onClick={handleSendRequest}
-            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#9a401c] py-3.5 text-sm font-bold text-white shadow-md hover:bg-[#ba5831] active:scale-[0.98] transition-all"
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#9a401c] py-3.5 text-sm font-bold text-white shadow-md hover:bg-[#ba5831] active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed transition-all"
           >
-            <BellRing className="h-4 w-4" />
-            <span>Gửi Yêu Cầu Hỗ Trợ</span>
+            {isSubmitting ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Đang gửi yêu cầu...</span>
+              </>
+            ) : cooldownLeft > 0 ? (
+              <>
+                <Clock className="h-4 w-4" />
+                <span className="ops-nums">
+                  Đợi {cooldownLeft}s để gửi yêu cầu mới
+                </span>
+              </>
+            ) : (
+              <>
+                <BellRing className="h-4 w-4" />
+                <span>Gửi Yêu Cầu Hỗ Trợ</span>
+              </>
+            )}
           </button>
 
           {/* Direct Support Strip */}
@@ -288,7 +422,7 @@ export function CallStaffSheet({
                   <span>Thời gian ước tính: ~45 giây</span>
                 </div>
                 <p className="mt-1 text-xs text-[#56423c] line-clamp-2">
-                  Nội dung: {summaryText}
+                  Nội dung: {submittedSummary || summaryText}
                 </p>
               </div>
 

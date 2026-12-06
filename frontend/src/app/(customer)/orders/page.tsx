@@ -4,7 +4,11 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCartStore } from '@/stores/useCartStore';
 import { useTableSessionGuard } from '@/lib/useTableSessionGuard';
-import { customerMenuService } from '@/services/customerMenuService';
+import { createTableStompClient } from '@/lib/stomp';
+import {
+  customerMenuService,
+  type TableOrderRealtimeEvent,
+} from '@/services/customerMenuService';
 import { formatVND, generateIdempotencyKey } from '@/lib/utils';
 import {
   FALLBACK_DISH_IMAGE,
@@ -60,6 +64,7 @@ export default function CustomerOrdersTrackingPage() {
     placedBatches,
     connectSharedCart,
     syncOrder,
+    applyRealtimeOrderItemStatus,
     recordItemNudge,
     registerDishImages,
     clearPlacedBatches,
@@ -176,7 +181,85 @@ export default function CustomerOrdersTrackingPage() {
     fetchOrderDetails,
   ]);
 
-  // Smart Polling (AC-06 & Rule 04: Chu kỳ 15s, tự ngắt khi 100% SERVED, tạm dừng khi ẩn tab)
+  // Slice 1 (UC04): Lắng nghe STOMP /topic/table/{tableId}/orders cập nhật trạng thái món <50ms + Reconnect REST Sync
+  useEffect(() => {
+    if (!isClientMounted || !tableId || !tableToken || !activeOrderId) return;
+
+    let isSubscribed = true;
+    let orderSub: { unsubscribe: () => void } | null = null;
+    const client = createTableStompClient(tableToken);
+
+    client.onConnect = async () => {
+      if (!isSubscribed) {
+        client.deactivate();
+        return;
+      }
+      // Luật thép Reconnect REST Sync (Rule 03): kéo snapshot mới nhất trước khi xử lý frame tiếp theo
+      await fetchOrderDetails();
+      if (!isSubscribed) return;
+
+      orderSub?.unsubscribe();
+      orderSub = client.subscribe(
+        `/topic/table/${tableId}/orders`,
+        (message) => {
+          if (!isSubscribed) return;
+          try {
+            const payload = JSON.parse(message.body) as TableOrderRealtimeEvent;
+            if (payload?.type === 'ORDER_ITEM_STATUS_UPDATED') {
+              const outcome = applyRealtimeOrderItemStatus(payload);
+              if (!outcome.found && payload.itemId) {
+                fetchOrderDetails();
+                return;
+              }
+              if (
+                outcome.changed &&
+                (outcome.status === 'READY' || outcome.status === 'SERVED')
+              ) {
+                triggerHaptic(35);
+              }
+            }
+          } catch {
+            // Bỏ qua frame STOMP không hợp lệ
+          }
+        }
+      );
+    };
+
+    const handleStompVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        if (client.active) {
+          client.deactivate();
+        }
+      } else if (document.visibilityState === 'visible') {
+        fetchOrderDetails();
+        if (!client.active) {
+          client.activate();
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleStompVisibility);
+    client.activate();
+
+    return () => {
+      isSubscribed = false;
+      document.removeEventListener('visibilitychange', handleStompVisibility);
+      orderSub?.unsubscribe();
+      orderSub = null;
+      if (client.active) {
+        client.deactivate();
+      }
+    };
+  }, [
+    isClientMounted,
+    tableId,
+    tableToken,
+    activeOrderId,
+    fetchOrderDetails,
+    applyRealtimeOrderItemStatus,
+  ]);
+
+  // Smart Polling fallback (AC-06 & Rule 04: Chu kỳ 15s, tự ngắt khi 100% SERVED, tạm dừng khi ẩn tab)
   useEffect(() => {
     if (!activeOrderId || isAllServed) return;
 
@@ -486,7 +569,13 @@ export default function CustomerOrdersTrackingPage() {
                             {item.description}
                           </p>
                           <div className="mt-2 flex items-center justify-between gap-2">
-                            <span className="ops-nums font-display text-sm font-extrabold text-[#9a401c]">
+                            <span
+                              className={`ops-nums font-display text-sm font-extrabold ${
+                                item.status === 'REJECTED'
+                                  ? 'line-through text-[#89726a]'
+                                  : 'text-[#9a401c]'
+                              }`}
+                            >
                               {formatVND(item.unitPrice * item.quantity)}
                             </span>
 
