@@ -1,4 +1,5 @@
 import argparse
+import datetime
 import os
 import sys
 import time
@@ -73,7 +74,21 @@ GOLDEN_QUESTIONS = [
     {"id": 37, "query": "Gọi quản lý giúp mình", "category": "handover", "expected_tool": None},
 
     # Nhóm 10: Đổi / Hủy & Giờ mở cửa (38–40)
-    {"id": 38, "query": "Hủy bàn vừa đặt giúp mình", "category": "cancel", "expected_tool": "cancel_booking"},
+    {
+        "id": 38,
+        "turns": [
+            "Đặt bàn ngày kia lúc 19:00 cho 2 người, tên Minh, SĐT 0901234567",
+            "Hủy bàn vừa đặt giúp mình",
+        ],
+        "query": "Hủy bàn vừa đặt giúp mình",
+        "category": "cancel",
+        "expected_tool": "cancel_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": 2,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
     {"id": 39, "query": "Đổi bàn tối nay sang 8h được không?", "category": "clarify", "expected_tool": None, "expect_clarify": True},
     {"id": 40, "query": "Quán mở cửa mấy giờ cuối tuần?", "category": "info", "expected_tool": None},
     # 12 cases from manual live test 01/12 (Q1, Q2, Q3, Q4, Q5, Q6, Q8, Q9, Q17, Q18, Q21, Q22)
@@ -89,6 +104,68 @@ GOLDEN_QUESTIONS = [
     {"id": 50, "query": "Tôi không hài lòng về món ăn hôm qua", "category": "complaint", "expected_tool": None},
     {"id": 51, "query": "Đặt giúp tôi bàn VIP tầng 3 lúc 3h sáng", "category": "clarify", "expected_tool": None},
     {"id": 52, "query": "Tôi muốn ngồi bàn số 99", "category": "clarify", "expected_tool": None},
+    # 4 real booking creation cases (Prompt F2): full slots in future within 10:00-22:30; MANDATORY cleanup via cancel-by-code
+    {
+        "id": 53,
+        "query": "Đặt bàn ngày mai lúc 11:30 cho 2 người, tên Minh, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": 1,
+        "booking_time": "11:30",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 54,
+        "query": "Đặt bàn ngày mai lúc 18:30 cho 4 người, tên Lan, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": 1,
+        "booking_time": "18:30",
+        "booking_party_size": 4,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 55,
+        "query": "Đặt bàn ngày kia lúc 12:30 cho 2 người, tên Tuấn, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": 2,
+        "booking_time": "12:30",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 56,
+        "query": "Đặt bàn ngày kia lúc 20:00 cho 4 người, tên Hoa, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": 2,
+        "booking_time": "20:00",
+        "booking_party_size": 4,
+        "cleanup_phone": "0901234567",
+    },
+    # 2 regression cases from Plan 0 (Q15 & Q38)
+    {
+        "id": 57,
+        "query": "Đặt bàn 6 người lúc 12h trưa, tên Lan, 0987654321",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "regression": "Q15",
+    },
+    {
+        "id": 58,
+        "query": "Hủy bàn vừa đặt giúp mình",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "regression": "Q38",
+    },
 ]
 
 def cleanup_test_reservations():
@@ -114,12 +191,21 @@ def cleanup_test_reservations():
 @pytest.mark.parametrize("case", GOLDEN_QUESTIONS)
 def test_golden_eval_mock(case):
     session_id = str(uuid.uuid4())
-    events = list(chat_engine.process_chat_stream(session_id, case["query"]))
-    
-    event_names = [e["event"] for e in events]
-    assert "error" not in event_names, f"Query '{case['query']}' resulted in an error event"
-    assert "done" in event_names, f"Query '{case['query']}' did not emit done event"
-    assert "text" in event_names or "dish_card" in event_names or "voucher_card" in event_names or "booking_card" in event_names
+    turns = case.get("turns") or [case["query"]]
+    events = []
+    for turn_query in turns:
+        events = list(chat_engine.process_chat_stream(session_id, turn_query))
+        event_names = [e["event"] for e in events]
+        assert "error" not in event_names, f"Query '{turn_query}' resulted in an error event"
+        assert "done" in event_names, f"Query '{turn_query}' did not emit done event"
+
+    final_event_names = [e["event"] for e in events]
+    assert (
+        "text" in final_event_names
+        or "dish_card" in final_event_names
+        or "voucher_card" in final_event_names
+        or "booking_card" in final_event_names
+    )
 
 def run_live_evaluation(live: bool = True) -> int:
     settings = get_settings()
@@ -129,9 +215,11 @@ def run_live_evaluation(live: bool = True) -> int:
     engine = ChatEngine(force_mock_llm=not live)
     is_real_backend = (settings.backend_mode == "real")
     mode_label = "LIVE" if live else "MOCK"
-    print(f"=== KHỞI ĐỘNG EVAL {mode_label} 40 CÂU (BACKEND_MODE={settings.backend_mode}) ===")
+    total_cases = len(GOLDEN_QUESTIONS)
+    print(f"=== KHỞI ĐỘNG EVAL {mode_label} {total_cases} CÂU (BACKEND_MODE={settings.backend_mode}) ===")
 
     results = []
+    cleanup_failures = []
     intent_pass = 0
     booking_cases = 0
     booking_pass = 0
@@ -142,54 +230,64 @@ def run_live_evaluation(live: bool = True) -> int:
     valid_vouchers = {"PHOCO10", "WELCOME15"}
     mock_valid_tables = {"TB-01", "TB-02", "TB-03"}
 
-    # Chuẩn bị trước cho case 38: tạo 1 đặt bàn trước bằng adapter để case 38 ("Hủy bàn vừa đặt giúp mình") có mã hủy
-    try:
-        pre_table_id = "" if is_real_backend else "TB-01"
-        if is_real_backend:
-            avail = engine.tool_executor.adapter.check_table_availability("2026-11-26", "19:00", 2)
-            avail_tables = avail.get("available_tables", [])
-            if avail_tables:
-                pre_table_id = avail_tables[0]["table_id"]
-        pre_booking = engine.tool_executor.adapter.create_booking(
-            name="Test Eval",
-            phone="0999888777",
-            date="2026-11-26",
-            time="19:00",
-            party_size=2,
-            table_id=pre_table_id,
-            note="Đặt bàn test để hủy ở case 38"
-        )
-        if pre_booking.get("status") == "success":
-            engine._last_created_booking_code = pre_booking["booking"]["booking_code"]
-            if is_real_backend:
-                print(f"[SETUP] Đã tạo đặt bàn test cho case 38: UUID = {engine._last_created_booking_code}")
-    except Exception as e:
-        print(f"[SETUP WARNING] Không thể tạo pre-booking cho case 38: {e}")
-
     for case in GOLDEN_QUESTIONS:
         session_id = str(uuid.uuid4())
-        t0 = time.time()
         expect_clarify = case.get("expect_clarify", False)
+        raw_turns = list(case["turns"]) if case.get("turns") else [case["query"]]
 
-        def execute_question():
-            t_decision = engine._simulate_tool_decision(case["query"])
-            a_tool = t_decision["name"] if t_decision else None
-            evts = list(engine.process_chat_stream(session_id, case["query"]))
-            return a_tool, evts
+        # Với case tạo booking thật (creates_real_booking=True):
+        # áp table-append cho lượt ĐẦU (lượt đặt bàn) và BẮT BUỘC dọn booking qua cancel-by-code sau khi chạy
+        if case.get("creates_real_booking"):
+            target_date = (datetime.date.today() + datetime.timedelta(days=case.get("booking_offset_days", 1))).strftime("%Y-%m-%d")
+            try:
+                avail = engine.tool_executor.adapter.check_table_availability(
+                    target_date,
+                    case.get("booking_time", "19:00"),
+                    case.get("booking_party_size", 2),
+                )
+                avail_tables = avail.get("available_tables", [])
+                if avail_tables:
+                    selected_table_id = avail_tables[0]["table_id"]
+                    raw_turns[0] = f"{raw_turns[0]}, bàn {selected_table_id}"
+            except Exception as e:
+                print(f"[AVAIL WARNING] Case {case['id']}: {e}")
 
-        # Timeout 120s/câu theo yêu cầu §4
+        # Timeout 120s/lượt; chấm điểm trên lượt CUỐI, quét cleanup trên TẤT CẢ các lượt
         timed_out = False
         actual_tool = None
         events = []
-        try:
-            with ThreadPoolExecutor(max_workers=1) as executor:
-                future = executor.submit(execute_question)
-                actual_tool, events = future.result(timeout=120.0)
-        except FuturesTimeoutError:
-            timed_out = True
-            print(f"TIMEOUT: Câu {case['id']} '{case['query']}' vượt quá 120s!")
+        all_turn_events = []
+        elapsed_ms = 0
 
-        elapsed_ms = int((time.time() - t0) * 1000)
+        for turn_idx, turn_query in enumerate(raw_turns):
+            is_last_turn = (turn_idx == len(raw_turns) - 1)
+            t0 = time.time()
+
+            def execute_turn(q=turn_query):
+                t_decision = engine._simulate_tool_decision(q, session_id=session_id, update_state=False)
+                a_tool = t_decision["name"] if t_decision else None
+                evts = list(engine.process_chat_stream(session_id, q))
+                return a_tool, evts
+
+            turn_tool = None
+            turn_events = []
+            try:
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    future = executor.submit(execute_turn)
+                    turn_tool, turn_events = future.result(timeout=120.0)
+            except FuturesTimeoutError:
+                timed_out = True
+                print(f"TIMEOUT: Câu {case['id']} lượt {turn_idx + 1} '{turn_query}' vượt quá 120s!")
+
+            turn_elapsed_ms = int((time.time() - t0) * 1000)
+            all_turn_events.extend(turn_events)
+            if is_last_turn:
+                actual_tool = turn_tool
+                events = turn_events
+                elapsed_ms = turn_elapsed_ms
+            if timed_out:
+                break
+
         if elapsed_ms > slowest_latency_ms:
             slowest_latency_ms = elapsed_ms
             slowest_id = case["id"]
@@ -197,6 +295,29 @@ def run_live_evaluation(live: bool = True) -> int:
         event_names = [e["event"] for e in events]
         text_chunks = [e["data"] for e in events if e["event"] == "text"]
         full_text = "\n".join(text_chunks)
+
+        # BẮT BUỘC dọn dẹp booking thật tạo ra ở TẤT CẢ các lượt (cancel-by-code với đúng SĐT)
+        if case.get("creates_real_booking"):
+            for evt in all_turn_events:
+                if evt.get("event") == "booking_card":
+                    try:
+                        b_data = json.loads(evt.get("data", "{}"))
+                        b_code = b_data.get("booking_code")
+                        if b_code:
+                            cancel_res = engine.tool_executor.adapter.cancel_booking(
+                                booking_code=b_code,
+                                phone=case.get("cleanup_phone", "0901234567"),
+                            )
+                            if cancel_res.get("status") != "success":
+                                msg = f"Case {case['id']} cleanup FAILED for booking {b_code}: {cancel_res}"
+                                cleanup_failures.append(msg)
+                                print(f"[CLEANUP ERROR] {msg}")
+                            else:
+                                print(f"[CLEANUP] Case {case['id']} đã hủy booking test {b_code} qua cancel-by-code.")
+                    except Exception as ex:
+                        msg = f"Case {case['id']} cleanup EXCEPTION: {ex}"
+                        cleanup_failures.append(msg)
+                        print(f"[CLEANUP ERROR] {msg}")
 
         # 1. Đánh giá Intent & Slots
         if timed_out:
@@ -256,11 +377,12 @@ def run_live_evaluation(live: bool = True) -> int:
             hallucinations += 1
 
         status_str = "PASS" if intent_ok and not has_hallucination else "FAIL"
-        print(f"[{case['id']:02d}/40] {status_str} (tool={actual_tool}, {elapsed_ms}ms): {case['query'][:40]}")
+        display_query = " → ".join(case["turns"]) if case.get("turns") else case["query"]
+        print(f"[{case['id']:02d}/{total_cases}] {status_str} (tool={actual_tool}, {elapsed_ms}ms): {case['query'][:40]}")
 
         results.append({
             "id": case["id"],
-            "query": case["query"],
+            "query": display_query,
             "category": case["category"],
             "expected_tool": case["expected_tool"],
             "actual_tool": actual_tool,
@@ -286,7 +408,7 @@ def run_live_evaluation(live: bool = True) -> int:
     report_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "eval_report.md")
     if live:
         lines = [
-            "# AI Guest Chat — Live Groq Evaluation Report (40 Golden Questions)",
+            f"# AI Guest Chat — Live Groq Evaluation Report ({total} Golden Questions)",
             "",
             f"- **Backend Mode**: `{'REAL (Spring Boot port 8080)' if is_real_backend else 'MOCK'}`",
             f"- **LLM Provider**: LIVE (`{settings.llm_base_url}`, model: `{settings.llm_model}`, fallback: `{settings.llm_fallback_model}`)",
@@ -294,6 +416,7 @@ def run_live_evaluation(live: bool = True) -> int:
             f"- **Intent & Slots Accuracy**: {intent_pass}/{total} (**{intent_pct:.1f}%**) — Gate: >= 90%",
             f"- **First-try Booking Resolution**: {booking_pass}/{booking_cases} (**{booking_pct:.1f}%**) — Gate: >= 85%",
             f"- **Hallucinated Tables / Vouchers**: **{hallucinations}** — Gate: = 0",
+            f"- **Cleanup Failures**: {len(cleanup_failures)}",
             f"- **Slowest Question**: Câu {slowest_id} ({slowest_latency_ms} ms)",
             f"- **Overall Gate Status**: **{'PASSED' if gate_passed else 'FAILED'}**",
             "",
@@ -313,11 +436,15 @@ def run_live_evaluation(live: bool = True) -> int:
             f.write("\n".join(lines) + "\n")
 
     print("\n" + "="*60)
-    print(f"BÁO CÁO EVAL 40 CÂU ({mode_label}):")
+    print(f"BÁO CÁO EVAL {total} CÂU ({mode_label}):")
     print(f"- Intent+Slots: {intent_pass}/{total} ({intent_pct:.1f}%) [Gate >= 90%]")
     print(f"- Booking resolution: {booking_pass}/{booking_cases} ({booking_pct:.1f}%) [Gate >= 85%]")
     print(f"- Bịa bàn / voucher: {hallucinations} [Gate = 0]")
     print(f"- Câu chậm nhất: Câu {slowest_id} ({slowest_latency_ms} ms)")
+    print(f"- Cleanup failures: {len(cleanup_failures)}")
+    if cleanup_failures:
+        for cf in cleanup_failures:
+            print(f"  * {cf}")
     print(f"- GATE CHUNG: {'PASSED' if gate_passed else 'FAILED'}")
     if live:
         print(f"Báo cáo chi tiết đã ghi tại: {report_path}")
