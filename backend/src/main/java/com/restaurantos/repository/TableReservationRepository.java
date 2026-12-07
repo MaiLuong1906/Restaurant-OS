@@ -95,4 +95,6 @@ public interface TableReservationRepository
               AND r.depositAmount > 0
             """)
     java.util.List<TableReservationEntity> findActiveSeatedWithDepositByTableId(@Param("tableId") UUID tableId);
+
+    boolean existsByTable_IdAndStatusIn(UUID tableId, Collection<ReservationStatus> statuses);
 }

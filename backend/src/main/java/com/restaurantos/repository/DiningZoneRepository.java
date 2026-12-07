@@ -11,4 +11,8 @@ import java.util.UUID;
 public interface DiningZoneRepository extends JpaRepository<DiningZoneEntity, UUID> {
 
     List<DiningZoneEntity> findAllByOrderByDisplayOrderAsc();
+
+    boolean existsByNameIgnoreCase(String name);
+
+    boolean existsByNameIgnoreCaseAndIdNot(String name, UUID id);
 }

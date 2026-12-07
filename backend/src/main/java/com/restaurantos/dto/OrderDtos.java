@@ -182,6 +182,19 @@ public final class OrderDtos {
             String idempotencyKey
     ) {}
 
+    public record TableLayoutCoordinates(
+            Integer x,
+            Integer y,
+            Integer width,
+            Integer height,
+            String shape,
+            Integer rotation
+    ) {
+        public static TableLayoutCoordinates defaultCoordinates() {
+            return new TableLayoutCoordinates(0, 0, 80, 80, "RECTANGLE", 0);
+        }
+    }
+
     public record TableResponse(
             UUID id,
             String tableNumber,
@@ -193,10 +206,12 @@ public final class OrderDtos {
             Instant occupiedAt,
             UUID mergedIntoTableId,
             String mergedIntoTableNumber,
-            List<MergedMemberTableInfo> mergedMemberTables
+            List<MergedMemberTableInfo> mergedMemberTables,
+            String qrCodeToken,
+            TableLayoutCoordinates layoutCoordinates
     ) {
         public TableResponse(UUID id, String tableNumber, Integer capacity, String status, UUID currentOrderId) {
-            this(id, tableNumber, capacity, status, currentOrderId, null, null, null, null, null, null);
+            this(id, tableNumber, capacity, status, currentOrderId, null, null, null, null, null, null, null, null);
         }
 
         public TableResponse(
@@ -209,7 +224,24 @@ public final class OrderDtos {
                 String zoneName,
                 Instant occupiedAt
         ) {
-            this(id, tableNumber, capacity, status, currentOrderId, zoneId, zoneName, occupiedAt, null, null, null);
+            this(id, tableNumber, capacity, status, currentOrderId, zoneId, zoneName, occupiedAt, null, null, null, null, null);
+        }
+
+        public TableResponse(
+                UUID id,
+                String tableNumber,
+                Integer capacity,
+                String status,
+                UUID currentOrderId,
+                UUID zoneId,
+                String zoneName,
+                Instant occupiedAt,
+                UUID mergedIntoTableId,
+                String mergedIntoTableNumber,
+                List<MergedMemberTableInfo> mergedMemberTables
+        ) {
+            this(id, tableNumber, capacity, status, currentOrderId, zoneId, zoneName, occupiedAt,
+                    mergedIntoTableId, mergedIntoTableNumber, mergedMemberTables, null, null);
         }
     }
 

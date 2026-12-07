@@ -38,4 +38,14 @@ public interface RestaurantTableRepository extends JpaRepository<RestaurantTable
             @Param("guestCount") Integer guestCount,
             @Param("zoneId") UUID zoneId
     );
+
+    boolean existsByTableNumberIgnoreCase(String tableNumber);
+
+    boolean existsByTableNumberIgnoreCaseAndIdNot(String tableNumber, UUID id);
+
+    boolean existsByZone_Id(UUID zoneId);
+
+    long countByZone_Id(UUID zoneId);
+
+    boolean existsByQrCodeToken(String qrCodeToken);
 }
