@@ -30,6 +30,13 @@ public class DishRecipeEntity {
     @Column(name = "quantity_required", nullable = false, precision = 12, scale = 3)
     private BigDecimal quantityRequired;
 
+    @Builder.Default
+    @Column(name = "wastage_rate", nullable = false, precision = 5, scale = 2)
+    private BigDecimal wastageRate = BigDecimal.ZERO;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
 }

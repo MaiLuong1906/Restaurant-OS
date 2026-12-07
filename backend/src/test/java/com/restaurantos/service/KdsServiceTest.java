@@ -58,6 +58,9 @@ class KdsServiceTest {
     @Mock
     private SimpMessagingTemplate messagingTemplate;
 
+    @Mock
+    private BomStockDeductionService bomStockDeductionService;
+
     @InjectMocks
     private KdsService kdsService;
 

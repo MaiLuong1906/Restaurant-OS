@@ -1,0 +1,49 @@
+-- ====================================================================
+-- Migration: V20261207115320__enhance_dish_recipes_bom.sql
+-- Dự án: Restaurant OS (PostgreSQL 16+ / Flyway 10+)
+-- Thời gian tạo: 11:53:20 7/12/2026
+-- --------------------------------------------------------------------
+-- Ràng buộc cốt lõi (Core Invariants):
+--   1. Tiền tệ bắt buộc dùng BIGINT (số nguyên VND, không dùng float)
+--   2. Khối lượng kho dùng NUMERIC(12, 3)
+--   3. Thuộc tính tùy biến dùng JSONB (kèm GIN index nếu cần truy vấn)
+--   4. Mọi bảng chính phải có created_at và updated_at TIMESTAMPTZ
+--   5. Khóa chính ưu tiên UUID (gen_random_uuid())
+-- ====================================================================
+
+-- Viết các câu lệnh DDL (CREATE TABLE, ALTER TABLE, CREATE INDEX) bên dưới:
+-- Use Case: UC_OWN_03 (Setup BOM recipe, preparation waste margin, safety stock & auto stockout lock)
+
+-- 1. Mở rộng bảng dish_recipes: thêm tỷ lệ hao hụt sơ chế (wastage_rate %) và audit column updated_at
+ALTER TABLE dish_recipes
+    ADD COLUMN IF NOT EXISTS wastage_rate NUMERIC(5, 2) NOT NULL DEFAULT 0.00;
+
+ALTER TABLE dish_recipes
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'chk_dish_recipes_quantity_positive'
+    ) THEN
+        ALTER TABLE dish_recipes
+            ADD CONSTRAINT chk_dish_recipes_quantity_positive CHECK (quantity_required > 0);
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'chk_dish_recipes_wastage_rate'
+    ) THEN
+        ALTER TABLE dish_recipes
+            ADD CONSTRAINT chk_dish_recipes_wastage_rate CHECK (wastage_rate >= 0 AND wastage_rate <= 100);
+    END IF;
+END $$;
+
+-- 2. Mở rộng bảng dishes: cờ bật/tắt tự động khóa món khi nguyên liệu BOM dưới ngưỡng an toàn
+ALTER TABLE dishes
+    ADD COLUMN IF NOT EXISTS auto_stockout_lock BOOLEAN NOT NULL DEFAULT TRUE;
+
+-- 3. Indexes tối ưu truy vấn BOM theo món ăn và theo nguyên liệu (khi kiểm tra tự khóa món)
+CREATE INDEX IF NOT EXISTS idx_dish_recipes_dish_id ON dish_recipes(dish_id);
+CREATE INDEX IF NOT EXISTS idx_dish_recipes_inventory_item_id ON dish_recipes(inventory_item_id);
+
+
