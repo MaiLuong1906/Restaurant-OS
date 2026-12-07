@@ -114,6 +114,10 @@ class ChatEngine:
         dmy_date = re.search(r'\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b', msg)
         dm_explicit = re.search(r'(?:ngày|ngay)\s*(\d{1,2})[/-](\d{1,2})(?:[/-](20\d{2}))?\b', msg)
         dm_slash = re.search(r'\b(\d{1,2})/(\d{1,2})\b', msg)
+        dm_text = re.search(
+            r'\b(\d{1,2})\s*(?:tháng|thang)\s*(\d{1,2})(?:\s*(?:năm|nam)\s*(20\d{2}))?\b',
+            msg,
+        )
 
         if iso_date:
             y, m, d = int(iso_date.group(1)), int(iso_date.group(2)), int(iso_date.group(3))
@@ -132,6 +136,11 @@ class ChatEngine:
             d, m = int(dm_slash.group(1)), int(dm_slash.group(2))
             if 1 <= m <= 12 and 1 <= d <= 31:
                 slots["date"] = f"{today.year:04d}-{m:02d}-{d:02d}"
+        elif dm_text:
+            d, m = int(dm_text.group(1)), int(dm_text.group(2))
+            y = int(dm_text.group(3)) if dm_text.group(3) else today.year
+            if 1 <= m <= 12 and 1 <= d <= 31:
+                slots["date"] = f"{y:04d}-{m:02d}-{d:02d}"
         elif any(kw in msg for kw in ["ngày kia", "ngay kia"]) or re.search(r'\b(?:mốt|mot)\b', msg):
             slots["date"] = (today + datetime.timedelta(days=2)).strftime("%Y-%m-%d")
         elif any(kw in msg for kw in ["ngày mai", "ngay mai", "tối mai", "toi mai", "trưa mai", "trua mai", "sáng mai", "sang mai"]) or re.search(r'\bmai\b', msg):
@@ -169,13 +178,18 @@ class ChatEngine:
         elif "trưa" in msg or "trua" in msg:
             slots["time"] = "12:00"
 
-        # 4. Party size
-        if "3 người lớn 2 trẻ em" in msg:
-            slots["party_size"] = 5
-        else:
-            party_match = re.search(r'\b(\d+)\s*(?:người|nguoi|ng\b|khách|khach)\b', msg)
-            if party_match:
-                slots["party_size"] = int(party_match.group(1))
+        # 4. Party size (cộng người lớn + trẻ em; chỉ tính số có từ chỉ khách/người/trẻ đi sau)
+        adults = sum(
+            int(m.group(1))
+            for m in re.finditer(r'\b(\d+)\s*(?:người|nguoi|ng\b|khách|khach)', msg)
+        )
+        children = sum(
+            int(m.group(1))
+            for m in re.finditer(r'\b(\d+)\s*(?:trẻ\s*em|tre\s*em|trẻ|tre)\b', msg)
+        )
+        total_party = adults + children
+        if total_party > 0:
+            slots["party_size"] = total_party
 
         # 5. Area preference
         if "sân vườn" in msg or "san vuon" in msg:

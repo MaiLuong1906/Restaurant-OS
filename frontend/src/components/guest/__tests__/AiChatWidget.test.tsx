@@ -151,6 +151,60 @@ describe('AiChatWidget & AI Client Tests', () => {
       }
     }, 20000);
 
+    it('sums adults and children in mock booking party size step ("2 nguoi lon 2 tre em" -> 4)', async () => {
+      const testSessionId = `test-party-sum-${Date.now()}`;
+      const events: ChatStreamEvent[] = [];
+      const onEvent = (e: ChatStreamEvent) => events.push(e);
+      const onError = vi.fn();
+      const onDone = vi.fn();
+
+      await mockAiChatService.sendMessage({
+        sessionId: testSessionId,
+        message: 'Đặt bàn tối nay',
+        onEvent,
+        onError,
+        onDone,
+      });
+      await mockAiChatService.sendMessage({
+        sessionId: testSessionId,
+        message: '21 tháng 12',
+        onEvent,
+        onError,
+        onDone,
+      });
+      await mockAiChatService.sendMessage({
+        sessionId: testSessionId,
+        message: '19:00',
+        onEvent,
+        onError,
+        onDone,
+      });
+
+      events.length = 0;
+      await mockAiChatService.sendMessage({
+        sessionId: testSessionId,
+        message: '2 nguoi lon 2 tre em',
+        onEvent,
+        onError,
+        onDone,
+      });
+
+      expect(onError).not.toHaveBeenCalled();
+      const textReply = events.find((e) => e.type === 'text');
+      expect(textReply).toBeDefined();
+      if (textReply && textReply.type === 'text') {
+        expect(textReply.text).toContain('(4 người)');
+      }
+
+      const bookingCardEvent = events.find((e) => e.type === 'booking_card');
+      expect(bookingCardEvent).toBeDefined();
+      if (bookingCardEvent && bookingCardEvent.type === 'booking_card') {
+        expect(bookingCardEvent.booking.partySize).toBe(4);
+        expect(bookingCardEvent.booking.date).toBe('21 tháng 12');
+        expect(bookingCardEvent.booking.time).toBe('19:00');
+      }
+    }, 20000);
+
     it('re-prompts for party size when given invalid input during booking', async () => {
       const testSessionId = `test-invalid-${Date.now()}`;
       const events: ChatStreamEvent[] = [];

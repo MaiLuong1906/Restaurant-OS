@@ -337,3 +337,24 @@ def test_chat_engine_logs_latency_ms_in_tool_calls_meta():
     meta_items = [tc["_meta"] for tc in (entry.get("tool_calls") or []) if isinstance(tc, dict) and "_meta" in tc]
     assert len(meta_items) == 1
     assert meta_items[0]["latency_ms"] == entry["latency_ms"]
+
+
+def test_extract_party_size_sums_adults_and_children():
+    engine = ChatEngine(force_mock_llm=True)
+
+    assert engine._extract_slots_from_message("2 người lớn 2 trẻ em")["party_size"] == 4
+    assert engine._extract_slots_from_message("3 người lớn 2 trẻ em")["party_size"] == 5
+    assert engine._extract_slots_from_message("2 trẻ em")["party_size"] == 2
+    assert engine._extract_slots_from_message("4 người")["party_size"] == 4
+    assert engine._extract_slots_from_message("đoàn 20 người lúc 7h")["party_size"] == 20
+
+
+def test_extract_date_parses_dd_thang_mm_formats():
+    import datetime
+
+    engine = ChatEngine(force_mock_llm=True)
+    current_year = datetime.date.today().year
+
+    assert engine._extract_slots_from_message("21 tháng 12 lúc 7h tối")["date"] == f"{current_year:04d}-12-21"
+    assert engine._extract_slots_from_message("21 thang 12")["date"] == f"{current_year:04d}-12-21"
+    assert engine._extract_slots_from_message("ngày 5 tháng 1 năm 2027")["date"] == "2027-01-05"

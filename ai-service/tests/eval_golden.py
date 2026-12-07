@@ -166,6 +166,19 @@ GOLDEN_QUESTIONS = [
         "expect_clarify": True,
         "regression": "Q38",
     },
+    # 2 booking slot extraction regression cases (adults+children & DD thang MM)
+    {
+        "id": 59,
+        "query": "Tối nay 7h còn bàn cho 2 người lớn 2 trẻ em không?",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+    },
+    {
+        "id": 60,
+        "query": "21 tháng 12 lúc 7h tối còn bàn cho 2 người không?",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+    },
 ]
 
 def cleanup_test_reservations():

@@ -29,6 +29,26 @@ function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function parseMockPartySize(input: string): number {
+  const normalized = input.normalize('NFC').toLowerCase();
+  const adultRegex =
+    /(?:^|[^\p{L}\p{N}])(\d+)\s*(?:người|nguoi|ng(?=$|[^\p{L}\p{N}])|khách|khach)(?=$|[^\p{L}\p{N}])/gu;
+  const childRegex =
+    /(?:^|[^\p{L}\p{N}])(\d+)\s*(?:trẻ\s*em|tre\s*em|trẻ|tre)(?=$|[^\p{L}\p{N}])/gu;
+
+  let total = 0;
+  for (const m of normalized.matchAll(adultRegex)) {
+    total += parseInt(m[1], 10);
+  }
+  for (const m of normalized.matchAll(childRegex)) {
+    total += parseInt(m[1], 10);
+  }
+  if (total > 0) return total;
+
+  const bareMatch = normalized.trim().match(/^\d+$/);
+  return bareMatch ? parseInt(bareMatch[0], 10) : 0;
+}
+
 export const mockAiChatService: AiChatService = {
   async sendMessage({ sessionId, message, onEvent, onError, onDone }: SendMessageParams) {
     try {
@@ -76,8 +96,7 @@ export const mockAiChatService: AiChatService = {
           onDone();
           return;
         } else if (currentStep.step === 'awaiting_party_size') {
-          const match = trimmed.match(/\d+/);
-          const size = match ? parseInt(match[0], 10) : 0;
+          const size = parseMockPartySize(trimmed);
           if (size <= 0) {
             onEvent({
               type: 'text',
