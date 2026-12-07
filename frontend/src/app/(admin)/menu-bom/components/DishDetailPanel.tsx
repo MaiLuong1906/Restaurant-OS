@@ -5,6 +5,7 @@ import { Edit2, Trash2, Package, ChevronRight, UtensilsCrossed, Layers } from 'l
 import { formatVND } from '@/lib/utils';
 import { dishService } from '@/services/dishService';
 import { DISH_CATEGORY_LABELS, DishCategory, DishResponseDto } from '@/types/dish';
+import { InventoryStockRealtimeEvent } from '@/types/bom';
 import { DishBomEditor } from './DishBomEditor';
 
 export interface DishDetailPanelProps {
@@ -13,6 +14,8 @@ export interface DishDetailPanelProps {
   onDelete: (dish: DishResponseDto) => void;
   canEdit?: boolean;
   canEditBom?: boolean;
+  latestStockEvent?: InventoryStockRealtimeEvent | null;
+  reconnectSyncTick?: number;
   onNotify?: (message: string, type: 'success' | 'error') => void;
 }
 
@@ -27,6 +30,8 @@ export function DishDetailPanel({
   onDelete,
   canEdit = true,
   canEditBom = false,
+  latestStockEvent = null,
+  reconnectSyncTick = 0,
   onNotify,
 }: DishDetailPanelProps) {
   if (!dish) {
@@ -294,6 +299,8 @@ export function DishDetailPanel({
         <DishBomEditor
           dish={dish}
           canEditBom={canEditBom}
+          latestStockEvent={latestStockEvent}
+          reconnectSyncTick={reconnectSyncTick}
           onNotify={onNotify}
         />
       )}

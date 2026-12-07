@@ -7,6 +7,11 @@ import { ApiError } from '@/lib/api-client';
 import { dishService } from '@/services/dishService';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { hasPermission, PERMISSIONS } from '@/lib/rbac';
+import { createStaffStompClient } from '@/lib/stomp';
+import {
+  DishAvailabilityRealtimeEvent,
+  InventoryStockRealtimeEvent,
+} from '@/types/bom';
 import {
   CreateDishRequest,
   DishResponseDto,
@@ -27,6 +32,7 @@ export default function AdminMenuBomPage() {
   // State: data
   // =========================================================================
   const staffUser = useAuthStore((s) => s.staffUser);
+  const staffToken = useAuthStore((s) => s.staffToken);
   const userPermissions = useAuthStore((s) => s.permissions);
   const canManageCatalog = hasPermission(
     staffUser?.role,
@@ -145,6 +151,88 @@ export default function AdminMenuBomPage() {
     setCurrentPage(0);
     fetchDishes(0, pageSize, debouncedSearch);
   }, [selectedCategory, debouncedSearch, availabilityFilter, pageSize, fetchDishes]);
+
+  // Realtime STOMP: đồng bộ trạng thái còn/hết món & tồn kho BOM không cần F5 (+ Reconnect REST sync)
+  const [latestStockEvent, setLatestStockEvent] =
+    React.useState<InventoryStockRealtimeEvent | null>(null);
+  const [reconnectSyncTick, setReconnectSyncTick] = React.useState(0);
+  const hasConnectedOnceRef = React.useRef(false);
+  const currentPageRef = React.useRef(currentPage);
+  currentPageRef.current = currentPage;
+  const pageSizeRef = React.useRef(pageSize);
+  pageSizeRef.current = pageSize;
+  const debouncedSearchRef = React.useRef(debouncedSearch);
+  debouncedSearchRef.current = debouncedSearch;
+  const fetchDishesRef = React.useRef(fetchDishes);
+  fetchDishesRef.current = fetchDishes;
+  const showToastRef = React.useRef(showToast);
+  showToastRef.current = showToast;
+
+  React.useEffect(() => {
+    if (!staffToken) return;
+    const client = createStaffStompClient(staffToken);
+
+    client.onConnect = () => {
+      // Reconnect REST sync nếu kết nối lại sau khi rớt mạng
+      if (hasConnectedOnceRef.current) {
+        fetchDishesRef.current(
+          currentPageRef.current,
+          pageSizeRef.current,
+          debouncedSearchRef.current
+        );
+        setReconnectSyncTick((t) => t + 1);
+      }
+      hasConnectedOnceRef.current = true;
+
+      client.subscribe('/topic/dishes/availability', (msg) => {
+        try {
+          const event = JSON.parse(msg.body) as DishAvailabilityRealtimeEvent;
+          if (!event?.dishId) return;
+          setDishes((prev) =>
+            prev.map((d) =>
+              d.id === event.dishId
+                ? {
+                    ...d,
+                    isAvailable: event.isAvailable,
+                    soldOutReason: event.soldOutReason ?? null,
+                  }
+                : d
+            )
+          );
+          setSelectedDish((prev) =>
+            prev && prev.id === event.dishId
+              ? {
+                  ...prev,
+                  isAvailable: event.isAvailable,
+                  soldOutReason: event.soldOutReason ?? null,
+                }
+              : prev
+          );
+          if (!event.isAvailable && event.soldOutReason) {
+            showToastRef.current(`⚠️ ${event.soldOutReason}`);
+          }
+        } catch {
+          // Bỏ qua payload không hợp lệ
+        }
+      });
+
+      client.subscribe('/topic/inventory/stock', (msg) => {
+        try {
+          const event = JSON.parse(msg.body) as InventoryStockRealtimeEvent;
+          if (!event?.inventoryItemId) return;
+          setLatestStockEvent(event);
+        } catch {
+          // Bỏ qua payload không hợp lệ
+        }
+      });
+    };
+
+    client.activate();
+    return () => {
+      hasConnectedOnceRef.current = false;
+      void client.deactivate();
+    };
+  }, [staffToken]);
 
   // =========================================================================
   // Handlers: Toggle Availability (Optimistic Update — UC20)
@@ -465,6 +553,8 @@ export default function AdminMenuBomPage() {
               onDelete={(d) => setDeleteDish(d)}
               canEdit={canManageCatalog}
               canEditBom={canEditBom}
+              latestStockEvent={latestStockEvent}
+              reconnectSyncTick={reconnectSyncTick}
               onNotify={(msg, type) => showToast(type === 'error' ? `❌ ${msg}` : msg)}
             />
           </div>

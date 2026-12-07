@@ -18,7 +18,11 @@ import { formatVND } from '@/lib/utils';
 import { ApiError } from '@/lib/api-client';
 import { dishService } from '@/services/dishService';
 import { InventoryItemStock } from '@/services/inventory';
-import { BomEditableRow, DishBomResponse } from '@/types/bom';
+import {
+  BomEditableRow,
+  DishBomResponse,
+  InventoryStockRealtimeEvent,
+} from '@/types/bom';
 import { DishResponseDto } from '@/types/dish';
 import {
   computeBomSummary,
@@ -29,6 +33,8 @@ import {
 export interface DishBomEditorProps {
   dish: DishResponseDto;
   canEditBom: boolean;
+  latestStockEvent?: InventoryStockRealtimeEvent | null;
+  reconnectSyncTick?: number;
   onNotify?: (message: string, type: 'success' | 'error') => void;
 }
 
@@ -37,7 +43,13 @@ function formatQty(val: number): string {
   return Number(val.toFixed(3)).toString();
 }
 
-export function DishBomEditor({ dish, canEditBom, onNotify }: DishBomEditorProps) {
+export function DishBomEditor({
+  dish,
+  canEditBom,
+  latestStockEvent,
+  reconnectSyncTick = 0,
+  onNotify,
+}: DishBomEditorProps) {
   const [bomData, setBomData] = React.useState<DishBomResponse | null>(null);
   const [inventoryItems, setInventoryItems] = React.useState<InventoryItemStock[]>([]);
   const [rows, setRows] = React.useState<BomEditableRow[]>([]);
@@ -86,6 +98,32 @@ export function DishBomEditor({ dish, canEditBom, onNotify }: DishBomEditorProps
   React.useEffect(() => {
     loadBomAndInventory();
   }, [loadBomAndInventory]);
+
+  // Cập nhật realtime tồn kho / ngưỡng an toàn từ STOMP mà không ghi đè định lượng người dùng đang sửa
+  React.useEffect(() => {
+    if (!latestStockEvent) return;
+    setInventoryItems((prev) =>
+      prev.map((item) =>
+        item.id === latestStockEvent.inventoryItemId
+          ? {
+              ...item,
+              currentStock: latestStockEvent.currentStock,
+              minimumThreshold: latestStockEvent.minimumThreshold,
+              status: latestStockEvent.stockStatus,
+            }
+          : item
+      )
+    );
+  }, [latestStockEvent]);
+
+  // Reconnect REST Sync: đồng bộ lại tồn kho mới nhất khi WebSocket kết nối lại sau rớt mạng
+  React.useEffect(() => {
+    if (reconnectSyncTick <= 0) return;
+    dishService
+      .getInventoryItemsForBom()
+      .then((freshInv) => setInventoryItems(freshInv))
+      .catch(() => {});
+  }, [reconnectSyncTick]);
 
   const inventoryMap = React.useMemo(() => {
     const map = new Map<string, InventoryItemStock>();

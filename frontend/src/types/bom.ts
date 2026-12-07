@@ -63,3 +63,18 @@ export interface BomEditableRow {
   quantityRequired: number;
   wastageRate: number;
 }
+
+export interface DishAvailabilityRealtimeEvent {
+  dishId: string;
+  isAvailable: boolean;
+  soldOutReason: string | null;
+  timestamp: string;
+}
+
+export interface InventoryStockRealtimeEvent {
+  inventoryItemId: string;
+  currentStock: number;
+  minimumThreshold: number;
+  stockStatus: BomStockStatus;
+  timestamp: string;
+}
