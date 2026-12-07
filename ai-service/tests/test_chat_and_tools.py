@@ -358,3 +358,19 @@ def test_extract_date_parses_dd_thang_mm_formats():
     assert engine._extract_slots_from_message("21 tháng 12 lúc 7h tối")["date"] == f"{current_year:04d}-12-21"
     assert engine._extract_slots_from_message("21 thang 12")["date"] == f"{current_year:04d}-12-21"
     assert engine._extract_slots_from_message("ngày 5 tháng 1 năm 2027")["date"] == "2027-01-05"
+
+
+def test_extract_customer_name_keeps_digits_inside_words():
+    engine = ChatEngine(force_mock_llm=True)
+
+    s1 = engine._extract_slots_from_message("tên Khách Test E2E, SĐT 0901234567")
+    assert s1["name"] == "Khách Test E2E"
+    assert s1["phone"] == "0901234567"
+
+    s2 = engine._extract_slots_from_message("tên An, SĐT 0901234567")
+    assert s2["name"] == "An"
+    assert s2["phone"] == "0901234567"
+
+    s3 = engine._extract_slots_from_message("tên An 0901234567")
+    assert s3["name"] == "An"
+    assert s3["phone"] == "0901234567"

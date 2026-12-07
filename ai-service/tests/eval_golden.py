@@ -179,6 +179,18 @@ GOLDEN_QUESTIONS = [
         "category": "booking",
         "expected_tool": "check_table_availability",
     },
+    # Customer name with embedded digits regression case (live E2E 07/12)
+    {
+        "id": 61,
+        "query": "Đặt bàn ngày 21 tháng 12 lúc 7h tối cho 4 người, tên Khách Test E2E, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 4,
+        "cleanup_phone": "0901234567",
+    },
 ]
 
 def cleanup_test_reservations():

@@ -208,8 +208,9 @@ class ChatEngine:
         if phone_match:
             slots["phone"] = phone_match.group(1)
 
+        # Dùng \b\d trong lookahead để chỉ dừng trước chữ số đầu từ (SĐT/số người), không cắt chữ số giữa từ (vd: E2E)
         name_match = re.search(
-            r'(?:tên|ten)\s*(?:là|la|:)?\s*([A-Za-zÀ-ỹ\s]+?)(?=\s*(?:,|$|\d|\.|;|\b(?:sđt|sdt|số|so|điện thoại|dien thoai|đt|dt)\b))',
+            r'(?:tên|ten)\s*(?:là|la|:)?\s*([A-Za-zÀ-ỹ0-9\s]+?)(?=\s*(?:,|$|\b\d|\.|;|\b(?:sđt|sdt|số|so|điện thoại|dien thoai|đt|dt)\b))',
             message,
             re.IGNORECASE,
         )
