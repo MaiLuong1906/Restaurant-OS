@@ -2,17 +2,17 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { MessageCircle, X, Send, Calendar, Users, Clock, Tag } from 'lucide-react';
+import { MessageCircle, X, Send, Calendar, Users, Clock, Tag, ThumbsUp, ThumbsDown } from 'lucide-react';
 import {
   ChatMessage,
   DishCardData,
   BookingCardData,
   VoucherCardData,
   ChatStreamEvent,
-} from '@/lib/ai-chat-contract';
-import { getAiChatService, getOrCreateSessionId } from '@/lib/ai-chat-client';
-import { FALLBACK_DISH_IMAGE } from '@/lib/customer-menu-data';
-import { formatVnd } from '@/lib/formatMoney';
+} from '../../lib/ai-chat-contract';
+import { getAiChatService, getOrCreateSessionId } from '../../lib/ai-chat-client';
+import { FALLBACK_DISH_IMAGE } from '../../lib/customer-menu-data';
+import { formatVnd } from '../../lib/formatMoney';
 
 function DishBubbleCard({ dish }: { dish: DishCardData }) {
   const [imgSrc, setImgSrc] = React.useState(dish.imageUrl || FALLBACK_DISH_IMAGE);
@@ -125,11 +125,123 @@ function VoucherBubbleCard({ voucher }: { voucher: VoucherCardData }) {
   );
 }
 
+const DEFAULT_AI_CHAT_URL = 'http://localhost:8000/api/v1/chat';
+
+export interface AiFeedbackPayload {
+  session_id: string;
+  message_id: string;
+  rating: 1 | 5;
+  note: string | null;
+}
+
+/**
+ * Derive feedback endpoint from NEXT_PUBLIC_AI_CHAT_URL.
+ * Backend route in ai-service/main.py is POST /api/v1/chat/feedback.
+ */
+export function getAiFeedbackUrl(chatUrl?: string): string {
+  const baseUrl = (chatUrl ?? process.env.NEXT_PUBLIC_AI_CHAT_URL ?? DEFAULT_AI_CHAT_URL).replace(
+    /\/+$/,
+    ''
+  );
+  if (baseUrl.endsWith('/feedback')) {
+    return baseUrl;
+  }
+  return `${baseUrl}/feedback`;
+}
+
+function hash32Hex(input: string, seed: number): string {
+  let h = seed >>> 0;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+/**
+ * Convention: stable per-session message_id derived deterministically from
+ * sessionId + messageIndex and formatted as a valid RFC4122 UUID so it satisfies
+ * Postgres `chat_feedback.message_id uuid` column without needing a server-assigned ID.
+ */
+export function buildFeedbackMessageId(sessionId: string, messageIndex: number): string {
+  const key = `${sessionId}:${messageIndex}`;
+  const hex =
+    hash32Hex(key, 0x811c9dc5) +
+    hash32Hex(key, 0x9e3779b1) +
+    hash32Hex(key, 0x85ebca6b) +
+    hash32Hex(key, 0xc2b2ae35);
+  const variant = ((parseInt(hex.slice(16, 18), 16) & 0x3f) | 0x80)
+    .toString(16)
+    .padStart(2, '0');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(18, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
+ * Show feedback controls only on completed assistant messages
+ * (never on user bubbles, never while AI is still thinking/streaming).
+ */
+export function shouldShowFeedbackControls(
+  role: ChatMessage['role'],
+  isThinking: boolean
+): boolean {
+  return role === 'assistant' && !isThinking;
+}
+
+/**
+ * Submit guest feedback (rating 5 for thumbs-up, 1 for thumbs-down + optional note).
+ * Intentionally excludes guest phone numbers and chat content.
+ * Swallows network/HTTP failures (console.error only) so UX never shows technical errors.
+ */
+export async function submitAiFeedback(params: {
+  sessionId: string;
+  messageIndex: number;
+  rating: 1 | 5;
+  note?: string | null;
+  chatUrl?: string;
+}): Promise<boolean> {
+  const trimmedNote = params.note?.trim() ?? '';
+  const payload: AiFeedbackPayload = {
+    session_id: params.sessionId,
+    message_id: buildFeedbackMessageId(params.sessionId, params.messageIndex),
+    rating: params.rating,
+    note: trimmedNote.length > 0 ? trimmedNote : null,
+  };
+
+  try {
+    const response = await fetch(getAiFeedbackUrl(params.chatUrl), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      console.error(`[AiChatWidget] Feedback request failed with status ${response.status}`);
+      return false;
+    }
+
+    return true;
+  } catch (err) {
+    console.error('[AiChatWidget] Failed to submit feedback:', err);
+    return false;
+  }
+}
+
+type MessageFeedbackState = {
+  status: 'idle' | 'note_open' | 'submitting' | 'submitted';
+  rating?: 1 | 5;
+  note: string;
+};
+
 export function AiChatWidget() {
   const [isOpen, setIsOpen] = React.useState(false);
   const [inputValue, setInputValue] = React.useState('');
   const [isThinking, setIsThinking] = React.useState(false);
   const [sessionId, setSessionId] = React.useState('');
+  const [feedbackByMsgId, setFeedbackByMsgId] = React.useState<
+    Record<string, MessageFeedbackState>
+  >({});
 
   const [messages, setMessages] = React.useState<ChatMessage[]>([
     {
@@ -274,6 +386,88 @@ export function AiChatWidget() {
     sendMessage(inputValue);
   };
 
+  const handleThumbsUp = React.useCallback(
+    async (msgId: string, msgIndex: number) => {
+      const current = feedbackByMsgId[msgId];
+      if (current?.status === 'submitting' || current?.status === 'submitted') return;
+
+      const activeSessionId = sessionId || getOrCreateSessionId();
+      setFeedbackByMsgId((prev) => ({
+        ...prev,
+        [msgId]: { status: 'submitting', rating: 5, note: '' },
+      }));
+
+      await submitAiFeedback({
+        sessionId: activeSessionId,
+        messageIndex: msgIndex,
+        rating: 5,
+        note: null,
+      });
+
+      setFeedbackByMsgId((prev) => ({
+        ...prev,
+        [msgId]: { status: 'submitted', rating: 5, note: '' },
+      }));
+    },
+    [feedbackByMsgId, sessionId]
+  );
+
+  const handleThumbsDownClick = React.useCallback(
+    (msgId: string) => {
+      const current = feedbackByMsgId[msgId];
+      if (current?.status === 'submitting' || current?.status === 'submitted') return;
+
+      setFeedbackByMsgId((prev) => ({
+        ...prev,
+        [msgId]: {
+          status: current?.status === 'note_open' ? 'idle' : 'note_open',
+          rating: current?.status === 'note_open' ? undefined : 1,
+          note: current?.note ?? '',
+        },
+      }));
+    },
+    [feedbackByMsgId]
+  );
+
+  const handleFeedbackNoteChange = React.useCallback((msgId: string, note: string) => {
+    setFeedbackByMsgId((prev) => ({
+      ...prev,
+      [msgId]: {
+        status: 'note_open',
+        rating: 1,
+        note,
+      },
+    }));
+  }, []);
+
+  const handleSubmitThumbsDown = React.useCallback(
+    async (msgId: string, msgIndex: number) => {
+      const current = feedbackByMsgId[msgId];
+      if (current?.status === 'submitting' || current?.status === 'submitted') return;
+
+      const activeSessionId = sessionId || getOrCreateSessionId();
+      const noteValue = current?.note ?? '';
+
+      setFeedbackByMsgId((prev) => ({
+        ...prev,
+        [msgId]: { status: 'submitting', rating: 1, note: noteValue },
+      }));
+
+      await submitAiFeedback({
+        sessionId: activeSessionId,
+        messageIndex: msgIndex,
+        rating: 1,
+        note: noteValue,
+      });
+
+      setFeedbackByMsgId((prev) => ({
+        ...prev,
+        [msgId]: { status: 'submitted', rating: 1, note: noteValue },
+      }));
+    },
+    [feedbackByMsgId, sessionId]
+  );
+
   const hasUserSentMessage = messages.some((m) => m.role === 'user');
 
   return (
@@ -330,38 +524,111 @@ export function AiChatWidget() {
 
             {/* Message List */}
             <div className="flex-1 p-4 overflow-y-auto space-y-3 min-h-[220px]">
-              {messages.map((m) => (
-                <div
-                  key={m.id}
-                  className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                >
+              {messages.map((m, msgIndex) => {
+                const fbState = feedbackByMsgId[m.id];
+                const isFeedbackLocked =
+                  fbState?.status === 'submitting' || fbState?.status === 'submitted';
+                const showFeedback = shouldShowFeedbackControls(m.role, isThinking);
+
+                return (
                   <div
-                    className={`max-w-[85%] px-3.5 py-2.5 rounded-lg text-xs sm:text-sm leading-relaxed ${
-                      m.role === 'user'
-                        ? 'bg-[#8C1D2C] text-white rounded-br-xs'
-                        : 'bg-[#F5F2EA] text-[#141210] border border-[#E9E4DC]/60 rounded-bl-xs'
-                    }`}
+                    key={m.id}
+                    className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
                   >
-                    {m.text && <p className="whitespace-pre-line">{m.text}</p>}
-                    {m.cards && m.cards.length > 0 && (
-                      <div className="space-y-2 mt-2">
-                        {m.cards.map((c, idx) => {
-                          if (c.type === 'dish') {
-                            return <DishBubbleCard key={idx} dish={c.data} />;
-                          }
-                          if (c.type === 'booking') {
-                            return <BookingBubbleCard key={idx} booking={c.data} />;
-                          }
-                          if (c.type === 'voucher') {
-                            return <VoucherBubbleCard key={idx} voucher={c.data} />;
-                          }
-                          return null;
-                        })}
+                    <div
+                      className={`max-w-[85%] px-3.5 py-2.5 rounded-lg text-xs sm:text-sm leading-relaxed ${
+                        m.role === 'user'
+                          ? 'bg-[#8C1D2C] text-white rounded-br-xs'
+                          : 'bg-[#F5F2EA] text-[#141210] border border-[#E9E4DC]/60 rounded-bl-xs'
+                      }`}
+                    >
+                      {m.text && <p className="whitespace-pre-line">{m.text}</p>}
+                      {m.cards && m.cards.length > 0 && (
+                        <div className="space-y-2 mt-2">
+                          {m.cards.map((c, idx) => {
+                            if (c.type === 'dish') {
+                              return <DishBubbleCard key={idx} dish={c.data} />;
+                            }
+                            if (c.type === 'booking') {
+                              return <BookingBubbleCard key={idx} booking={c.data} />;
+                            }
+                            if (c.type === 'voucher') {
+                              return <VoucherBubbleCard key={idx} voucher={c.data} />;
+                            }
+                            return null;
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {showFeedback && (
+                      <div className="mt-1 max-w-[85%] flex flex-col items-start gap-1.5">
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={isFeedbackLocked}
+                            onClick={() => handleThumbsUp(m.id, msgIndex)}
+                            aria-label="Hài lòng với câu trả lời"
+                            aria-pressed={fbState?.rating === 5}
+                            className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border text-xs transition-colors ${
+                              fbState?.rating === 5
+                                ? 'border-[#8C1D2C] bg-[#8C1D2C]/10 text-[#8C1D2C]'
+                                : 'border-transparent text-[#7A6A58] hover:text-[#141210] hover:bg-[#F5F2EA]'
+                            } disabled:opacity-50 disabled:cursor-not-allowed`}
+                          >
+                            <ThumbsUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isFeedbackLocked}
+                            onClick={() => handleThumbsDownClick(m.id)}
+                            aria-label="Chưa hài lòng với câu trả lời"
+                            aria-pressed={fbState?.rating === 1}
+                            className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border text-xs transition-colors ${
+                              fbState?.rating === 1
+                                ? 'border-[#8C1D2C] bg-[#8C1D2C]/10 text-[#8C1D2C]'
+                                : 'border-transparent text-[#7A6A58] hover:text-[#141210] hover:bg-[#F5F2EA]'
+                            } disabled:opacity-50 disabled:cursor-not-allowed`}
+                          >
+                            <ThumbsDown className="w-3.5 h-3.5" />
+                          </button>
+                          {fbState?.status === 'submitted' && (
+                            <span className="text-[11px] text-[#7A6A58]">
+                              Đã ghi nhận phản hồi
+                            </span>
+                          )}
+                        </div>
+
+                        {fbState?.status === 'note_open' && (
+                          <div className="w-full flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={fbState.note}
+                              onChange={(e) => handleFeedbackNoteChange(m.id, e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void handleSubmitThumbsDown(m.id, msgIndex);
+                                }
+                              }}
+                              placeholder="Góp ý thêm (không bắt buộc)..."
+                              aria-label="Góp ý về câu trả lời"
+                              className="flex-1 min-h-[44px] px-2.5 py-1.5 text-xs rounded-lg border border-[#E9E4DC] bg-white text-[#141210] placeholder-[#7A6A58] focus:outline-hidden focus:border-[#8C1D2C]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleSubmitThumbsDown(m.id, msgIndex)}
+                              className="min-h-[44px] px-3 py-1.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-xs font-medium transition-colors shrink-0"
+                            >
+                              Gửi
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
 
               {/* Thinking Indicator */}
               {isThinking && (
