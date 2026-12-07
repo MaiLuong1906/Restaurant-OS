@@ -255,3 +255,85 @@ def test_extract_voucher_code_avoids_common_words_and_handles_filler():
     assert engine._extract_voucher_code("Áp mã voucher PHOCO10") == "PHOCO10"
     assert engine._extract_voucher_code("Áp mã GIAM50XYZ") == "GIAM50XYZ"
     assert engine._extract_voucher_code("Dùng code PHOCO10") == "PHOCO10"
+
+
+def test_chat_endpoint_rate_limit_blocks_11th_message(monkeypatch):
+    from fastapi.testclient import TestClient
+    from sse_starlette.sse import AppStatus
+    import main as app_main
+
+    AppStatus.should_exit_event = None
+    app_main.session_rate_limiter.reset()
+
+    def _fast_stream(session_id: str, message: str):
+        yield {"event": "text", "data": "Dạ xin chào quý khách!"}
+        yield {"event": "done", "data": json.dumps({"status": "completed", "session_id": session_id})}
+
+    monkeypatch.setattr(app_main.chat_engine, "process_chat_stream", _fast_stream)
+
+    sid = str(uuid.uuid4())
+    with TestClient(app_main.app) as client:
+        for i in range(10):
+            resp = client.post("/api/v1/chat", json={"session_id": sid, "message": f"Tin nhắn {i + 1}"})
+            assert resp.status_code == 200
+            assert "event: error" not in resp.text
+
+        # 11th message within 1 minute must be blocked with friendly Vietnamese message
+        resp_11 = client.post("/api/v1/chat", json={"session_id": sid, "message": "Tin nhắn 11"})
+        assert resp_11.status_code == 200
+        assert "event: error" in resp_11.text
+        assert "Quý khách nhắn hơi nhanh" in resp_11.text
+        assert "Traceback" not in resp_11.text
+
+
+def test_chat_endpoint_timeout_returns_friendly_error_event(monkeypatch):
+    import time as _time
+    from fastapi.testclient import TestClient
+    from sse_starlette.sse import AppStatus
+    import main as app_main
+    from config import Settings
+
+    AppStatus.should_exit_event = None
+    app_main.session_rate_limiter.reset()
+
+    def _hanging_stream(session_id: str, message: str):
+        _time.sleep(0.3)
+        yield {"event": "text", "data": "Should never arrive"}
+
+    monkeypatch.setattr(app_main.chat_engine, "process_chat_stream", _hanging_stream)
+    monkeypatch.setattr(
+        app_main,
+        "get_settings",
+        lambda: Settings(_env_file=None, chat_endpoint_timeout_seconds=0.05),
+    )
+
+    sid = str(uuid.uuid4())
+    with TestClient(app_main.app) as client:
+        resp = client.post("/api/v1/chat", json={"session_id": sid, "message": "Câu hỏi bị treo"})
+    assert resp.status_code == 200
+    assert "event: error" in resp.text
+    assert "vui lòng thử lại" in resp.text.lower()
+    assert "TimeoutError" not in resp.text
+    assert "Traceback" not in resp.text
+
+
+def test_chat_engine_logs_latency_ms_in_tool_calls_meta():
+    from services.logger import ChatLogger
+
+    logger = ChatLogger(database_url="postgresql://invalid:5439/none")
+    logger._memory_messages.clear()
+    engine = ChatEngine(chat_logger=logger, force_mock_llm=True)
+
+    sid = str(uuid.uuid4())
+    events = list(engine.process_chat_stream(sid, "Quán có wifi không?"))
+    assert any(e["event"] == "done" for e in events)
+
+    recorded = logger._memory_messages.get(sid, [])
+    assistant_entries = [m for m in recorded if m["role"] == "assistant"]
+    assert len(assistant_entries) == 1
+    entry = assistant_entries[0]
+    assert isinstance(entry.get("latency_ms"), int)
+    assert entry["latency_ms"] >= 0
+    meta_items = [tc["_meta"] for tc in (entry.get("tool_calls") or []) if isinstance(tc, dict) and "_meta" in tc]
+    assert len(meta_items) == 1
+    assert meta_items[0]["latency_ms"] == entry["latency_ms"]
