@@ -46,8 +46,16 @@ public class BomStockDeductionService {
 
     public static final String TRANSACTION_TYPE_BOM_DEDUCTION = "BOM_DEDUCTION";
     public static final String DISH_AVAILABILITY_TOPIC = "/topic/dishes/availability";
+    public static final String INVENTORY_STOCK_TOPIC = "/topic/inventory/stock";
 
     public record DishAvailabilityEvent(UUID dishId, Boolean isAvailable, String soldOutReason, Instant timestamp) {}
+
+    public record InventoryStockEvent(
+            UUID inventoryItemId,
+            BigDecimal currentStock,
+            BigDecimal minimumThreshold,
+            String stockStatus,
+            Instant timestamp) {}
 
     private final DishRecipeRepository dishRecipeRepository;
     private final DishRepository dishRepository;
@@ -190,6 +198,16 @@ public class BomStockDeductionService {
             inventoryTransactionRepository.saveAll(ledgerEntries);
         }
 
+        List<InventoryStockEvent> stockEvents = updatedItems.stream()
+                .map(inv -> new InventoryStockEvent(
+                        inv.getId(),
+                        inv.getCurrentStock(),
+                        inv.getMinimumThreshold(),
+                        DishBomService.resolveStockStatus(inv.getCurrentStock(), inv.getMinimumThreshold()),
+                        now))
+                .toList();
+        publishInventoryStockAfterCommit(stockEvents);
+
         autoLockAffectedDishes(touchedInventoryIds, inventoryMap, now);
     }
 
@@ -260,6 +278,33 @@ public class BomStockDeductionService {
         if (!dishesToLock.isEmpty()) {
             dishRepository.saveAll(dishesToLock);
             publishDishAvailabilityAfterCommit(events);
+        }
+    }
+
+    private void publishInventoryStockAfterCommit(List<InventoryStockEvent> events) {
+        if (messagingTemplate == null || events.isEmpty()) {
+            return;
+        }
+        Runnable sendTask = () -> {
+            for (InventoryStockEvent event : events) {
+                try {
+                    messagingTemplate.convertAndSend(INVENTORY_STOCK_TOPIC, event);
+                } catch (Exception ex) {
+                    log.warn("Không thể broadcast tồn kho nguyên liệu {} qua STOMP: {}",
+                            event.inventoryItemId(), ex.getMessage());
+                }
+            }
+        };
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    sendTask.run();
+                }
+            });
+        } else {
+            sendTask.run();
         }
     }
 

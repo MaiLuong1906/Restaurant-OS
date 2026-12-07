@@ -139,6 +139,9 @@ class BomStockDeductionServiceTest {
         assertThat(tx.getBalanceAfter()).isEqualByComparingTo("4.780");
         assertThat(tx.getCostPrice()).isEqualTo(44_000L);
         assertThat(tx.getPerformedBy()).isEqualTo(userId);
+        verify(messagingTemplate).convertAndSend(
+                eq(BomStockDeductionService.INVENTORY_STOCK_TOPIC),
+                any(BomStockDeductionService.InventoryStockEvent.class));
     }
 
     @Test
