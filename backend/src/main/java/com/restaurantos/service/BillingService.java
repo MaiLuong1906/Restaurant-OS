@@ -1,5 +1,7 @@
 package com.restaurantos.service;
 
+import com.restaurantos.common.enums.Permission;
+import com.restaurantos.common.enums.UserRole;
 import com.restaurantos.config.VietQrProperties;
 import com.restaurantos.dto.BillingDtos.RequestPaymentRequest;
 import com.restaurantos.dto.BillingDtos.RequestPaymentResponse;
@@ -11,13 +13,17 @@ import com.restaurantos.entity.OrderEntity;
 import com.restaurantos.entity.OrderItemEntity;
 import com.restaurantos.entity.PaymentEntity;
 import com.restaurantos.entity.TableEntity;
+import com.restaurantos.entity.TableReservationEntity;
 import com.restaurantos.exception.BusinessException;
 import com.restaurantos.repository.BillRepository;
 import com.restaurantos.repository.OrderItemRepository;
 import com.restaurantos.repository.OrderRepository;
 import com.restaurantos.repository.PaymentRepository;
 import com.restaurantos.repository.TableRepository;
+import com.restaurantos.repository.TableReservationRepository;
 import com.restaurantos.security.CustomerTableAuthService;
+import com.restaurantos.security.JwtTokenProvider;
+import io.jsonwebtoken.JwtException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -61,9 +67,11 @@ public class BillingService {
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
     private final TableRepository tableRepository;
+    private final TableReservationRepository tableReservationRepository;
     private final BillRepository billRepository;
     private final PaymentRepository paymentRepository;
     private final CustomerTableAuthService customerTableAuthService;
+    private final JwtTokenProvider jwtTokenProvider;
     private final VietQrProperties vietQrProperties;
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
     private final ObjectProvider<TableSessionService> tableSessionServiceProvider;
@@ -201,6 +209,7 @@ public class BillingService {
     public SettleOrderResponse settleOrder(
             UUID orderId,
             UUID cashierId,
+            UserRole cashierRole,
             String headerIdempotencyKey,
             SettleOrderRequest request
     ) {
@@ -251,10 +260,37 @@ public class BillingService {
                 .or(() -> tableRepository.findById(order.getTableId()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bàn của đơn hàng"));
 
+        // M1: Chặn settle 409 rõ ràng nếu bàn đang SEATED từ reservation có cọc giữ chỗ (> 0) để tuyệt đối không thu thừa 2 lần
+        List<TableReservationEntity> seatedWithDeposits =
+                tableReservationRepository.findActiveSeatedWithDepositByTableId(table.getId());
+        if (seatedWithDeposits != null && !seatedWithDeposits.isEmpty()) {
+            long totalDeposit = seatedWithDeposits.stream()
+                    .mapToLong(r -> r.getDepositAmount() != null ? r.getDepositAmount() : 0L)
+                    .sum();
+            throw BusinessException.conflict(
+                    "RESERVATION_DEPOSIT_UNSUPPORTED_IN_SETTLE",
+                    "Bàn đang có tiền cọc đặt bàn (" + totalDeposit
+                            + " VND) chưa được khấu trừ. Không thể chốt thanh toán toàn bộ hóa đơn để tránh thu thừa tiền khách."
+            );
+        }
+
+        // M2: Chặn settle 409 nếu đơn vẫn còn món WAITING (chưa chế biến xong / chưa phục vụ)
+        List<OrderItemEntity> orderItems = orderItemRepository.findByOrderId(order.getId());
+        long waitingCount = orderItems != null
+                ? orderItems.stream().filter(i -> "WAITING".equalsIgnoreCase(i.getStatus())).count()
+                : 0L;
+        if (waitingCount > 0) {
+            throw BusinessException.conflict(
+                    "ORDER_HAS_WAITING_ITEMS",
+                    "Đơn hàng vẫn còn " + waitingCount
+                            + " món đang chờ bếp chế biến (WAITING). Vui lòng hoàn tất hoặc từ chối món trước khi thanh toán."
+            );
+        }
+
         Instant now = Instant.now();
 
         // 3. Công thức tiền tệ nguyên VND khớp tuyệt đối chk_bills_math_balance (V3)
-        long subtotal = resolveCanonicalSubtotal(order);
+        long subtotal = computeSubtotalFromItems(order, orderItems);
         long discountAmount = (request != null && request.discountAmount() != null) ? request.discountAmount() : 0L;
         if (discountAmount < 0 || discountAmount > subtotal) {
             throw BusinessException.badRequest(
@@ -262,6 +298,40 @@ public class BillingService {
                     "Số tiền giảm giá phải nằm trong khoảng từ 0 đến " + subtotal + " VND."
             );
         }
+
+        // M3: Kiểm tra trần giảm giá theo Role (OWNER 100% / MANAGER 20% / CASHIER 5%) & bắt buộc PIN duyệt khi vượt trần
+        UUID approvedDiscountBy = null;
+        if (discountAmount > 0 && subtotal > 0) {
+            int discountPercent = (int) Math.ceil((discountAmount * 100.0) / subtotal);
+            UserRole effectiveRole = cashierRole != null ? cashierRole : UserRole.CASHIER;
+            int roleCeiling = effectiveRole.getDefaultDiscountCeiling();
+            if (discountPercent > roleCeiling) {
+                String approvalToken = request != null ? trimToNull(request.managerApprovalToken()) : null;
+                if (approvalToken == null) {
+                    throw new BusinessException(
+                            HttpStatus.FORBIDDEN,
+                            "DISCOUNT_APPROVAL_REQUIRED",
+                            "Mức giảm giá " + discountPercent + "% vượt trần cho phép (" + roleCeiling
+                                    + "%) của " + effectiveRole.getDisplayName()
+                                    + ". Bắt buộc có mã PIN phê duyệt từ Quản lý/Chủ quán."
+                    );
+                }
+                try {
+                    approvedDiscountBy = jwtTokenProvider.validateManagerApprovalToken(
+                            approvalToken,
+                            Permission.POS_DISCOUNT_OVERRIDE_APPROVE,
+                            discountPercent
+                    );
+                } catch (JwtException | IllegalArgumentException ex) {
+                    throw new BusinessException(
+                            HttpStatus.FORBIDDEN,
+                            "INVALID_APPROVAL_TOKEN",
+                            "Mã phê duyệt giảm giá vượt trần không hợp lệ hoặc đã hết hạn: " + ex.getMessage()
+                    );
+                }
+            }
+        }
+
         long taxAmount = 0L;
         long serviceCharge = 0L;
         long finalAmount = (subtotal - discountAmount) + taxAmount + serviceCharge;
@@ -305,6 +375,7 @@ public class BillingService {
                     .finalAmount(finalAmount)
                     .status("UNPAID")
                     .cashierId(cashierId)
+                    .approvedDiscountBy(approvedDiscountBy)
                     .createdAt(now)
                     .updatedAt(now)
                     .build();
@@ -451,7 +522,10 @@ public class BillingService {
     }
 
     private long resolveCanonicalSubtotal(OrderEntity order) {
-        List<OrderItemEntity> items = orderItemRepository.findByOrderId(order.getId());
+        return computeSubtotalFromItems(order, orderItemRepository.findByOrderId(order.getId()));
+    }
+
+    private long computeSubtotalFromItems(OrderEntity order, List<OrderItemEntity> items) {
         if (items == null || items.isEmpty()) {
             return order.getTotalAmount() != null ? Math.max(0L, order.getTotalAmount()) : 0L;
         }

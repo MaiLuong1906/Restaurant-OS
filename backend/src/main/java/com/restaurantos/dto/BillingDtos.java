@@ -53,8 +53,21 @@ public final class BillingDtos {
             String transactionCode,
 
             @Size(max = 100, message = "idempotencyKey không vượt quá 100 ký tự")
-            String idempotencyKey
-    ) {}
+            String idempotencyKey,
+
+            String managerApprovalToken
+    ) {
+        public SettleOrderRequest(
+                String paymentMethod,
+                Long discountAmount,
+                String discountReason,
+                Long tenderedAmount,
+                String transactionCode,
+                String idempotencyKey
+        ) {
+            this(paymentMethod, discountAmount, discountReason, tenderedAmount, transactionCode, idempotencyKey, null);
+        }
+    }
 
     public record SettleOrderResponse(
             UUID billId,

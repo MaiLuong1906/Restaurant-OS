@@ -52,22 +52,25 @@ public class ReviewService {
     public static final String MANAGER_ALERTS_TOPIC = "/topic/manager/alerts";
     public static final Duration REVIEW_WINDOW = Duration.ofHours(2);
 
+    // M4: Chỉ dùng các cụm từ dài rõ nghĩa, tuyệt đối bỏ từ đơn dễ va chạm ngữ nghĩa sau bỏ dấu (như "sau", "gian", "ruoi")
     private static final List<String> CRITICAL_KEYWORDS_ASCII = List.of(
             "di vat",
-            "sau",
-            "gian",
+            "con sau",
+            "co sau",
+            "con gian",
+            "gian lan",
             "co toc",
             "thit song",
             "do song",
             "oi thiu",
-            "thiu",
             "mui hoi",
             "ngo doc",
             "dau bung",
             "thai do te",
             "mat day",
             "tho lo",
-            "ruoi",
+            "con ruoi",
+            "co ruoi",
             "khong chin",
             "qua te",
             "rat te",

@@ -1,6 +1,7 @@
 package com.restaurantos.controller;
 
 import com.restaurantos.common.dto.ApiResponse;
+import com.restaurantos.common.enums.UserRole;
 import com.restaurantos.dto.BillingDtos;
 import com.restaurantos.entity.UserEntity;
 import com.restaurantos.service.BillingService;
@@ -37,14 +38,35 @@ public class PosBillingController {
             @PathVariable String orderId,
             @Valid @RequestBody(required = false) BillingDtos.SettleOrderRequest request,
             @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey,
+            @RequestHeader(value = "X-Manager-Approval-Token", required = false) String managerApprovalTokenHeader,
             Authentication authentication
     ) {
         UUID uuid = parseUuid(orderId, "orderId");
-        UUID cashierId = (authentication != null && authentication.getPrincipal() instanceof UserEntity user)
-                ? user.getId()
+        UserEntity currentUser = (authentication != null && authentication.getPrincipal() instanceof UserEntity user)
+                ? user
                 : null;
+        UUID cashierId = currentUser != null ? currentUser.getId() : null;
+        UserRole cashierRole = (currentUser != null && currentUser.getRole() != null)
+                ? UserRole.fromCode(currentUser.getRole().getCode()).orElse(UserRole.CASHIER)
+                : UserRole.CASHIER;
+
+        BillingDtos.SettleOrderRequest effectiveRequest = request;
+        if (request != null
+                && (request.managerApprovalToken() == null || request.managerApprovalToken().isBlank())
+                && managerApprovalTokenHeader != null && !managerApprovalTokenHeader.isBlank()) {
+            effectiveRequest = new BillingDtos.SettleOrderRequest(
+                    request.paymentMethod(),
+                    request.discountAmount(),
+                    request.discountReason(),
+                    request.tenderedAmount(),
+                    request.transactionCode(),
+                    request.idempotencyKey(),
+                    managerApprovalTokenHeader.trim()
+            );
+        }
+
         BillingDtos.SettleOrderResponse response =
-                billingService.settleOrder(uuid, cashierId, idempotencyKey, request);
+                billingService.settleOrder(uuid, cashierId, cashierRole, idempotencyKey, effectiveRequest);
         return ResponseEntity.ok(ApiResponse.success(response, response.message()));
     }
 

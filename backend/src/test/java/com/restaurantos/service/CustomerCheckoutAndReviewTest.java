@@ -19,6 +19,8 @@ import com.restaurantos.entity.OrderItemEntity;
 import com.restaurantos.entity.PaymentEntity;
 import com.restaurantos.entity.ReviewEntity;
 import com.restaurantos.entity.TableEntity;
+import com.restaurantos.entity.TableReservationEntity;
+import com.restaurantos.enums.ReservationStatus;
 import com.restaurantos.exception.BusinessException;
 import com.restaurantos.repository.BillRepository;
 import com.restaurantos.repository.OrderItemRepository;
@@ -26,7 +28,9 @@ import com.restaurantos.repository.OrderRepository;
 import com.restaurantos.repository.PaymentRepository;
 import com.restaurantos.repository.ReviewRepository;
 import com.restaurantos.repository.TableRepository;
+import com.restaurantos.repository.TableReservationRepository;
 import com.restaurantos.security.CustomerTableAuthService;
+import com.restaurantos.security.JwtTokenProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -104,6 +108,8 @@ class CustomerCheckoutAndReviewTest {
     @Mock
     private TableRepository tableRepository;
     @Mock
+    private TableReservationRepository tableReservationRepository;
+    @Mock
     private BillRepository billRepository;
     @Mock
     private PaymentRepository paymentRepository;
@@ -111,6 +117,8 @@ class CustomerCheckoutAndReviewTest {
     private ReviewRepository reviewRepository;
     @Mock
     private CustomerTableAuthService customerTableAuthService;
+    @Mock
+    private JwtTokenProvider jwtTokenProvider;
     @Mock
     private ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
     @Mock
@@ -140,9 +148,11 @@ class CustomerCheckoutAndReviewTest {
                 orderRepository,
                 orderItemRepository,
                 tableRepository,
+                tableReservationRepository,
                 billRepository,
                 paymentRepository,
                 customerTableAuthService,
+                jwtTokenProvider,
                 vietQrProperties,
                 messagingTemplateProvider,
                 tableSessionServiceProvider
@@ -259,7 +269,8 @@ class CustomerCheckoutAndReviewTest {
 
             TransactionSynchronizationManager.initSynchronization();
             try {
-                SettleOrderResponse res = billingService.settleOrder(orderId, cashierId, idemKey, req);
+                // MANAGER có trần giảm giá 20% (50,000 / 250,000 = 20% -> trong trần, không cần PIN duyệt)
+                SettleOrderResponse res = billingService.settleOrder(orderId, cashierId, UserRole.MANAGER, idemKey, req);
 
                 // Kiểm tra công thức chk_bills_math_balance: (250000 - 50000) + 0 + 0 = 200000
                 assertThat(res.subtotal()).isEqualTo(250000L);
@@ -312,7 +323,7 @@ class CustomerCheckoutAndReviewTest {
             when(paymentRepository.saveAndFlush(any(PaymentEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
             SettleOrderResponse first = billingService.settleOrder(
-                    orderId, cashierId, "idem-settle-1",
+                    orderId, cashierId, UserRole.CASHIER, "idem-settle-1",
                     new SettleOrderRequest("VIETQR", 0L, null, null, "TXN-01", "idem-settle-1")
             );
             verify(tableSessionService, never()).closeSession(any());
@@ -333,7 +344,7 @@ class CustomerCheckoutAndReviewTest {
             when(tableRepository.findById(tableId)).thenReturn(Optional.of(table));
 
             SettleOrderResponse replay = billingService.settleOrder(
-                    orderId, cashierId, "idem-settle-1",
+                    orderId, cashierId, UserRole.CASHIER, "idem-settle-1",
                     new SettleOrderRequest("VIETQR", 0L, null, null, "TXN-01", "idem-settle-1")
             );
             assertThat(replay.billCode()).isEqualTo(first.billCode());
@@ -345,7 +356,7 @@ class CustomerCheckoutAndReviewTest {
         @DisplayName("RBAC POS Settle: bảo vệ bằng POS:SETTLEMENT:EXECUTE (chỉ CASHIER/MANAGER/OWNER, chặn WAITER/CHEF)")
         void posBillingController_hasCorrectPreAuthorizePermission() throws NoSuchMethodException {
             Method settleMethod = PosBillingController.class.getMethod(
-                    "settleOrder", String.class, SettleOrderRequest.class, String.class, Authentication.class);
+                    "settleOrder", String.class, SettleOrderRequest.class, String.class, String.class, Authentication.class);
             PreAuthorize auth = settleMethod.getAnnotation(PreAuthorize.class);
             assertThat(auth).isNotNull();
             assertThat(auth.value()).contains("POS:SETTLEMENT:EXECUTE");
@@ -355,6 +366,106 @@ class CustomerCheckoutAndReviewTest {
             assertThat(UserRole.OWNER.getPermissions()).contains(Permission.POS_SETTLEMENT_EXECUTE);
             assertThat(UserRole.WAITER.getPermissions()).doesNotContain(Permission.POS_SETTLEMENT_EXECUTE);
             assertThat(UserRole.CHEF.getPermissions()).doesNotContain(Permission.POS_SETTLEMENT_EXECUTE);
+        }
+
+        @Test
+        @DisplayName("M1: Chặn settle 409 khi bàn đang SEATED từ reservation có cọc giữ chỗ (> 0) chống thu thừa 2 lần")
+        void settleOrder_whenTableHasSeatedReservationDeposit_throws409() {
+            TableReservationEntity depositReservation = TableReservationEntity.builder()
+                    .id(UUID.randomUUID())
+                    .status(ReservationStatus.SEATED)
+                    .depositAmount(200000L)
+                    .build();
+
+            when(paymentRepository.findByIdempotencyKey("idem-deposit-1")).thenReturn(Optional.empty());
+            when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+            when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table));
+            when(tableReservationRepository.findActiveSeatedWithDepositByTableId(tableId))
+                    .thenReturn(List.of(depositReservation));
+
+            assertThatThrownBy(() -> billingService.settleOrder(
+                    orderId, cashierId, UserRole.CASHIER, "idem-deposit-1",
+                    new SettleOrderRequest("CASH", 0L, null, 250000L, null, "idem-deposit-1")
+            ))
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(ex -> {
+                        BusinessException be = (BusinessException) ex;
+                        assertThat(be.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                        assertThat(be.getErrorCode()).isEqualTo("RESERVATION_DEPOSIT_UNSUPPORTED_IN_SETTLE");
+                    });
+
+            verify(billRepository, never()).saveAndFlush(any());
+            verify(paymentRepository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        @DisplayName("M2: Chặn settle 409 khi đơn vẫn còn món WAITING (chưa phục vụ)")
+        void settleOrder_whenOrderHasWaitingItems_throws409() {
+            OrderItemEntity waitingItem = OrderItemEntity.builder()
+                    .id(UUID.randomUUID()).orderId(orderId).quantity(1).unitPrice(75000L).status("WAITING").build();
+
+            when(paymentRepository.findByIdempotencyKey("idem-waiting-1")).thenReturn(Optional.empty());
+            when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+            when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table));
+            when(tableReservationRepository.findActiveSeatedWithDepositByTableId(tableId)).thenReturn(List.of());
+            when(orderItemRepository.findByOrderId(orderId)).thenReturn(List.of(waitingItem));
+
+            assertThatThrownBy(() -> billingService.settleOrder(
+                    orderId, cashierId, UserRole.CASHIER, "idem-waiting-1",
+                    new SettleOrderRequest("CASH", 0L, null, 75000L, null, "idem-waiting-1")
+            ))
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(ex -> {
+                        BusinessException be = (BusinessException) ex;
+                        assertThat(be.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                        assertThat(be.getErrorCode()).isEqualTo("ORDER_HAS_WAITING_ITEMS");
+                    });
+
+            verify(billRepository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        @DisplayName("M3: CASHIER giảm giá vượt trần 5% không có approvalToken -> 403; có approvalToken hợp lệ -> 200 & lưu approvedDiscountBy")
+        void settleOrder_discountExceedsCashierCeiling_requiresValidManagerApprovalToken() {
+            OrderItemEntity servedItem = OrderItemEntity.builder()
+                    .id(UUID.randomUUID()).orderId(orderId).quantity(2).unitPrice(100000L).status("SERVED").build();
+
+            when(paymentRepository.findByIdempotencyKey(any())).thenReturn(Optional.empty());
+            when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+            when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table));
+            when(tableReservationRepository.findActiveSeatedWithDepositByTableId(tableId)).thenReturn(List.of());
+            when(orderItemRepository.findByOrderId(orderId)).thenReturn(List.of(servedItem));
+
+            // 1. CASHIER giảm 20,000 / 200,000 = 10% (> trần 5%) không có approvalToken -> 403 DISCOUNT_APPROVAL_REQUIRED
+            assertThatThrownBy(() -> billingService.settleOrder(
+                    orderId, cashierId, UserRole.CASHIER, "idem-disc-no-pin",
+                    new SettleOrderRequest("CASH", 20000L, "Khách VIP", 180000L, null, "idem-disc-no-pin", null)
+            ))
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(ex -> {
+                        BusinessException be = (BusinessException) ex;
+                        assertThat(be.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                        assertThat(be.getErrorCode()).isEqualTo("DISCOUNT_APPROVAL_REQUIRED");
+                    });
+
+            // 2. Có approvalToken hợp lệ từ Manager -> 200 OK và lưu đúng approvedDiscountBy
+            UUID managerId = UUID.randomUUID();
+            when(jwtTokenProvider.validateManagerApprovalToken(
+                    "valid-manager-approval-jwt", Permission.POS_DISCOUNT_OVERRIDE_APPROVE, 10))
+                    .thenReturn(managerId);
+            when(orderRepository.findByTableIdAndStatusIn(eq(tableId), any())).thenReturn(List.of());
+            when(billRepository.saveAndFlush(any(BillEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+            when(paymentRepository.saveAndFlush(any(PaymentEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            SettleOrderResponse approvedRes = billingService.settleOrder(
+                    orderId, cashierId, UserRole.CASHIER, "idem-disc-with-pin",
+                    new SettleOrderRequest("CASH", 20000L, "Khách VIP", 180000L, null, "idem-disc-with-pin", "valid-manager-approval-jwt")
+            );
+            assertThat(approvedRes.finalAmount()).isEqualTo(180000L);
+
+            ArgumentCaptor<BillEntity> billCaptor = ArgumentCaptor.forClass(BillEntity.class);
+            verify(billRepository, times(2)).saveAndFlush(billCaptor.capture());
+            assertThat(billCaptor.getAllValues().get(0).getApprovedDiscountBy()).isEqualTo(managerId);
         }
     }
 
@@ -523,6 +634,34 @@ class CustomerCheckoutAndReviewTest {
                     .toList();
             assertThat(publicFieldNames).noneMatch(f -> f.toLowerCase().contains("phone"));
             assertThat(responseFieldNames).noneMatch(f -> f.toLowerCase().contains("phone"));
+        }
+
+        @Test
+        @DisplayName("M4 False-Positive Guard: Comment 5 sao chứa 'sau 10 phút' hoặc 'thời gian phục vụ nhanh' phải ra POSITIVE, không bắn Red Alert")
+        void createReview_normalCommentsWithSauAndThoiGian_mustBePositiveWithoutRedAlert() {
+            when(orderRepository.findById(orderId)).thenReturn(Optional.of(paidOrder));
+            when(reviewRepository.findByIdempotencyKey(any())).thenReturn(Optional.empty());
+            when(billRepository.findTopByOrderIdAndStatusOrderByPaidAtDesc(orderId, "PAID")).thenReturn(Optional.of(paidBill));
+            when(reviewRepository.findByOrderId(orderId)).thenReturn(Optional.empty());
+            when(reviewRepository.saveAndFlush(any(ReviewEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            ReviewResponse res1 = reviewService.createReview(
+                    tableToken,
+                    "rev-fp-sau",
+                    new CreateReviewRequest(orderId.toString(), 5, 5, 5, "Món ra sau 10 phút nhưng rất ngon", "Lan", null, "rev-fp-sau")
+            );
+            assertThat(res1.sentimentLabel()).isEqualTo("POSITIVE");
+            assertThat(res1.alertTriggered()).isFalse();
+
+            ReviewResponse res2 = reviewService.createReview(
+                    tableToken,
+                    "rev-fp-thoigian",
+                    new CreateReviewRequest(orderId.toString(), 5, 5, 5, "Thời gian phục vụ nhanh, rưới nước mắm rất vừa miệng", "Hùng", null, "rev-fp-thoigian")
+            );
+            assertThat(res2.sentimentLabel()).isEqualTo("POSITIVE");
+            assertThat(res2.alertTriggered()).isFalse();
+
+            verify(messagingTemplate, never()).convertAndSend(any(String.class), any(Object.class));
         }
     }
 }
