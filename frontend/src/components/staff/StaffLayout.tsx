@@ -2,10 +2,12 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { Home, Calendar, DollarSign, User } from 'lucide-react';
+import { usePathname, useRouter } from 'next/navigation';
+import { Home, Calendar, DollarSign, User, LogOut } from 'lucide-react';
 import { QuickActionItem } from '@/components/staff/QuickActions';
 import { QuickActionsFab } from '@/components/staff/QuickActionsFab';
+import { RoleGuard } from '@/components/auth/RoleGuard';
+import { authService } from '@/lib/auth-service';
 
 export interface StaffLayoutProps {
   children: React.ReactNode;
@@ -19,6 +21,12 @@ export function StaffLayout({
   quickActions,
 }: StaffLayoutProps) {
   const pathname = usePathname();
+  const router = useRouter();
+
+  const handleLogout = () => {
+    authService.logoutStaff();
+    router.replace('/login');
+  };
 
   const navItems = [
     { href: homeHref, label: 'Trang chủ', icon: Home },
@@ -52,12 +60,22 @@ export function StaffLayout({
               </Link>
             );
           })}
+          <button
+            type="button"
+            onClick={handleLogout}
+            aria-label="Đăng xuất"
+            title="Đăng xuất"
+            className="min-h-[40px] px-3 rounded-md font-semibold text-sm text-[#7A6A58] hover:bg-red-50 hover:text-[#D14B3A] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <LogOut className="h-4 w-4" />
+            <span>Đăng xuất</span>
+          </button>
         </nav>
       </header>
 
       {/* Vùng nội dung chính với padding bottom cho mobile để không bị che bởi fixed bottom nav */}
       <main className="flex-1 pb-[calc(80px+env(safe-area-inset-bottom))] md:pb-6">
-        {children}
+        <RoleGuard>{children}</RoleGuard>
       </main>
 
       {/* FAB Thao tác nhanh cho Mobile */}

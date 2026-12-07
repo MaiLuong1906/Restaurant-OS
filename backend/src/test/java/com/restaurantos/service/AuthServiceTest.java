@@ -185,4 +185,67 @@ class AuthServiceTest {
         assertThat(me.permissions()).doesNotContain(Permission.USER_ACCOUNT_DELETE.getAuthority());
         assertThat(me.permissions()).doesNotContain(Permission.REPORT_FINANCE_PNL_BCG_VIEW.getAuthority());
     }
+
+    @Test
+    @DisplayName("Đăng nhập nhân sự bằng SĐT có khoảng trắng (VD: '0901 234 567') vẫn chuẩn hóa và thành công")
+    void loginStaff_withSpacedPhone_success() {
+        UserEntity waiter = buildUser("WAITER", "waiter1", "0901234567", "secret123", null, true);
+        when(userRepository.findByPhoneAndDeletedAtIsNull("0901234567")).thenReturn(Optional.of(waiter));
+
+        LoginResponse res = authService.loginStaff(new LoginRequest("0901 234 567", "secret123"));
+        assertThat(res.accessToken()).isNotBlank();
+        assertThat(res.user().getRoleCode()).isEqualTo("WAITER");
+    }
+
+    @Test
+    @DisplayName("Tài khoản có passwordHash null trả về 401 thay vì 500 NullPointerException")
+    void loginStaff_nullPasswordHash_throws401() {
+        UserEntity userWithoutPass = buildUser("STAFF", "nopass", "0908888888", "secret123", null, true);
+        userWithoutPass.setPasswordHash(null);
+        when(userRepository.findByPhoneAndDeletedAtIsNull("0908888888")).thenReturn(Optional.of(userWithoutPass));
+
+        assertThatThrownBy(() -> authService.loginStaff(new LoginRequest("0908888888", "secret123")))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    @DisplayName("Đăng nhập sai 5 lần liên tiếp -> lần thứ 6 bị khóa tạm 429 Too Many Requests")
+    void loginStaff_rateLimitAfter5FailedAttempts_throws429() {
+        UserEntity waiter = buildUser("WAITER", "waiter1", "0907777777", "secret123", null, true);
+        when(userRepository.findByPhoneAndDeletedAtIsNull("0907777777")).thenReturn(Optional.of(waiter));
+
+        for (int i = 0; i < 5; i++) {
+            assertThatThrownBy(() -> authService.loginStaff(new LoginRequest("0907777777", "wrongpass")))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                    .isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+
+        assertThatThrownBy(() -> authService.loginStaff(new LoginRequest("0907777777", "secret123")))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    @Test
+    @DisplayName("KDS PIN sai 5 lần liên tiếp trên cùng tablet -> lần thứ 6 bị khóa tạm 429")
+    void loginKdsPin_rateLimitAfter5FailedAttempts_throws429() {
+        UserEntity chef = buildUser("CHEF", "chef1", "0902222222", "pass", "2222", true);
+        when(userRepository.findActiveUsersWithPinByRoleCodes(List.of("CHEF", "MANAGER", "OWNER")))
+                .thenReturn(List.of(chef));
+
+        for (int i = 0; i < 5; i++) {
+            assertThatThrownBy(() -> authService.loginKdsPin(new KdsPinLoginRequest("9999", "tablet-rate")))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                    .isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+
+        assertThatThrownBy(() -> authService.loginKdsPin(new KdsPinLoginRequest("2222", "tablet-rate")))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    }
 }

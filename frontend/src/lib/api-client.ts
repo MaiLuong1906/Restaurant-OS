@@ -17,6 +17,17 @@ export class ApiError extends Error {
   }
 }
 
+const AUTH_ACTION_ENDPOINTS = new Set([
+  '/auth/login',
+  '/auth/kds-pin',
+  '/auth/verify-manager-pin',
+]);
+
+function isAuthActionEndpoint(endpoint: string): boolean {
+  const normalizedPath = (endpoint.startsWith('/') ? endpoint : `/${endpoint}`).split('?')[0];
+  return AUTH_ACTION_ENDPOINTS.has(normalizedPath);
+}
+
 export async function fetchApi<T>(
   endpoint: string,
   options: RequestInit = {}
@@ -56,19 +67,25 @@ export async function fetchApi<T>(
       headers,
     });
 
-    if (response.status === 401) {
-      // Khi gặp 401 Unauthorized, tự động xóa auth session để bảo mật
+    if (response.status === 401 && !isAuthActionEndpoint(endpoint)) {
+      // Chỉ xóa auth session khi phiên hiện tại hết hạn/không hợp lệ;
+      // không xóa khi người dùng nhập sai mật khẩu (/auth/login) hoặc sai PIN Quản lý (/auth/verify-manager-pin)
       useAuthStore.getState().clearAuth();
     }
 
-    const json: ApiResponse<T> = await response.json();
+    let json: ApiResponse<T> | null = null;
+    try {
+      json = (await response.json()) as ApiResponse<T>;
+    } catch {
+      json = null;
+    }
 
-    if (!response.ok || !json.success) {
+    if (!response.ok || !json || !json.success) {
       throw new ApiError(
-        json.error?.code || `HTTP_${response.status}`,
-        json.error?.message || json.message || 'Yêu cầu thất bại',
+        json?.error?.code || `HTTP_${response.status}`,
+        json?.error?.message || json?.message || response.statusText || 'Yêu cầu thất bại',
         response.status,
-        json.error?.details
+        json?.error?.details
       );
     }
 
