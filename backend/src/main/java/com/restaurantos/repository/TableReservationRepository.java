@@ -87,4 +87,12 @@ public interface TableReservationRepository
             @Param("activeStatuses") Collection<ReservationStatus> activeStatuses,
             @Param("fromTime") Instant fromTime
     );
+
+    @Query("""
+            SELECT r FROM TableReservationEntity r
+            WHERE r.table.id = :tableId
+              AND r.status = com.restaurantos.enums.ReservationStatus.SEATED
+              AND r.depositAmount > 0
+            """)
+    java.util.List<TableReservationEntity> findActiveSeatedWithDepositByTableId(@Param("tableId") UUID tableId);
 }
