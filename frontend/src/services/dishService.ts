@@ -8,6 +8,13 @@ import {
   UpdateDishRequest,
 } from '../types/dish';
 import { PageResponse } from '../types/user';
+import {
+  DishBomResponse,
+  InventoryThresholdResponse,
+  UpdateDishBomRequest,
+  UpdateInventoryThresholdRequest,
+} from '../types/bom';
+import { InventoryItemStock } from './inventory';
 
 export const dishService = {
   /**
@@ -163,5 +170,56 @@ export const dishService = {
     );
     const savings = Math.max(0, totalCost - comboPrice);
     return { totalCost, savings };
+  },
+
+  /**
+   * Lấy công thức BOM, giá vốn VND & Food Cost % của một món ăn (UC_OWN_03)
+   * Endpoint: GET /api/v1/admin/dishes/{dishId}/bom
+   */
+  async getDishBom(dishId: string): Promise<DishBomResponse> {
+    return fetchApi<DishBomResponse>(`/admin/dishes/${dishId}/bom`, {
+      method: 'GET',
+    });
+  },
+
+  /**
+   * Cập nhật công thức BOM và cờ tự động khóa món khi thiếu kho (UC_OWN_03)
+   * Endpoint: PUT /api/v1/admin/dishes/{dishId}/bom
+   */
+  async updateDishBom(
+    dishId: string,
+    request: UpdateDishBomRequest
+  ): Promise<DishBomResponse> {
+    return fetchApi<DishBomResponse>(`/admin/dishes/${dishId}/bom`, {
+      method: 'PUT',
+      body: JSON.stringify(request),
+    });
+  },
+
+  /**
+   * Cập nhật nhanh ngưỡng tồn kho an toàn tối thiểu của một nguyên liệu (UC_OWN_03)
+   * Endpoint: PATCH /api/v1/admin/inventory/{inventoryItemId}/threshold
+   */
+  async updateInventoryThreshold(
+    inventoryItemId: string,
+    request: UpdateInventoryThresholdRequest
+  ): Promise<InventoryThresholdResponse> {
+    return fetchApi<InventoryThresholdResponse>(
+      `/admin/inventory/${inventoryItemId}/threshold`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(request),
+      }
+    );
+  },
+
+  /**
+   * Lấy danh sách nguyên liệu kho phục vụ chọn định lượng BOM
+   * Endpoint: GET /api/v1/inventory/items
+   */
+  async getInventoryItemsForBom(): Promise<InventoryItemStock[]> {
+    return fetchApi<InventoryItemStock[]>('/inventory/items', {
+      method: 'GET',
+    });
   },
 };

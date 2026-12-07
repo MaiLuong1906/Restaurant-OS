@@ -33,6 +33,11 @@ export default function AdminMenuBomPage() {
     PERMISSIONS.MENU_CATALOG_CREATE_UPDATE,
     userPermissions
   );
+  const canEditBom = hasPermission(
+    staffUser?.role,
+    PERMISSIONS.MENU_BOM_RECIPE_UPDATE,
+    userPermissions
+  );
 
   const [pageData, setPageData] = React.useState<PageResponse<DishResponseDto> | null>(null);
   const [dishes, setDishes] = React.useState<DishResponseDto[]>([]);
@@ -459,6 +464,8 @@ export default function AdminMenuBomPage() {
               onEdit={(d) => setEditDish(d)}
               onDelete={(d) => setDeleteDish(d)}
               canEdit={canManageCatalog}
+              canEditBom={canEditBom}
+              onNotify={(msg, type) => showToast(type === 'error' ? `❌ ${msg}` : msg)}
             />
           </div>
         </div>

@@ -5,20 +5,30 @@ import { Edit2, Trash2, Package, ChevronRight, UtensilsCrossed, Layers } from 'l
 import { formatVND } from '@/lib/utils';
 import { dishService } from '@/services/dishService';
 import { DISH_CATEGORY_LABELS, DishCategory, DishResponseDto } from '@/types/dish';
+import { DishBomEditor } from './DishBomEditor';
 
 export interface DishDetailPanelProps {
   dish: DishResponseDto | null;
   onEdit: (dish: DishResponseDto) => void;
   onDelete: (dish: DishResponseDto) => void;
   canEdit?: boolean;
+  canEditBom?: boolean;
+  onNotify?: (message: string, type: 'success' | 'error') => void;
 }
 
 /**
- * Panel chi tiết món ăn — Dumb Component
+ * Panel chi tiết món ăn
  * - Nếu isCombo: hiển thị danh sách comboItems
- * - Nếu không: hiển thị BOM placeholder (Coming Soon)
+ * - Nếu không: hiển thị trình quản lý định lượng BOM Recipe (UC_OWN_03)
  */
-export function DishDetailPanel({ dish, onEdit, onDelete, canEdit = true }: DishDetailPanelProps) {
+export function DishDetailPanel({
+  dish,
+  onEdit,
+  onDelete,
+  canEdit = true,
+  canEditBom = false,
+  onNotify,
+}: DishDetailPanelProps) {
   if (!dish) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center py-20 text-stone-300">
@@ -279,13 +289,13 @@ export function DishDetailPanel({ dish, onEdit, onDelete, canEdit = true }: Dish
         </div>
       )}
 
-      {/* BOM Placeholder (non-combo) */}
+      {/* BOM Recipe Editor (non-combo) */}
       {!dish.isCombo && (
-        <div className="flex-1 flex flex-col items-center justify-center border-2 border-dashed border-stone-200 rounded-xl py-12 text-stone-300">
-          <span className="text-4xl mb-3">📋</span>
-          <p className="text-sm font-semibold text-stone-400">BOM Định Lượng Nguyên Liệu</p>
-          <p className="text-xs text-stone-400 mt-1">Tính năng sẽ ra mắt trong Sprint tiếp theo</p>
-        </div>
+        <DishBomEditor
+          dish={dish}
+          canEditBom={canEditBom}
+          onNotify={onNotify}
+        />
       )}
     </div>
   );
