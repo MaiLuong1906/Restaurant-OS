@@ -298,7 +298,7 @@ class DishServiceTest {
                 null,
                 true,
                 true,
-                List.of(new ComboItemRequest(subDishId, 1))
+                List.of(new ComboItemRequest(subDishId, 2))
         );
 
         when(dishRepository.existsByNameIgnoreCase("Combo 1 Người")).thenReturn(false);
@@ -309,7 +309,7 @@ class DishServiceTest {
                         .id(UUID.randomUUID())
                         .comboDishId(UUID.randomUUID())
                         .itemDishId(subDishId)
-                        .quantity(1)
+                        .quantity(2)
                         .createdAt(Instant.now())
                         .build()
         ));
@@ -584,5 +584,37 @@ class DishServiceTest {
         assertThatThrownBy(() -> dishService.createDish(multiDefReq))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("không được có quá 1 lựa chọn mặc định");
+    }
+
+    @Test
+    @DisplayName("Tạo món Combo rỗng hoặc tổng số suất < 2 ném 400 Bad Request")
+    void createDish_ComboWithLessThanTwoServings_ThrowsBadRequest() {
+        UUID subDishId = UUID.randomUUID();
+        DishEntity subDish = DishEntity.builder()
+                .id(subDishId)
+                .name("Trà Đào")
+                .price(30000L)
+                .category("DRINK")
+                .isCombo(false)
+                .build();
+
+        when(dishRepository.existsByNameIgnoreCase(any())).thenReturn(false);
+        when(dishRepository.save(any(DishEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(dishRepository.findById(subDishId)).thenReturn(Optional.of(subDish));
+
+        CreateDishRequest emptyCombo = new CreateDishRequest(
+                "Combo Rỗng", null, 99000L, "COMBO", null, true, true, List.of());
+        assertThatThrownBy(() -> dishService.createDish(emptyCombo))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST))
+                .hasMessageContaining("2 suất");
+
+        CreateDishRequest singleServingCombo = new CreateDishRequest(
+                "Combo 1 Suất", null, 50000L, "COMBO", null, true, true,
+                List.of(new ComboItemRequest(subDishId, 1)));
+        assertThatThrownBy(() -> dishService.createDish(singleServingCombo))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST))
+                .hasMessageContaining("2 suất");
     }
 }
