@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { CheckCircle2, AlertCircle, X } from 'lucide-react';
+import { CheckCircle2, AlertCircle, BellRing, X } from 'lucide-react';
 import { useWaiterStore } from '@/stores/useWaiterStore';
 
 export function WaiterToast() {
@@ -10,24 +10,45 @@ export function WaiterToast() {
 
   if (!toastMessage) return null;
 
-  const isWarning = toastMessage.includes('⚠️') || toastMessage.includes('⚡') || toastMessage.includes('lỗi');
+  const isCritical = toastMessage.includes('🚨');
+  const isWarning =
+    !isCritical &&
+    (toastMessage.includes('⚠️') ||
+      toastMessage.includes('⚡') ||
+      toastMessage.includes('💳') ||
+      toastMessage.includes('🔔') ||
+      toastMessage.includes('lỗi'));
+
+  const containerStyle = isCritical
+    ? 'border-red-200 border-l-red-600 bg-[#FFF8F6]'
+    : isWarning
+      ? 'border-amber-200 border-l-amber-600 bg-[#FFFDF8]'
+      : 'border-sand-300 border-l-sage-600 bg-[#FFFDF9]';
 
   return (
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-[300] flex max-w-sm sm:max-w-md items-center gap-3 rounded-xl bg-ops-ink text-white px-4 py-3 shadow-2xl border border-sand-600/40 animate-in fade-in slide-in-from-bottom-4 duration-200"
+      className={`fixed top-20 right-4 sm:right-6 z-[300] flex w-[calc(100%-2rem)] max-w-sm sm:max-w-md items-center gap-3 rounded-2xl border border-l-4 px-4 py-3 text-ink shadow-[0_14px_34px_rgba(44,24,16,0.16)] animate-in fade-in slide-in-from-top-3 duration-200 ${containerStyle}`}
     >
-      {isWarning ? (
-        <AlertCircle className="h-5 w-5 flex-shrink-0 text-amber-400" />
+      {isCritical ? (
+        <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-red-100 text-red-700">
+          <AlertCircle className="h-4 w-4" />
+        </span>
+      ) : isWarning ? (
+        <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-800">
+          <BellRing className="h-4 w-4" />
+        </span>
       ) : (
-        <CheckCircle2 className="h-5 w-5 flex-shrink-0 text-emerald-400" />
+        <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-sage-50 text-sage-700">
+          <CheckCircle2 className="h-4 w-4" />
+        </span>
       )}
-      <span className="text-xs sm:text-sm font-medium leading-snug flex-1">{toastMessage}</span>
+      <span className="text-xs sm:text-sm font-semibold leading-snug flex-1">{toastMessage}</span>
       <button
         type="button"
         onClick={clearToast}
-        className="text-sand-400 hover:text-white p-1 rounded-md transition-colors"
+        className="text-muted hover:text-ink hover:bg-sand-100 p-1 rounded-lg transition-colors"
         aria-label="Đóng thông báo"
       >
         <X className="h-4 w-4" />

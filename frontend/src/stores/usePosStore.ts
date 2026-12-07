@@ -388,8 +388,8 @@ export function computeTableSubtotal(table: CashierTable): number {
 
 export function computeTablePayable(table: CashierTable): number {
   const subtotal = computeTableSubtotal(table);
-  const vat = Math.round(subtotal * 0.08);
-  const net = subtotal + vat - table.discountAmount - table.depositAmount;
+  // Khớp với BillingService backend (taxAmount = 0, giá menu đã bao gồm thuế)
+  const net = subtotal - table.discountAmount - table.depositAmount;
   return Math.max(0, net);
 }
 
@@ -681,6 +681,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
 
           return {
             id: bt.id,
+            activeOrderId: activeOrder?.id ?? bt.currentOrderId ?? prev?.activeOrderId,
             label: bt.tableNumber,
             seats: bt.capacity || prev?.seats || 4,
             area,
@@ -1891,7 +1892,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
     if (!table) return;
 
     const subtotal = computeTableSubtotal(table);
-    const vat = Math.round(subtotal * 0.08);
+    const vat = 0;
     const payable = computeTablePayable(table);
     const actualReceived = method === 'CASH' && cashReceived >= payable ? cashReceived : payable;
     const changeAmount = Math.max(0, actualReceived - payable);
@@ -1943,6 +1944,8 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
     }
 
     const latestShift = get().shift;
+    const prevTablesSnapshot = tables;
+    const prevShiftSnapshot = latestShift;
     const isCash = method === 'CASH';
     const mergedMemberIdSet = new Set((table.mergedMemberTables ?? []).map((m) => m.tableId));
 
@@ -1951,6 +1954,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         t.id === tableId || mergedMemberIdSet.has(t.id)
           ? {
               ...t,
+              activeOrderId: undefined,
               status: 'CLEANING',
               guests: 0,
               seatedMin: 0,
@@ -1979,16 +1983,45 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
       )} ₫). Bàn đã chuyển sang Cần dọn.`,
     });
 
-    fetchApi(`/pos/tables/${tableId}/settle`, {
-      method: 'POST',
-      headers: { 'X-Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({
-        tableId,
-        amount: unpaidSplitSum,
-        method,
-        idempotencyKey,
-      }),
-    }).catch(() => {});
+    const backendMethod =
+      method === 'CASH' ? 'CASH' : method === 'VIETQR' ? 'VIETQR' : 'POS_CARD';
+
+    if (table.activeOrderId && UUID_V4_REGEX.test(table.activeOrderId)) {
+      fetchApi(`/pos/orders/${table.activeOrderId}/settle`, {
+        method: 'POST',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({
+          paymentMethod: backendMethod,
+          discountAmount: Math.max(0, Math.round(table.discountAmount || 0)),
+          discountReason: table.discountLabel || null,
+          tenderedAmount:
+            isCash && typeof cashReceived === 'number' && cashReceived > 0
+              ? Math.round(cashReceived)
+              : null,
+          idempotencyKey,
+        }),
+      }).catch((err) => {
+        const reason =
+          err instanceof Error ? err.message : 'Không thể quyết toán trên máy chủ';
+        set({
+          tables: prevTablesSnapshot,
+          shift: prevShiftSnapshot,
+          lastActionToast: `Quyết toán ${table.label} thất bại: ${reason}`,
+        });
+      });
+    } else {
+      // Fallback chế độ dữ liệu demo cục bộ chưa có orderId UUID thật
+      fetchApi(`/pos/tables/${tableId}/settle`, {
+        method: 'POST',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({
+          tableId,
+          amount: unpaidSplitSum,
+          method,
+          idempotencyKey,
+        }),
+      }).catch(() => {});
+    }
   },
 
   markTableCleanDone: (tableId) => {

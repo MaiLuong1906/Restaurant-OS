@@ -56,7 +56,7 @@ export function SettlementSheet({
   const [showReceiptPreview, setShowReceiptPreview] = React.useState(false);
 
   const subtotal = computeTableSubtotal(table);
-  const vat = Math.round(subtotal * 0.08);
+  const vat = 0;
   const payable = computeTablePayable(table);
 
   React.useEffect(() => {
@@ -421,8 +421,8 @@ export function SettlementSheet({
                   <span className="ops-nums font-bold text-ink">{formatVND(subtotal)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-muted">Thuế GTGT (VAT 8%):</span>
-                  <span className="ops-nums font-bold text-ink">+{formatVND(vat)}</span>
+                  <span className="text-muted">Thuế GTGT (VAT):</span>
+                  <span className="ops-nums font-semibold text-muted">Đã bao gồm ({formatVND(vat)})</span>
                 </div>
                 {table.discountAmount > 0 ? (
                   <div className="flex justify-between text-sage-700">
