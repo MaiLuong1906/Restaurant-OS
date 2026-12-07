@@ -169,10 +169,6 @@ class ChatEngine:
         elif "trưa" in msg or "trua" in msg:
             slots["time"] = "12:00"
 
-        # Nếu khách nói "7h tối" / "buổi tối" mà chưa ghi rõ ngày thì mặc định là tối hôm nay
-        if "date" not in slots and ("tối" in msg or "toi" in msg) and "time" in slots:
-            slots["date"] = today.strftime("%Y-%m-%d")
-
         # 4. Party size
         if "3 người lớn 2 trẻ em" in msg:
             slots["party_size"] = 5
