@@ -34,20 +34,38 @@ class ChatLogger:
         except Exception:
             pass
 
-    def log_message(self, session_id: str, role: str, content: str, tool_calls: Optional[List[Dict[str, Any]]] = None) -> None:
+    def log_message(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        tool_calls: Optional[List[Dict[str, Any]]] = None,
+        latency_ms: Optional[int] = None,
+    ) -> None:
+        # Không đổi schema bảng chat_messages: ghi latency_ms vào mảng JSONB tool_calls
+        # dưới entry {"_meta": {"latency_ms": latency_ms}} để Plan I đọc trực tiếp từ DB.
+        stored_tool_calls: Optional[List[Dict[str, Any]]] = list(tool_calls) if tool_calls else []
+        if latency_ms is not None:
+            stored_tool_calls.append({"_meta": {"latency_ms": int(latency_ms)}})
+        if not stored_tool_calls:
+            stored_tool_calls = None
+
         # Luôn lưu vào bộ nhớ theo session_id để fallback khi DB không kết nối được
         mem_list = self._memory_messages.setdefault(session_id, [])
-        mem_list.append({
+        mem_entry: Dict[str, Any] = {
             "role": role,
             "content": content,
-            "tool_calls": tool_calls,
-        })
+            "tool_calls": stored_tool_calls,
+        }
+        if latency_ms is not None:
+            mem_entry["latency_ms"] = int(latency_ms)
+        mem_list.append(mem_entry)
 
         self.ensure_session(session_id)
         try:
             with psycopg.connect(self.database_url, connect_timeout=1) as conn:
                 with conn.cursor() as cur:
-                    tool_calls_json = json.dumps(tool_calls, ensure_ascii=False) if tool_calls else None
+                    tool_calls_json = json.dumps(stored_tool_calls, ensure_ascii=False) if stored_tool_calls else None
                     cur.execute("""
                         INSERT INTO chat_messages (session_id, role, content, tool_calls)
                         VALUES (%s, %s, %s, %s::jsonb);

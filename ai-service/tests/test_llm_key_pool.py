@@ -189,3 +189,42 @@ def test_key_pool_recovers_after_cooldown():
     # Now r1 is out of cooldown and eligible again if r2 fails
     provider._mark_key_cooldown(1, 2)
     assert provider.chat([{"role": "user", "content": "2"}]) == "ok:fake_r1"
+
+
+def test_llm_chat_and_stream_enforce_30s_timeout_without_hanging():
+    captured_timeouts = []
+    call_count = {"chat": 0, "stream": 0}
+
+    class HangingGroqClient:
+        def __init__(self, api_key: str):
+            self.api_key = api_key
+            self.chat = type("Chat", (), {"completions": self})
+
+        def create(self, model, messages, stream=False, timeout=None, **kwargs):
+            captured_timeouts.append(timeout)
+            if stream:
+                call_count["stream"] += 1
+            else:
+                call_count["chat"] += 1
+            request = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+            raise openai.APITimeoutError(request=request)
+
+    settings = Settings(
+        _env_file=None,
+        llm_api_keys="fake_timeout_key_1",
+        database_url="postgresql://localhost:5433/db",
+    )
+    assert settings.llm_timeout_seconds == 30.0
+
+    provider = OpenAICompatibleProvider(settings=settings)
+    provider._create_client = lambda api_key: HangingGroqClient(api_key)
+
+    with pytest.raises(TimeoutError, match="30s"):
+        provider.chat([{"role": "user", "content": "Xin chào"}])
+
+    with pytest.raises(TimeoutError, match="30s"):
+        list(provider.stream_chat([{"role": "user", "content": "Xin chào"}]))
+
+    # Passed 30s timeout and did NOT retry fallback model on timeout
+    assert captured_timeouts == [30.0, 30.0]
+    assert call_count == {"chat": 1, "stream": 1}

@@ -50,6 +50,7 @@ class OpenAICompatibleProvider:
         return openai.OpenAI(
             base_url=self._settings.llm_base_url,
             api_key=api_key,
+            timeout=self._settings.llm_timeout_seconds,
         )
 
     def _get_client_for_index(self, idx: int, api_key: str) -> openai.OpenAI:
@@ -91,21 +92,31 @@ class OpenAICompatibleProvider:
         fallback_model: str,
         allow_key_failover: bool,
     ) -> str:
+        timeout = self._settings.llm_timeout_seconds
         try:
             response = client.chat.completions.create(
                 model=primary_model,
                 messages=messages,
+                timeout=timeout,
             )
             return response.choices[0].message.content or ""
+        except (openai.APITimeoutError, TimeoutError) as exc:
+            logger.warning("LLM chat request timed out after %.1fs", timeout)
+            raise TimeoutError(f"LLM request timed out after {timeout:.0f}s") from exc
         except openai.APIError as exc:
             if allow_key_failover and _is_key_failover_error(exc):
                 raise
             # Retry exactly once with fallback model
-            response = client.chat.completions.create(
-                model=fallback_model,
-                messages=messages,
-            )
-            return response.choices[0].message.content or ""
+            try:
+                response = client.chat.completions.create(
+                    model=fallback_model,
+                    messages=messages,
+                    timeout=timeout,
+                )
+                return response.choices[0].message.content or ""
+            except (openai.APITimeoutError, TimeoutError) as fb_exc:
+                logger.warning("LLM fallback chat request timed out after %.1fs", timeout)
+                raise TimeoutError(f"LLM request timed out after {timeout:.0f}s") from fb_exc
 
     def chat(self, messages: List[Dict[str, Any]], model: Optional[str] = None) -> str:
         primary_model = model or self._settings.llm_model
@@ -152,27 +163,37 @@ class OpenAICompatibleProvider:
         fallback_model: str,
         allow_key_failover: bool,
     ) -> Iterator[str]:
+        timeout = self._settings.llm_timeout_seconds
         try:
             response = client.chat.completions.create(
                 model=primary_model,
                 messages=messages,
                 stream=True,
+                timeout=timeout,
             )
             for chunk in response:
                 if chunk.choices and chunk.choices[0].delta.content:
                     yield chunk.choices[0].delta.content
+        except (openai.APITimeoutError, TimeoutError) as exc:
+            logger.warning("LLM stream_chat request timed out after %.1fs", timeout)
+            raise TimeoutError(f"LLM stream request timed out after {timeout:.0f}s") from exc
         except openai.APIError as exc:
             if allow_key_failover and _is_key_failover_error(exc):
                 raise
             # Retry exactly once with fallback model
-            response = client.chat.completions.create(
-                model=fallback_model,
-                messages=messages,
-                stream=True,
-            )
-            for chunk in response:
-                if chunk.choices and chunk.choices[0].delta.content:
-                    yield chunk.choices[0].delta.content
+            try:
+                response = client.chat.completions.create(
+                    model=fallback_model,
+                    messages=messages,
+                    stream=True,
+                    timeout=timeout,
+                )
+                for chunk in response:
+                    if chunk.choices and chunk.choices[0].delta.content:
+                        yield chunk.choices[0].delta.content
+            except (openai.APITimeoutError, TimeoutError) as fb_exc:
+                logger.warning("LLM fallback stream_chat timed out after %.1fs", timeout)
+                raise TimeoutError(f"LLM stream request timed out after {timeout:.0f}s") from fb_exc
 
     def stream_chat(self, messages: List[Dict[str, Any]], model: Optional[str] = None) -> Iterator[str]:
         primary_model = model or self._settings.llm_model
