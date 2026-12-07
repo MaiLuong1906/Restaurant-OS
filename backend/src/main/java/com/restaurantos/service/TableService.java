@@ -582,6 +582,7 @@ public class TableService {
                     .updatedAt(now)
                     .build();
             masterOrder = orderRepository.save(created);
+            orderRepository.flush();
         }
 
         // Tắt liên kết cũ của bàn chính nếu trỏ sang đơn khác với masterOrder trước khi upsert (SF-8a)
@@ -848,6 +849,7 @@ public class TableService {
                         .updatedAt(now)
                         .build();
                 restoredOrder = orderRepository.save(restoredOrder);
+                orderRepository.flush();
 
                 for (OrderItemEntity item : memberMergedItems) {
                     item.setOrderId(restoredOrder.getId());
