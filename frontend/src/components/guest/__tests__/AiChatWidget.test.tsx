@@ -12,6 +12,12 @@ import {
 import { mockAiChatService } from '../../../lib/ai-chat-mock';
 import { ChatStreamEvent } from '../../../lib/ai-chat-contract';
 import { PHO_CO_DISHES } from '../../../lib/customer-menu-data';
+import {
+  getAiFeedbackUrl,
+  buildFeedbackMessageId,
+  shouldShowFeedbackControls,
+  submitAiFeedback,
+} from '../AiChatWidget';
 
 describe('AiChatWidget & AI Client Tests', () => {
   const originalEnv = process.env.NEXT_PUBLIC_AI_CHAT_MODE;
@@ -666,6 +672,132 @@ describe('AiChatWidget & AI Client Tests', () => {
       expect(mockSpy).not.toHaveBeenCalled();
       expect(onError).toHaveBeenCalledTimes(1);
       expect(onDone).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Group D: Guest AI feedback buttons & submission tests', () => {
+    const widgetPath = path.resolve(
+      __dirname,
+      '../../../../src/components/guest/AiChatWidget.tsx'
+    );
+    const widgetSource = fs.readFileSync(widgetPath, 'utf8');
+    const originalChatUrl = process.env.NEXT_PUBLIC_AI_CHAT_URL;
+
+    afterEach(() => {
+      if (originalChatUrl === undefined) {
+        delete process.env.NEXT_PUBLIC_AI_CHAT_URL;
+      } else {
+        process.env.NEXT_PUBLIC_AI_CHAT_URL = originalChatUrl;
+      }
+      vi.restoreAllMocks();
+    });
+
+    it('submits thumbs-up feedback (rating 5) to the derived feedback URL with only allowed fields', async () => {
+      process.env.NEXT_PUBLIC_AI_CHAT_URL = 'http://localhost:8000/api/v1/chat/';
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const sessionId = '44444444-4444-4444-8444-444444444444';
+      const ok = await submitAiFeedback({
+        sessionId,
+        messageIndex: 2,
+        rating: 5,
+        note: null,
+      });
+
+      expect(ok).toBe(true);
+      expect(getAiFeedbackUrl()).toBe('http://localhost:8000/api/v1/chat/feedback');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const [calledUrl, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(calledUrl).toBe('http://localhost:8000/api/v1/chat/feedback');
+      expect(init.method).toBe('POST');
+      expect(init.headers).toEqual({ 'Content-Type': 'application/json' });
+
+      const parsedBody = JSON.parse(String(init.body));
+      const uuidRegex =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+      const expectedMessageId = buildFeedbackMessageId(sessionId, 2);
+      expect(expectedMessageId).toMatch(uuidRegex);
+      expect(expectedMessageId).toBe(buildFeedbackMessageId(sessionId, 2));
+      expect(expectedMessageId).not.toBe(buildFeedbackMessageId(sessionId, 4));
+      expect(parsedBody).toEqual({
+        session_id: sessionId,
+        message_id: expectedMessageId,
+        rating: 5,
+        note: null,
+      });
+      // Ensure no PII or chat content keys are ever included
+      expect(Object.keys(parsedBody).sort()).toEqual([
+        'message_id',
+        'note',
+        'rating',
+        'session_id',
+      ]);
+    });
+
+    it('submits thumbs-down feedback (rating 1) with trimmed note and wires note box in widget', async () => {
+      delete process.env.NEXT_PUBLIC_AI_CHAT_URL;
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const sessionId = '55555555-5555-4555-8555-555555555555';
+      const ok = await submitAiFeedback({
+        sessionId,
+        messageIndex: 4,
+        rating: 1,
+        note: '  Gợi ý chưa đúng món chay  ',
+      });
+
+      expect(ok).toBe(true);
+      const [calledUrl, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(calledUrl).toBe('http://localhost:8000/api/v1/chat/feedback');
+      expect(JSON.parse(String(init.body))).toEqual({
+        session_id: sessionId,
+        message_id: buildFeedbackMessageId(sessionId, 4),
+        rating: 1,
+        note: 'Gợi ý chưa đúng món chay',
+      });
+
+      // Verify thumbs-down opens note box and buttons meet >= 44px touch target
+      expect(widgetSource).toContain("status: 'note_open'");
+      expect(widgetSource).toContain('aria-label="Góp ý về câu trả lời"');
+      expect(widgetSource).toContain('min-h-[44px] min-w-[44px]');
+    });
+
+    it('handles feedback fetch rejection gracefully without crashing and still locks buttons as submitted', async () => {
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockRejectedValue(new TypeError('Network unreachable'))
+      );
+
+      const ok = await submitAiFeedback({
+        sessionId: '66666666-6666-4666-8666-666666666666',
+        messageIndex: 2,
+        rating: 5,
+        note: null,
+      });
+
+      expect(ok).toBe(false);
+      expect(consoleSpy).toHaveBeenCalledTimes(1);
+
+      // Verify widget transitions to submitted (disabling both buttons) regardless of network outcome
+      expect(widgetSource).toContain("status: 'submitted'");
+      expect(widgetSource).toContain('disabled={isFeedbackLocked}');
+      expect(widgetSource).toContain('Đã ghi nhận phản hồi');
+    });
+
+    it('hides feedback controls on user bubbles and while isThinking is true', () => {
+      expect(shouldShowFeedbackControls('assistant', false)).toBe(true);
+      expect(shouldShowFeedbackControls('assistant', true)).toBe(false);
+      expect(shouldShowFeedbackControls('user', false)).toBe(false);
+      expect(shouldShowFeedbackControls('user', true)).toBe(false);
+
+      expect(widgetSource).toContain(
+        'const showFeedback = shouldShowFeedbackControls(m.role, isThinking);'
+      );
+      expect(widgetSource).toContain('{showFeedback && (');
     });
   });
 });
