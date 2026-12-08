@@ -82,6 +82,17 @@ public class PosShiftController {
         return ResponseEntity.ok(ApiResponse.success(shift, "Hoàn ứng & cập nhật hóa đơn phiếu chi thành công"));
     }
 
+    @PatchMapping("/payouts/{payoutId}/approve")
+    @PreAuthorize("hasAuthority('POS:PETTY_CASH:APPROVE')")
+    @Operation(summary = "Quản lý phê duyệt phiếu chi khẩn cấp do thu ngân lập (UC_MGR_06)")
+    public ResponseEntity<ApiResponse<PosShiftDtos.CashShiftResponse>> approvePayout(
+            @PathVariable UUID payoutId
+    ) {
+        PosShiftDtos.CashShiftResponse shift = posShiftService.approvePayout(
+                payoutId, extractAuthenticatedUserId());
+        return ResponseEntity.ok(ApiResponse.success(shift, "Phê duyệt phiếu chi khẩn cấp thành công"));
+    }
+
     @PostMapping("/settle")
     @PreAuthorize("hasAnyAuthority('POS:CASH_SHIFT:EXECUTE', 'POS:CASH_SHIFT:APPROVE')")
     @Operation(summary = "Đối soát tiền mặt thực tế & Chốt kết ca thu ngân")

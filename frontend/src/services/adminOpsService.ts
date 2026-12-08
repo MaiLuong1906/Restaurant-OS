@@ -205,6 +205,12 @@ export const adminOpsService = {
     });
   },
 
+  approvePayout(payoutId: string): Promise<CashShiftDto> {
+    return fetchApi<CashShiftDto>(`/pos/shifts/payouts/${payoutId}/approve`, {
+      method: 'PATCH',
+    });
+  },
+
   settleShift(
     payload: {
       shiftId?: string;

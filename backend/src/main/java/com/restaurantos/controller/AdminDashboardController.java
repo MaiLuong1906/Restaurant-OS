@@ -46,7 +46,7 @@ public class AdminDashboardController {
     }
 
     @PatchMapping("/kds-sla/items/{orderItemId}/prioritize")
-    @PreAuthorize("hasAnyAuthority('REPORT:OPERATIONS_KPI:VIEW', 'ORDER:ITEM_SERVE_EXPEDITE_UPDATE')")
+    @PreAuthorize("hasAnyAuthority('REPORT:OPERATIONS_KPI:VIEW', 'ORDER:ITEM_SERVE_EXPEDITE:UPDATE')")
     @Operation(summary = "Ưu tiên nấu gấp một món đang quá hạn SLA trên KDS")
     public ResponseEntity<ApiResponse<AdminDashboardDtos.KdsSlaItemRow>> prioritizeItem(
             @PathVariable UUID orderItemId

@@ -24,6 +24,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
@@ -74,7 +76,6 @@ public class AdminDashboardService {
         };
 
         List<BillEntity> bills = billRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(from, now);
-        List<OrderEntity> periodOrders = orderRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(from, now);
 
         long paidRevenue = bills.stream()
                 .filter(b -> "PAID".equalsIgnoreCase(b.getStatus()))
@@ -82,17 +83,13 @@ public class AdminDashboardService {
                 .sum();
         int paidBillCount = (int) bills.stream().filter(b -> "PAID".equalsIgnoreCase(b.getStatus())).count();
         long voidLoss = bills.stream()
-                .filter(b -> "REFUNDED".equalsIgnoreCase(b.getStatus()) || "CANCELLED".equalsIgnoreCase(b.getStatus()))
+                .filter(b -> "REFUNDED".equalsIgnoreCase(b.getStatus()))
                 .mapToLong(b -> safeLong(b.getRefundAmount()) > 0 ? safeLong(b.getRefundAmount()) : safeLong(b.getFinalAmount()))
                 .sum();
 
-        int orderCount = paidBillCount > 0 ? paidBillCount : periodOrders.size();
-        long revenue = paidRevenue > 0
-                ? paidRevenue
-                : periodOrders.stream()
-                        .filter(o -> !"CANCELLED".equalsIgnoreCase(o.getStatus()))
-                        .mapToLong(o -> safeLong(o.getTotalAmount()))
-                        .sum();
+        // Chỉ tính doanh thu thực nhận từ hóa đơn PAID, tuyệt đối không fallback sang đơn chưa thanh toán
+        int orderCount = paidBillCount;
+        long revenue = paidRevenue;
         long avgOrderValue = orderCount > 0 ? Math.round((double) revenue / orderCount) : 0L;
         double voidRate = (revenue + voidLoss) > 0
                 ? Math.round(((double) voidLoss * 1000.0) / (revenue + voidLoss)) / 10.0
@@ -247,8 +244,14 @@ public class AdminDashboardService {
 
         Instant now = Instant.now();
         List<AdminDashboardDtos.KdsSlaItemRow> rows = activeItems.stream().map(oi -> {
-            long elapsedMinutes = Math.max(0L, Duration.between(oi.getCreatedAt(), now).toMinutes());
-            String slaLevel = elapsedMinutes >= 15 ? "RED" : (elapsedMinutes >= 9 ? "YELLOW" : "GREEN");
+            boolean isReady = "READY".equalsIgnoreCase(oi.getStatus());
+            Instant endClock = isReady && oi.getUpdatedAt() != null ? oi.getUpdatedAt() : now;
+            long elapsedMinutes = Math.max(0L, Duration.between(oi.getCreatedAt(), endClock).toMinutes());
+            // Chỉ đánh giá mức SLA bếp (GREEN/YELLOW/RED) cho món đang chờ chế biến (WAITING);
+            // món READY đã nấu xong được gán nhãn READY để tránh tính nhầm lỗi chậm ra món của phục vụ vào SLA bếp.
+            String slaLevel = isReady
+                    ? "READY"
+                    : (elapsedMinutes >= 15 ? "RED" : (elapsedMinutes >= 9 ? "YELLOW" : "GREEN"));
             OrderEntity order = orderMap.get(oi.getOrderId());
             String tableNumber = order != null && order.getTableId() != null
                     ? tableNumberMap.getOrDefault(order.getTableId(), "Bàn")
@@ -279,7 +282,11 @@ public class AdminDashboardService {
         int green = (int) rows.stream().filter(r -> "GREEN".equals(r.slaLevel())).count();
         int yellow = (int) rows.stream().filter(r -> "YELLOW".equals(r.slaLevel())).count();
         int red = (int) rows.stream().filter(r -> "RED".equals(r.slaLevel())).count();
-        double avgWait = Math.round(rows.stream().mapToLong(AdminDashboardDtos.KdsSlaItemRow::elapsedMinutes).average().orElse(0.0) * 10.0) / 10.0;
+        double avgWait = Math.round(rows.stream()
+                .filter(r -> !"READY".equals(r.slaLevel()))
+                .mapToLong(AdminDashboardDtos.KdsSlaItemRow::elapsedMinutes)
+                .average()
+                .orElse(0.0) * 10.0) / 10.0;
 
         return new AdminDashboardDtos.KdsSlaMonitorResponse(rows.size(), green, yellow, red, avgWait, rows);
     }
@@ -304,12 +311,26 @@ public class AdminDashboardService {
         SimpMessagingTemplate template = messagingTemplateProvider.getIfAvailable();
         if (template != null) {
             Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("action", "ITEM_NUDGED");
             payload.put("eventType", "MANAGER_EXPEDITE_ITEM");
             payload.put("orderItemId", item.getId());
             payload.put("orderId", item.getOrderId());
             payload.put("dishName", item.getDishNameSnapshot());
+            payload.put("nudgeCount", item.getNudgeCount());
+            payload.put("lastNudgedAt", now.toString());
+            payload.put("isExpedited", true);
             payload.put("timestamp", now);
-            template.convertAndSend("/topic/kds/main", payload);
+
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        template.convertAndSend("/topic/kds/orders", payload);
+                    }
+                });
+            } else {
+                template.convertAndSend("/topic/kds/orders", payload);
+            }
         }
 
         long elapsed = Math.max(0L, Duration.between(item.getCreatedAt(), now).toMinutes());

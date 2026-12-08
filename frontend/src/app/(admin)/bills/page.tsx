@@ -15,7 +15,7 @@ import { formatVND, generateIdempotencyKey } from '@/lib/utils';
 import { createStaffStompClient } from '@/lib/stomp';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
-import { AdminBillDto, AdminBillsSummaryDto, adminOpsService } from '@/services/adminOpsService';
+import { AdminBillDto, AdminBillsSummaryDto, BillItemSnapshotDto, adminOpsService } from '@/services/adminOpsService';
 
 function formatDateTimeVn(iso?: string | null): string {
   if (!iso) return '—';
@@ -46,6 +46,12 @@ export default function AdminBillsPage() {
   const [voidPin, setVoidPin] = React.useState('');
   const [recordAsWastage, setRecordAsWastage] = React.useState(false);
   const [voidKey, setVoidKey] = React.useState('');
+  const [voidItemTarget, setVoidItemTarget] = React.useState<BillItemSnapshotDto | null>(null);
+  const [voidItemQty, setVoidItemQty] = React.useState('1');
+  const [voidItemReason, setVoidItemReason] = React.useState('Khách đổi ý / Hủy món trước khi ra bàn');
+  const [voidItemPin, setVoidItemPin] = React.useState('');
+  const [voidItemWasted, setVoidItemWasted] = React.useState(false);
+  const [voidItemKey, setVoidItemKey] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
 
   const loadBills = React.useCallback(async () => {
@@ -115,6 +121,42 @@ export default function AdminBillsPage() {
       void loadBills();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Xác thực PIN hoặc thao tác hủy/hoàn thất bại.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmVoidItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!voidItemTarget) return;
+    const qty = Number.parseInt(voidItemQty, 10);
+    if (Number.isNaN(qty) || qty <= 0 || qty > voidItemTarget.quantity) {
+      showToast(`Số lượng hủy phải từ 1 đến ${voidItemTarget.quantity}.`);
+      return;
+    }
+    if (!voidItemPin.trim() || voidItemPin.trim().length < 4) {
+      showToast('Vui lòng nhập mã PIN Quản lý hợp lệ (4–6 số).');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await adminOpsService.approveItemVoid(
+        voidItemTarget.orderItemId,
+        {
+          quantityVoided: qty,
+          reason: voidItemReason.trim(),
+          managerPin: voidItemPin.trim(),
+          wasted: voidItemWasted,
+        },
+        voidItemKey || generateIdempotencyKey()
+      );
+      setVoidItemTarget(null);
+      setVoidItemPin('');
+      showToast(`Đã duyệt hủy ${qty}× ${voidItemTarget.dishName}`);
+      await loadBills();
+      setSelectedBill(null);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể duyệt hủy món.');
     } finally {
       setSubmitting(false);
     }
@@ -320,12 +362,31 @@ export default function AdminBillsPage() {
 
             <div className="space-y-2 text-xs">
               {selectedBill.items.map((item) => (
-                <div key={item.orderItemId} className="flex justify-between py-1.5 border-b border-ops-border/60">
+                <div key={item.orderItemId} className="flex items-center justify-between gap-2 py-1.5 border-b border-ops-border/60">
                   <div>
                     <span className="font-semibold text-ops-ink">{item.dishName}</span>
                     <span className="text-ops-muted ml-1">({item.portionName}) × {item.quantity}</span>
+                    <span className="ml-1.5 text-[10px] font-mono uppercase text-ops-muted">[{item.status}]</span>
                   </div>
-                  <span className="font-mono font-semibold">{formatVND(item.lineTotal)}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-semibold">{formatVND(item.lineTotal)}</span>
+                    {selectedBill.status === 'UNPAID' &&
+                      (item.status === 'WAITING' || item.status === 'READY') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVoidItemTarget(item);
+                            setVoidItemQty('1');
+                            setVoidItemPin('');
+                            setVoidItemWasted(item.status === 'READY');
+                            setVoidItemKey(generateIdempotencyKey());
+                          }}
+                          className="px-2 py-0.5 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-700 rounded text-[11px] font-bold cursor-pointer"
+                        >
+                          Hủy món
+                        </button>
+                      )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -444,6 +505,85 @@ export default function AdminBillsPage() {
                   className="px-4 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold cursor-pointer"
                 >
                   {submitting ? 'Đang xác thực...' : 'Xác Nhận PIN & Duyệt'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Duyệt Hủy Từng Món bằng Manager PIN */}
+      {voidItemTarget && (
+        <div className="fixed inset-0 z-[60] bg-stone-900/60 flex items-center justify-center p-4">
+          <div className="bg-white border border-ops-border rounded-xl shadow-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-ops-border pb-3">
+              <div className="flex items-center gap-2">
+                <Lock className="h-5 w-5 text-rose-700" />
+                <h3 className="font-bold text-ops-ink">Duyệt Hủy Món — {voidItemTarget.dishName}</h3>
+              </div>
+              <button type="button" onClick={() => setVoidItemTarget(null)} className="text-ops-muted cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmVoidItem} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-ops-ink mb-1">
+                  Số lượng hủy (tối đa {voidItemTarget.quantity})
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={voidItemTarget.quantity}
+                  value={voidItemQty}
+                  onChange={(e) => setVoidItemQty(e.target.value)}
+                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg font-mono text-sm"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ops-ink mb-1">Lý do hủy món</label>
+                <textarea
+                  rows={2}
+                  value={voidItemReason}
+                  onChange={(e) => setVoidItemReason(e.target.value)}
+                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg text-xs"
+                  required
+                />
+              </div>
+              <label className="flex items-center gap-2 text-xs text-ops-ink cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={voidItemWasted}
+                  onChange={(e) => setVoidItemWasted(e.target.checked)}
+                />
+                Ghi nhận hao hụt bếp (món đã chế biến)
+              </label>
+              <div>
+                <label className="block text-xs font-semibold text-ops-ink mb-1">Mã PIN Quản lý / Chủ quán</label>
+                <input
+                  type="password"
+                  maxLength={6}
+                  value={voidItemPin}
+                  onChange={(e) => setVoidItemPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Nhập mã PIN thực tế"
+                  className="w-full px-3 py-2.5 bg-ops-bg border border-ops-border rounded-lg font-mono text-center text-lg tracking-[0.4em]"
+                  required
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setVoidItemTarget(null)}
+                  className="px-4 py-2 border border-ops-border rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-4 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+                >
+                  {submitting ? 'Đang duyệt...' : 'Xác Nhận Hủy Món'}
                 </button>
               </div>
             </form>

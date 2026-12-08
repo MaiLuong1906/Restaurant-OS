@@ -79,9 +79,15 @@ public class AdminBillService {
             Instant from,
             Instant to
     ) {
-        List<BillEntity> rawBills = (from != null && to != null)
-                ? billRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(from, to)
-                : billRepository.findAllByOrderByCreatedAtDesc();
+        List<BillEntity> rawBills;
+        if (from != null && to != null) {
+            rawBills = billRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(from, to);
+        } else {
+            rawBills = billRepository.findAllByOrderByCreatedAtDesc().stream()
+                    .filter(b -> from == null || (b.getCreatedAt() != null && !b.getCreatedAt().isBefore(from)))
+                    .filter(b -> to == null || (b.getCreatedAt() != null && !b.getCreatedAt().isAfter(to)))
+                    .toList();
+        }
 
         if (rawBills.isEmpty()) {
             return new AdminBillDtos.AdminBillsSummaryResponse(0L, 0L, 0, 0, 0, 0L, List.of());
@@ -198,6 +204,40 @@ public class AdminBillService {
         bill.setUpdatedAt(now);
         BillEntity saved = billRepository.save(bill);
 
+        // Nếu hủy hóa đơn chưa thanh toán (UNPAID -> CANCELLED): đóng luôn Order sang CANCELLED
+        // để trigger V3 fn_sync_order_tables_on_close giải phóng bàn & ngăn thu tiền lại.
+        if (!wasPaid && saved.getOrderId() != null) {
+            orderRepository.findById(saved.getOrderId()).ifPresent(order -> {
+                if (!"CANCELLED".equalsIgnoreCase(order.getStatus()) && !"COMPLETED".equalsIgnoreCase(order.getStatus())) {
+                    order.setStatus("CANCELLED");
+                    order.setClosedAt(now);
+                    order.setUpdatedAt(now);
+                    orderRepository.save(order);
+                }
+            });
+        }
+
+        // Nếu hoàn tiền hóa đơn đã thanh toán (PAID -> REFUNDED): ghi bút toán đảo âm vào payments
+        // để giữ cân bằng sổ cái SUM(payments) == SUM(bills) & két thu ngân.
+        if (wasPaid && refundAmount > 0L) {
+            List<PaymentEntity> originalPayments = paymentRepository.findByBillId(saved.getId());
+            String refundMethod = originalPayments.stream()
+                    .filter(p -> "COMPLETED".equalsIgnoreCase(p.getStatus()))
+                    .map(PaymentEntity::getPaymentMethod)
+                    .findFirst()
+                    .orElse("CASH");
+            paymentRepository.save(PaymentEntity.builder()
+                    .id(UUID.randomUUID())
+                    .billId(saved.getId())
+                    .paymentMethod(refundMethod)
+                    .amount(-refundAmount)
+                    .status("REFUNDED")
+                    .idempotencyKey(idempotencyKey != null ? "REFUND-" + idempotencyKey : null)
+                    .transactionCode("REFUND-" + (saved.getBillCode() != null ? saved.getBillCode() : saved.getId()))
+                    .createdAt(now)
+                    .build());
+        }
+
         // Nếu ghi nhận hao hụt sau chế biến -> đẩy vào kitchen_wastages
         if (Boolean.TRUE.equals(request.recordAsWastage()) && finalAmount > 0) {
             kitchenWastageRepository.save(KitchenWastageEntity.builder()
@@ -282,6 +322,20 @@ public class AdminBillService {
         if ("REJECTED".equalsIgnoreCase(item.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Món ăn này đã bị hủy trước đó.");
         }
+        if (!"WAITING".equalsIgnoreCase(item.getStatus()) && !"READY".equalsIgnoreCase(item.getStatus())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Chỉ có thể hủy món ở trạng thái WAITING hoặc READY (trạng thái hiện tại: " + item.getStatus()
+                            + "). Với món đã phục vụ, vui lòng dùng quy trình hoàn tiền hóa đơn.");
+        }
+
+        boolean hasPaidBill = billRepository.findByOrderId(item.getOrderId()).stream()
+                .anyMatch(b -> "PAID".equalsIgnoreCase(b.getStatus()));
+        if (hasPaidBill) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Đơn hàng đã có hóa đơn thanh toán (PAID), không thể hủy từng món. Vui lòng thực hiện hoàn tiền hóa đơn.");
+        }
 
         int originalQty = item.getQuantity() != null ? item.getQuantity() : 0;
         int alreadyVoided = orderItemVoidRepository.findByOrderItemId(item.getId()).stream()
@@ -291,10 +345,15 @@ public class AdminBillService {
         if (remainingQty <= 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Toàn bộ số lượng món này đã được hủy trước đó.");
         }
-        int voidQty = Math.min(request.quantityVoided(), remainingQty);
-        if (voidQty <= 0) {
+        if (request.quantityVoided() == null || request.quantityVoided() <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số lượng hủy phải lớn hơn 0.");
         }
+        if (request.quantityVoided() > remainingQty) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Chỉ còn " + remainingQty + " suất chưa hủy, không thể hủy " + request.quantityVoided() + " suất.");
+        }
+        int voidQty = request.quantityVoided();
 
         Instant now = Instant.now();
         boolean isPostCooking = !"WAITING".equalsIgnoreCase(item.getStatus());

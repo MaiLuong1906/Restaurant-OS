@@ -77,7 +77,6 @@ export default function AdminCashPage() {
 
       if (shiftRes.status === 'fulfilled') {
         setCurrentShift(shiftRes.value);
-        setActualCashCount(String(shiftRes.value.expectedCashInDrawer ?? 0));
       } else if (shiftRes.reason instanceof ApiError && shiftRes.reason.status === 404) {
         setCurrentShift(null);
       } else {
@@ -255,6 +254,20 @@ export default function AdminCashPage() {
     }
   };
 
+  const handleApprovePayout = async (payoutId: string) => {
+    setSubmitting(true);
+    try {
+      const updated = await adminOpsService.approvePayout(payoutId);
+      setCurrentShift(updated);
+      showToast('Đã phê duyệt phiếu chi khẩn cấp.');
+      void loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể phê duyệt phiếu chi.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const payouts = currentShift?.payoutLogs ?? [];
   const filteredPayouts = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -267,8 +280,12 @@ export default function AdminCashPage() {
     );
   }, [payouts, searchQuery]);
 
-  const parsedActualCash = Number.parseInt(actualCashCount.replace(/\D/g, ''), 10) || 0;
-  const liveDiscrepancy = currentShift ? parsedActualCash - currentShift.expectedCashInDrawer : 0;
+  const hasTypedActualCash = actualCashCount.trim().length > 0;
+  const parsedActualCash = hasTypedActualCash ? Number.parseInt(actualCashCount.replace(/\D/g, ''), 10) : null;
+  const liveDiscrepancy =
+    currentShift && parsedActualCash !== null && !Number.isNaN(parsedActualCash)
+      ? parsedActualCash - currentShift.expectedCashInDrawer
+      : 0;
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
@@ -319,7 +336,8 @@ export default function AdminCashPage() {
                 type="button"
                 onClick={() => {
                   setSettleKey(generateIdempotencyKey());
-                  setActualCashCount(String(currentShift.expectedCashInDrawer));
+                  setActualCashCount('');
+                  setDiscrepancyReason('');
                   setShiftCloseModalOpen(true);
                 }}
                 className="inline-flex items-center gap-2 px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer"
@@ -522,7 +540,17 @@ export default function AdminCashPage() {
                               {p.receiptStatus === 'RECONCILED' ? 'Đã hoàn ứng' : 'Chờ hóa đơn'}
                             </span>
                           </td>
-                          <td className="py-3 px-3 text-right">
+                          <td className="py-3 px-3 text-right space-x-1.5">
+                            {currentShift.status === 'OPEN' && !p.approvedByName && (
+                              <button
+                                type="button"
+                                disabled={submitting}
+                                onClick={() => void handleApprovePayout(p.id)}
+                                className="px-2.5 py-1 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded text-[11px] font-bold text-emerald-800 cursor-pointer"
+                              >
+                                Duyệt chi
+                              </button>
+                            )}
                             {currentShift.status === 'OPEN' && p.receiptStatus !== 'RECONCILED' && (
                               <button
                                 type="button"
@@ -826,8 +854,20 @@ export default function AdminCashPage() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-ops-muted">Chênh lệch tạm tính:</span>
-                  <strong className={`font-mono ${liveDiscrepancy === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                    {liveDiscrepancy > 0 ? `+${formatVND(liveDiscrepancy)}` : formatVND(liveDiscrepancy)}
+                  <strong
+                    className={`font-mono ${
+                      !hasTypedActualCash
+                        ? 'text-ops-muted'
+                        : liveDiscrepancy === 0
+                        ? 'text-emerald-700'
+                        : 'text-rose-700'
+                    }`}
+                  >
+                    {!hasTypedActualCash
+                      ? 'Nhập tiền thực đếm'
+                      : liveDiscrepancy > 0
+                      ? `+${formatVND(liveDiscrepancy)}`
+                      : formatVND(liveDiscrepancy)}
                   </strong>
                 </div>
               </div>
@@ -839,12 +879,13 @@ export default function AdminCashPage() {
                   min={0}
                   value={actualCashCount}
                   onChange={(e) => setActualCashCount(e.target.value)}
+                  placeholder="Tự kiểm đếm và nhập chính xác số tiền mặt trong két..."
                   className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg font-mono text-sm font-bold"
                   required
                 />
               </div>
 
-              {liveDiscrepancy !== 0 && (
+              {hasTypedActualCash && liveDiscrepancy !== 0 && (
                 <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 space-y-2">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
                     <AlertTriangle className="h-4 w-4" />

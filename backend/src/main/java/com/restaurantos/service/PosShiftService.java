@@ -4,16 +4,21 @@ import com.restaurantos.common.enums.Permission;
 import com.restaurantos.common.enums.UserRole;
 import com.restaurantos.dto.pos.PosShiftDtos;
 import com.restaurantos.entity.AdminAuditLogEntity;
+import com.restaurantos.entity.BillEntity;
 import com.restaurantos.entity.CashShiftEntity;
 import com.restaurantos.entity.CashShiftPayoutEntity;
+import com.restaurantos.entity.PaymentEntity;
 import com.restaurantos.entity.UserEntity;
 import com.restaurantos.repository.AdminAuditLogRepository;
+import com.restaurantos.repository.BillRepository;
 import com.restaurantos.repository.CashShiftPayoutRepository;
 import com.restaurantos.repository.CashShiftRepository;
+import com.restaurantos.repository.PaymentRepository;
 import com.restaurantos.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
@@ -47,9 +52,19 @@ public class PosShiftService {
 
     private final CashShiftRepository cashShiftRepository;
     private final CashShiftPayoutRepository payoutRepository;
+    private final BillRepository billRepository;
+    private final PaymentRepository paymentRepository;
     private final UserRepository userRepository;
     private final AdminAuditLogRepository auditLogRepository;
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
+
+    private record ShiftSalesSnapshot(
+            long cashSales,
+            long vietqrSales,
+            long cardSales,
+            int totalOrdersSettled,
+            long expectedCash
+    ) {}
 
     @Transactional(readOnly = true)
     public PosShiftDtos.CashShiftResponse getCurrentShift() {
@@ -58,17 +73,14 @@ public class PosShiftService {
             return toShiftResponse(openShift.get());
         }
 
-        Instant startOfToday = LocalDate.now(RESTAURANT_ZONE).atStartOfDay(RESTAURANT_ZONE).toInstant();
-        Optional<CashShiftEntity> latestShift = cashShiftRepository.findFirstByOrderByStartTimeDesc();
-        if (latestShift.isPresent()
-                && latestShift.get().getStartTime() != null
-                && !latestShift.get().getStartTime().isBefore(startOfToday)) {
-            return toShiftResponse(latestShift.get());
+        Optional<CashShiftEntity> pendingShift = cashShiftRepository.findFirstByStatusOrderByStartTimeDesc("PENDING_APPROVAL");
+        if (pendingShift.isPresent()) {
+            return toShiftResponse(pendingShift.get());
         }
 
         throw new ResponseStatusException(
                 HttpStatus.NOT_FOUND,
-                "Chưa có ca thu ngân nào được mở hôm nay. Vui lòng mở ca mới trước khi giao dịch.");
+                "Chưa có ca thu ngân nào đang mở hoặc chờ duyệt. Vui lòng mở ca mới trước khi giao dịch.");
     }
 
     @Transactional(readOnly = true)
@@ -141,7 +153,14 @@ public class PosShiftService {
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
-        CashShiftEntity saved = cashShiftRepository.save(created);
+        CashShiftEntity saved;
+        try {
+            saved = cashShiftRepository.save(created);
+        } catch (DataIntegrityViolationException ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Đã có ca thu ngân đang mở hoặc khóa chống trùng lặp (idempotencyKey) đã được sử dụng.");
+        }
 
         auditLogRepository.save(AdminAuditLogEntity.builder()
                 .id(UUID.randomUUID())
@@ -195,7 +214,8 @@ public class PosShiftService {
             return postLockReplay.get();
         }
 
-        long currentSystemCash = safeLong(shift.getClosingCashSystem());
+        ShiftSalesSnapshot liveSales = computeLiveSales(shift, Instant.now());
+        long currentSystemCash = liveSales.expectedCash();
         if (amount > currentSystemCash) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
@@ -278,6 +298,19 @@ public class PosShiftService {
 
         long delta = newActual - previousEffective; // âm nếu hoàn tiền dư về két
         Instant now = Instant.now();
+        ShiftSalesSnapshot liveSales = computeLiveSales(shift, now);
+        long currentExpectedCash = liveSales.expectedCash();
+        long currentTotalPayouts = safeLong(shift.getTotalPayouts());
+        if (delta > 0L && delta > currentExpectedCash) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Số tiền điều chỉnh tăng (" + delta + " VND) vượt quá số dư tiền mặt trong két (" + currentExpectedCash + " VND).");
+        }
+        if (currentTotalPayouts + delta < 0L) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Dữ liệu tổng chi két không nhất quán sau khi điều chỉnh hoàn ứng.");
+        }
 
         payout.setActualSpentAmount(newActual);
         if (normalizeBlankToNull(request.receiptImageUrl()) != null) {
@@ -286,20 +319,67 @@ public class PosShiftService {
         payout.setReceiptStatus(normalizeBlankToNull(request.receiptStatus()) != null
                 ? request.receiptStatus().trim().toUpperCase()
                 : "RECONCILED");
-        if (payout.getApprovedBy() == null && resolveUserRole(caller).hasPermission(Permission.POS_PETTY_CASH_APPROVE)) {
+        if (payout.getApprovedBy() == null
+                && resolveUserRole(caller).hasPermission(Permission.POS_PETTY_CASH_APPROVE)
+                && !Objects.equals(caller.getId(), payout.getCreatedBy())) {
             payout.setApprovedBy(caller.getId());
         }
         payout.setUpdatedAt(now);
         payoutRepository.save(payout);
 
         if (delta != 0L) {
-            shift.setTotalPayouts(Math.max(0L, safeLong(shift.getTotalPayouts()) + delta));
-            shift.setClosingCashSystem(Math.max(0L, safeLong(shift.getClosingCashSystem()) - delta));
+            shift.setTotalPayouts(currentTotalPayouts + delta);
+            shift.setClosingCashSystem(currentExpectedCash - delta);
             shift.setUpdatedAt(now);
             cashShiftRepository.save(shift);
         }
 
         publishShiftEventAfterCommit("PAYOUT_RECONCILED", shift.getId(), shift.getStatus());
+        return toShiftResponse(shift);
+    }
+
+    /**
+     * UC_MGR_06: Quản lý duyệt phiếu chi khẩn cấp do thu ngân lập (chặn tự duyệt).
+     */
+    @Transactional
+    public PosShiftDtos.CashShiftResponse approvePayout(UUID payoutId, UUID authenticatedApproverId) {
+        UserEntity approver = resolveAuthenticatedUser(authenticatedApproverId);
+        if (!resolveUserRole(approver).hasPermission(Permission.POS_PETTY_CASH_APPROVE)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN, "Bạn không có quyền phê duyệt phiếu chi khẩn cấp (POS:PETTY_CASH:APPROVE).");
+        }
+
+        CashShiftPayoutEntity payout = payoutRepository.findById(payoutId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy phiếu chi: " + payoutId));
+
+        if (payout.getApprovedBy() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Phiếu chi này đã được phê duyệt trước đó.");
+        }
+        if (Objects.equals(approver.getId(), payout.getCreatedBy())) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN, "Không thể tự phê duyệt phiếu chi do chính bạn lập (Separation of Duties).");
+        }
+
+        CashShiftEntity shift = cashShiftRepository.findByIdForUpdate(payout.getShiftId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy ca thu ngân."));
+
+        Instant now = Instant.now();
+        payout.setApprovedBy(approver.getId());
+        payout.setUpdatedAt(now);
+        payoutRepository.save(payout);
+
+        auditLogRepository.save(AdminAuditLogEntity.builder()
+                .id(UUID.randomUUID())
+                .actionType("PETTY_CASH_APPROVED")
+                .targetType("CASH_SHIFT_PAYOUT")
+                .targetId(payout.getId())
+                .actorId(payout.getCreatedBy())
+                .approverId(approver.getId())
+                .reason("Phê duyệt phiếu chi: " + payout.getNote() + " (" + payout.getAmount() + " VND)")
+                .createdAt(now)
+                .build());
+
+        publishShiftEventAfterCommit("PAYOUT_APPROVED", shift.getId(), shift.getStatus());
         return toShiftResponse(shift);
     }
 
@@ -337,7 +417,9 @@ public class PosShiftService {
             return postLockReplay.get();
         }
 
-        long expectedCash = safeLong(shift.getClosingCashSystem());
+        Instant now = Instant.now();
+        ShiftSalesSnapshot liveSales = computeLiveSales(shift, now);
+        long expectedCash = liveSales.expectedCash();
         long actualCash = request.actualCountedCash();
         long discrepancy = actualCash - expectedCash;
         String reason = normalizeBlankToNull(request.discrepancyReason());
@@ -348,17 +430,20 @@ public class PosShiftService {
                     "Số tiền mặt thực tế đang lệch " + discrepancy + " VND so với dự kiến — bắt buộc nhập lý do giải trình.");
         }
 
-        boolean callerCanApprove = resolveUserRole(caller).hasPermission(Permission.POS_CASH_SHIFT_APPROVE);
-        String nextStatus = (discrepancy != 0L && !callerCanApprove) ? "PENDING_APPROVAL" : "CLOSED";
+        // Bất kỳ chênh lệch két nào (discrepancy != 0) đều bắt buộc chuyển PENDING_APPROVAL để người khác ký duyệt
+        String nextStatus = discrepancy != 0L ? "PENDING_APPROVAL" : "CLOSED";
 
-        Instant now = Instant.now();
+        shift.setClosingCashSystem(expectedCash);
+        shift.setTotalVietqrSales(liveSales.vietqrSales());
+        shift.setTotalCardSales(liveSales.cardSales());
+        shift.setTotalOrdersSettled(liveSales.totalOrdersSettled());
         shift.setClosingCashActual(actualCash);
         shift.setDiscrepancy(discrepancy);
         shift.setDiscrepancyReason(reason);
         shift.setStatus(nextStatus);
         shift.setEndTime(now);
         shift.setSettleIdempotencyKey(idempotencyKey);
-        if ("CLOSED".equals(nextStatus) && callerCanApprove) {
+        if ("CLOSED".equals(nextStatus) && resolveUserRole(caller).hasPermission(Permission.POS_CASH_SHIFT_APPROVE)) {
             shift.setVerifiedBy(caller.getId());
         }
         shift.setUpdatedAt(now);
@@ -370,7 +455,7 @@ public class PosShiftService {
                 .targetType("CASH_SHIFT")
                 .targetId(saved.getId())
                 .actorId(caller.getId())
-                .approverId("CLOSED".equals(nextStatus) && callerCanApprove ? caller.getId() : null)
+                .approverId("CLOSED".equals(nextStatus) ? saved.getVerifiedBy() : null)
                 .reason(reason != null ? reason : "Khớp két 100% (" + actualCash + " VND)")
                 .createdAt(now)
                 .build());
@@ -397,6 +482,11 @@ public class PosShiftService {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "Chỉ có thể phê duyệt ca đang ở trạng thái PENDING_APPROVAL (trạng thái hiện tại: " + shift.getStatus() + ").");
+        }
+        if (Objects.equals(approver.getId(), shift.getCashierId())) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Không thể tự phê duyệt chênh lệch ca thu ngân do chính bạn phụ trách (Separation of Duties).");
         }
 
         Instant now = Instant.now();
@@ -524,13 +614,28 @@ public class PosShiftService {
         long openingCash = safeLong(shift.getOpeningCash());
         long depositCash = safeLong(shift.getDepositCashCollected());
         long totalPayouts = safeLong(shift.getTotalPayouts());
-        long expectedCash = safeLong(shift.getClosingCashSystem());
-        long cashSales = expectedCash - openingCash - depositCash + totalPayouts;
-        long vietqrSales = safeLong(shift.getTotalVietqrSales());
-        long cardSales = safeLong(shift.getTotalCardSales());
+        long expectedCash;
+        long cashSales;
+        long vietqrSales;
+        long cardSales;
+        int totalOrdersSettled;
+
+        if ("OPEN".equalsIgnoreCase(shift.getStatus())) {
+            ShiftSalesSnapshot live = computeLiveSales(shift, Instant.now());
+            cashSales = live.cashSales();
+            vietqrSales = live.vietqrSales();
+            cardSales = live.cardSales();
+            totalOrdersSettled = live.totalOrdersSettled();
+            expectedCash = live.expectedCash();
+        } else {
+            expectedCash = safeLong(shift.getClosingCashSystem());
+            cashSales = expectedCash - openingCash - depositCash + totalPayouts;
+            vietqrSales = safeLong(shift.getTotalVietqrSales());
+            cardSales = safeLong(shift.getTotalCardSales());
+            totalOrdersSettled = shift.getTotalOrdersSettled() != null ? shift.getTotalOrdersSettled() : 0;
+        }
         long qrAndCardSales = vietqrSales + cardSales;
         long totalRevenue = cashSales + qrAndCardSales;
-        int totalOrdersSettled = shift.getTotalOrdersSettled() != null ? shift.getTotalOrdersSettled() : 0;
 
         List<PosShiftDtos.CashPayoutResponse> payoutDtos = payouts.stream()
                 .map(p -> new PosShiftDtos.CashPayoutResponse(
@@ -623,6 +728,50 @@ public class PosShiftService {
         if (value == null) return null;
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /**
+     * Tính toán doanh thu thực tế của ca thu ngân từ bảng payments & bills trong khoảng [startTime, asOf].
+     * Bao gồm cả giao dịch hoàn tiền (status='REFUNDED', amount < 0) để đối soát chính xác két tiền mặt.
+     */
+    private ShiftSalesSnapshot computeLiveSales(CashShiftEntity shift, Instant asOf) {
+        Instant from = shift.getStartTime() != null ? shift.getStartTime() : asOf;
+        Instant to = shift.getEndTime() != null ? shift.getEndTime() : asOf;
+
+        List<PaymentEntity> payments = paymentRepository.findByCreatedAtBetween(from, to);
+        long cashSales = 0L;
+        long vietqrSales = 0L;
+        long cardSales = 0L;
+        Set<UUID> settledBillIds = new java.util.HashSet<>();
+
+        for (PaymentEntity p : payments) {
+            String status = p.getStatus() != null ? p.getStatus().trim().toUpperCase(java.util.Locale.ROOT) : "";
+            if (!"COMPLETED".equals(status) && !"REFUNDED".equals(status)) {
+                continue;
+            }
+            long amt = safeLong(p.getAmount());
+            String method = p.getPaymentMethod() != null ? p.getPaymentMethod().trim().toUpperCase(java.util.Locale.ROOT) : "CASH";
+            switch (method) {
+                case "CASH" -> cashSales += amt;
+                case "VIETQR", "BANK_TRANSFER", "QR" -> vietqrSales += amt;
+                case "POS_CARD", "CARD" -> cardSales += amt;
+                default -> { /* Voucher / các phương thức không qua két */ }
+            }
+            if ("COMPLETED".equals(status) && p.getBillId() != null) {
+                settledBillIds.add(p.getBillId());
+            }
+        }
+
+        int paidBillCount = (int) billRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(from, to).stream()
+                .filter(b -> "PAID".equalsIgnoreCase(b.getStatus()))
+                .count();
+        int totalOrdersSettled = Math.max(paidBillCount, settledBillIds.size());
+
+        long openingCash = safeLong(shift.getOpeningCash());
+        long depositCash = safeLong(shift.getDepositCashCollected());
+        long totalPayouts = safeLong(shift.getTotalPayouts());
+        long expectedCash = openingCash + cashSales + depositCash - totalPayouts;
+        return new ShiftSalesSnapshot(cashSales, vietqrSales, cardSales, totalOrdersSettled, expectedCash);
     }
 
     private long safeLong(Long value) {
