@@ -71,16 +71,41 @@ describe('dishService', () => {
   // 1. validateComboItems
   // =========================================================================
   describe('validateComboItems', () => {
-    it('trả về valid: true khi danh sách combo rỗng', () => {
-      expect(dishService.validateComboItems([])).toEqual({ valid: true });
+    it('báo lỗi khi danh sách combo rỗng', () => {
+      const result = dishService.validateComboItems([]);
+      expect(result.valid).toBe(false);
+      expect(result.error).toContain('2 suất');
     });
 
-    it('trả về valid: true khi các món hợp lệ (dishId duy nhất, quantity >= 1)', () => {
+    it('báo lỗi khi tổng số suất thành phần nhỏ hơn 2 (1 món x 1 suất)', () => {
+      const result = dishService.validateComboItems([{ dishId: 'dish-1', quantity: 1 }]);
+      expect(result.valid).toBe(false);
+      expect(result.error).toContain('2 suất');
+    });
+
+    it('trả về valid: true khi có 1 món với số lượng >= 2 (Combo 2 suất cùng món)', () => {
+      const result = dishService.validateComboItems([{ dishId: 'dish-1', quantity: 2 }]);
+      expect(result).toEqual({ valid: true });
+    });
+
+    it('trả về valid: true khi các món hợp lệ (dishId duy nhất, tổng suất >= 2)', () => {
       const result = dishService.validateComboItems([
         { dishId: 'dish-1', quantity: 1 },
         { dishId: 'dish-2', quantity: 2 },
       ]);
       expect(result).toEqual({ valid: true });
+    });
+
+    it('báo lỗi khi combo tự chứa chính nó (trùng selfDishId)', () => {
+      const result = dishService.validateComboItems(
+        [
+          { dishId: 'dish-self', quantity: 1 },
+          { dishId: 'dish-2', quantity: 1 },
+        ],
+        'dish-self'
+      );
+      expect(result.valid).toBe(false);
+      expect(result.error).toContain('chính nó');
     });
 
     it('báo lỗi khi có hai món trùng dishId', () => {
@@ -101,6 +126,13 @@ describe('dishService', () => {
 
     it('báo lỗi khi quantity âm', () => {
       expect(dishService.validateComboItems([{ dishId: 'dish-2', quantity: -3 }]).valid).toBe(false);
+    });
+
+    it('báo lỗi khi quantity là NaN hoặc undefined', () => {
+      expect(dishService.validateComboItems([{ dishId: 'dish-1', quantity: Number.NaN }]).valid).toBe(false);
+      expect(
+        dishService.validateComboItems([{ dishId: 'dish-1', quantity: undefined as unknown as number }]).valid
+      ).toBe(false);
     });
   });
 
@@ -354,6 +386,82 @@ describe('dishService', () => {
       expect(mockFetchApi).toHaveBeenCalledWith('/admin/dishes/dish-tea');
       expect(res.optionGroups).toHaveLength(1);
       expect(res.optionGroups?.[0].items).toHaveLength(2);
+    });
+  });
+
+  // =========================================================================
+  // 8. BOM Recipe & Inventory Threshold APIs (UC_OWN_03)
+  // =========================================================================
+  describe('BOM Recipe APIs', () => {
+    it('getDishBom gọi GET /admin/dishes/{dishId}/bom', async () => {
+      const mockBom = {
+        dishId: 'dish-pho',
+        dishName: 'Phở Bò',
+        dishPrice: 65000,
+        isAvailable: true,
+        isCombo: false,
+        autoStockoutLock: true,
+        ingredients: [],
+        totalCostVnd: 0,
+        grossProfitVnd: 65000,
+        foodCostPercent: 0,
+        maxAvailableServings: null,
+        hasLowStockWarning: false,
+        updatedAt: null,
+      };
+      mockFetchApi.mockResolvedValueOnce(mockBom);
+
+      const res = await dishService.getDishBom('dish-pho');
+      expect(mockFetchApi).toHaveBeenCalledWith('/admin/dishes/dish-pho/bom', {
+        method: 'GET',
+      });
+      expect(res.dishId).toBe('dish-pho');
+    });
+
+    it('updateDishBom gọi PUT /admin/dishes/{dishId}/bom với đúng payload', async () => {
+      const payload = {
+        autoStockoutLock: true,
+        ingredients: [
+          { inventoryItemId: 'inv-beef', quantityRequired: 0.15, wastageRate: 5 },
+        ],
+      };
+      mockFetchApi.mockResolvedValueOnce({ dishId: 'dish-pho', ...payload });
+
+      await dishService.updateDishBom('dish-pho', payload);
+      expect(mockFetchApi).toHaveBeenCalledWith('/admin/dishes/dish-pho/bom', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    });
+
+    it('updateInventoryThreshold gọi PATCH /admin/inventory/{id}/threshold với đúng payload', async () => {
+      const payload = { minimumThreshold: 2.5 };
+      mockFetchApi.mockResolvedValueOnce({
+        inventoryItemId: 'inv-beef',
+        name: 'Thịt bò',
+        unit: 'kg',
+        currentStock: 5,
+        minimumThreshold: 2.5,
+        stockStatus: 'ok',
+        updatedAt: '2026-12-08T00:00:00Z',
+      });
+
+      const res = await dishService.updateInventoryThreshold('inv-beef', payload);
+      expect(mockFetchApi).toHaveBeenCalledWith('/admin/inventory/inv-beef/threshold', {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      expect(res.minimumThreshold).toBe(2.5);
+    });
+
+    it('getInventoryItemsForBom gọi GET /inventory/items', async () => {
+      mockFetchApi.mockResolvedValueOnce([{ id: 'inv-beef', name: 'Thịt bò' }]);
+
+      const res = await dishService.getInventoryItemsForBom();
+      expect(mockFetchApi).toHaveBeenCalledWith('/inventory/items', {
+        method: 'GET',
+      });
+      expect(res).toHaveLength(1);
     });
   });
 });

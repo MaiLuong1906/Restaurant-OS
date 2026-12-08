@@ -8,6 +8,13 @@ import {
   UpdateDishRequest,
 } from '../types/dish';
 import { PageResponse } from '../types/user';
+import {
+  DishBomResponse,
+  InventoryThresholdResponse,
+  UpdateDishBomRequest,
+  UpdateInventoryThresholdRequest,
+} from '../types/bom';
+import { InventoryItemStock } from './inventory';
 
 export const dishService = {
   /**
@@ -130,12 +137,32 @@ export const dishService = {
   },
 
   /**
-   * Chuyển đổi ComboItemRequest thành ComboItemRequest[] chuẩn,
-   * đồng thời validate không có dishId trùng lặp
+   * Validate danh sách món thành phần của combo:
+   * - Không rỗng và tổng số suất >= 2 (hỗ trợ cả 2 món khác nhau lẫn 1 món x 2 suất)
+   * - Không tự chứa chính nó (nếu truyền selfDishId khi đang sửa món)
+   * - Không trùng lặp dishId và số lượng mỗi dòng >= 1
    */
-  validateComboItems(items: ComboItemRequest[]): { valid: boolean; error?: string } {
+  validateComboItems(
+    items: ComboItemRequest[],
+    selfDishId?: string
+  ): { valid: boolean; error?: string } {
+    if (!items || items.length === 0) {
+      return {
+        valid: false,
+        error: 'Combo phải có tổng số lượng từ 2 suất món thành phần trở lên',
+      };
+    }
+
     const seen = new Set<string>();
+    let totalQuantity = 0;
+
     for (const item of items) {
+      if (selfDishId && item.dishId === selfDishId) {
+        return {
+          valid: false,
+          error: 'Món combo không thể tự chứa chính nó làm món thành phần',
+        };
+      }
       if (seen.has(item.dishId)) {
         return {
           valid: false,
@@ -143,10 +170,19 @@ export const dishService = {
         };
       }
       seen.add(item.dishId);
-      if (item.quantity <= 0) {
-        return { valid: false, error: 'Số lượng mỗi món trong combo phải >= 1' };
+      if (!Number.isInteger(item.quantity) || item.quantity <= 0) {
+        return { valid: false, error: 'Số lượng mỗi món thành phần trong combo phải >= 1' };
       }
+      totalQuantity += item.quantity;
     }
+
+    if (totalQuantity < 2) {
+      return {
+        valid: false,
+        error: 'Combo phải có tổng số lượng từ 2 suất món thành phần trở lên',
+      };
+    }
+
     return { valid: true };
   },
 
@@ -163,5 +199,56 @@ export const dishService = {
     );
     const savings = Math.max(0, totalCost - comboPrice);
     return { totalCost, savings };
+  },
+
+  /**
+   * Lấy công thức BOM, giá vốn VND & Food Cost % của một món ăn (UC_OWN_03)
+   * Endpoint: GET /api/v1/admin/dishes/{dishId}/bom
+   */
+  async getDishBom(dishId: string): Promise<DishBomResponse> {
+    return fetchApi<DishBomResponse>(`/admin/dishes/${dishId}/bom`, {
+      method: 'GET',
+    });
+  },
+
+  /**
+   * Cập nhật công thức BOM và cờ tự động khóa món khi thiếu kho (UC_OWN_03)
+   * Endpoint: PUT /api/v1/admin/dishes/{dishId}/bom
+   */
+  async updateDishBom(
+    dishId: string,
+    request: UpdateDishBomRequest
+  ): Promise<DishBomResponse> {
+    return fetchApi<DishBomResponse>(`/admin/dishes/${dishId}/bom`, {
+      method: 'PUT',
+      body: JSON.stringify(request),
+    });
+  },
+
+  /**
+   * Cập nhật nhanh ngưỡng tồn kho an toàn tối thiểu của một nguyên liệu (UC_OWN_03)
+   * Endpoint: PATCH /api/v1/admin/inventory/{inventoryItemId}/threshold
+   */
+  async updateInventoryThreshold(
+    inventoryItemId: string,
+    request: UpdateInventoryThresholdRequest
+  ): Promise<InventoryThresholdResponse> {
+    return fetchApi<InventoryThresholdResponse>(
+      `/admin/inventory/${inventoryItemId}/threshold`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(request),
+      }
+    );
+  },
+
+  /**
+   * Lấy danh sách nguyên liệu kho phục vụ chọn định lượng BOM
+   * Endpoint: GET /api/v1/inventory/items
+   */
+  async getInventoryItemsForBom(): Promise<InventoryItemStock[]> {
+    return fetchApi<InventoryItemStock[]>('/inventory/items', {
+      method: 'GET',
+    });
   },
 };

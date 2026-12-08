@@ -343,6 +343,7 @@ export interface MergedTableSnapshot {
 
 export interface CashierTable {
   id: string;
+  activeOrderId?: string;
   label: string;
   seats: number;
   area: CashierTableArea;

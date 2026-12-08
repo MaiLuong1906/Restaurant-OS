@@ -159,7 +159,7 @@ public class DishServiceImpl implements DishService {
         DishEntity saved = dishRepository.save(dish);
 
         List<ComboItemResponse> comboItems = Collections.emptyList();
-        if (Boolean.TRUE.equals(saved.getIsCombo()) && request.comboItems() != null && !request.comboItems().isEmpty()) {
+        if (Boolean.TRUE.equals(saved.getIsCombo())) {
             comboItems = saveComboItems(saved.getId(), request.comboItems());
         }
 
@@ -216,10 +216,21 @@ public class DishServiceImpl implements DishService {
         if (Boolean.TRUE.equals(updated.getIsCombo())) {
             if (request.comboItems() != null) {
                 dishComboRepository.deleteByComboDishId(id);
+                dishComboRepository.flush();
                 comboItems = saveComboItems(id, request.comboItems());
             } else {
                 comboItems = loadComboItems(id);
+                int existingTotalQty = comboItems.stream()
+                        .mapToInt(ci -> ci.quantity() != null ? ci.quantity() : 0)
+                        .sum();
+                if (existingTotalQty < 2) {
+                    throw new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST,
+                            "Combo phải có tổng số lượng từ 2 suất món thành phần trở lên");
+                }
             }
+        } else {
+            dishComboRepository.deleteByComboDishId(id);
         }
 
         log.info("Đã cập nhật món ăn ID: {}, Tên: '{}', Giá: {} VND", updated.getId(), updated.getName(), updated.getPrice());
@@ -264,11 +275,14 @@ public class DishServiceImpl implements DishService {
 
     private List<ComboItemResponse> saveComboItems(UUID comboDishId, List<ComboItemRequest> items) {
         if (items == null || items.isEmpty()) {
-            return Collections.emptyList();
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Combo phải có tổng số lượng từ 2 suất món thành phần trở lên");
         }
         List<DishComboEntity> entities = new ArrayList<>();
         Set<UUID> seenIds = new HashSet<>();
         Instant now = Instant.now();
+        int totalQuantity = 0;
 
         for (ComboItemRequest itemReq : items) {
             UUID itemDishId = itemReq.dishId();
@@ -280,7 +294,11 @@ public class DishServiceImpl implements DishService {
                         "Danh sách món con trong combo bị trùng lặp dishId: " + itemDishId);
             }
             if (comboDishId.equals(itemDishId)) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Món combo không thể tự chứa chính nó làm món con");
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Món combo không thể tự chứa chính nó làm món thành phần");
+            }
+            int qty = itemReq.quantity() != null ? itemReq.quantity() : 0;
+            if (qty < 1) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số lượng mỗi món thành phần trong combo phải >= 1");
             }
             DishEntity subDish = dishRepository.findById(itemDishId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -291,13 +309,20 @@ public class DishServiceImpl implements DishService {
                         "Món con '" + subDish.getName() + "' là một combo, không thể lồng combo bên trong combo");
             }
 
+            totalQuantity += qty;
             entities.add(DishComboEntity.builder()
                     .id(UUID.randomUUID())
                     .comboDishId(comboDishId)
                     .itemDishId(itemDishId)
-                    .quantity(itemReq.quantity() != null && itemReq.quantity() > 0 ? itemReq.quantity() : 1)
+                    .quantity(qty)
                     .createdAt(now)
                     .build());
+        }
+
+        if (totalQuantity < 2) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Combo phải có tổng số lượng từ 2 suất món thành phần trở lên");
         }
 
         dishComboRepository.saveAll(entities);

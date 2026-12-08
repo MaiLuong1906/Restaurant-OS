@@ -52,6 +52,10 @@ public class DishEntity {
     @Column(name = "sold_out_reason")
     private String soldOutReason;
 
+    @Builder.Default
+    @Column(name = "auto_stockout_lock", nullable = false)
+    private Boolean autoStockoutLock = Boolean.TRUE;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "options", columnDefinition = "jsonb")
     private String options;

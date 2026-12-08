@@ -582,6 +582,7 @@ public class TableService {
                     .updatedAt(now)
                     .build();
             masterOrder = orderRepository.save(created);
+            orderRepository.flush();
         }
 
         // Tắt liên kết cũ của bàn chính nếu trỏ sang đơn khác với masterOrder trước khi upsert (SF-8a)
@@ -848,6 +849,7 @@ public class TableService {
                         .updatedAt(now)
                         .build();
                 restoredOrder = orderRepository.save(restoredOrder);
+                orderRepository.flush();
 
                 for (OrderItemEntity item : memberMergedItems) {
                     item.setOrderId(restoredOrder.getId());
@@ -1256,7 +1258,35 @@ public class TableService {
                 occupiedAt,
                 mergedIntoTableId,
                 mergedIntoTableNumber,
-                mergedMemberTables
+                mergedMemberTables,
+                null,
+                parseLayoutCoordinates(t.getLayoutCoordinates())
         );
+    }
+
+    private OrderDtos.TableLayoutCoordinates parseLayoutCoordinates(String rawJson) {
+        if (rawJson == null || rawJson.isBlank()) {
+            return OrderDtos.TableLayoutCoordinates.defaultCoordinates();
+        }
+        try {
+            ObjectMapper mapper = objectMapperProvider != null && objectMapperProvider.getIfAvailable() != null
+                    ? objectMapperProvider.getIfAvailable()
+                    : FALLBACK_OBJECT_MAPPER;
+            OrderDtos.TableLayoutCoordinates parsed = mapper.readValue(rawJson, OrderDtos.TableLayoutCoordinates.class);
+            if (parsed == null) {
+                return OrderDtos.TableLayoutCoordinates.defaultCoordinates();
+            }
+            return new OrderDtos.TableLayoutCoordinates(
+                    parsed.x() != null ? parsed.x() : 0,
+                    parsed.y() != null ? parsed.y() : 0,
+                    parsed.width() != null && parsed.width() > 0 ? parsed.width() : 80,
+                    parsed.height() != null && parsed.height() > 0 ? parsed.height() : 80,
+                    parsed.shape() != null && !parsed.shape().isBlank() ? parsed.shape().toUpperCase(Locale.ROOT) : "RECTANGLE",
+                    parsed.rotation() != null ? parsed.rotation() : 0
+            );
+        } catch (Exception ex) {
+            log.warn("Không thể parse layout_coordinates JSON '{}': {}", rawJson, ex.getMessage());
+            return OrderDtos.TableLayoutCoordinates.defaultCoordinates();
+        }
     }
 }

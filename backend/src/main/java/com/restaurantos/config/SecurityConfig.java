@@ -105,9 +105,11 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/kds/stock-counts").hasAuthority("KDS:COOKING_STATUS:UPDATE")
                         .requestMatchers(HttpMethod.POST, "/api/v1/kds/wastages").hasAuthority("KDS:WASTAGE:CREATE")
 
-                        // 7. Quản trị nhân sự & thực đơn (kết hợp @PreAuthorize chi tiết theo từng method)
+                        // 7. Quản trị nhân sự, thực đơn & sơ đồ bàn (kết hợp @PreAuthorize chi tiết theo từng method)
                         .requestMatchers("/api/v1/admin/users", "/api/v1/admin/users/**").authenticated()
                         .requestMatchers("/api/v1/admin/dishes", "/api/v1/admin/dishes/**").authenticated()
+                        .requestMatchers("/api/v1/admin/tables", "/api/v1/admin/tables/**").authenticated()
+                        .requestMatchers("/api/v1/admin/zones", "/api/v1/admin/zones/**").authenticated()
 
                         // 8. Quản lý ca mở, Đơn xin nghỉ phép & Phiếu lương/Tip nhân viên (kết hợp @PreAuthorize & chống IDOR)
                         .requestMatchers("/api/v1/staff/schedule/**", "/api/v1/staff/leaves/**", "/api/v1/staff/payroll/**", "/api/v1/admin/leaves/**").authenticated()
