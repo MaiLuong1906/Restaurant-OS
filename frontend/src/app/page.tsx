@@ -9,7 +9,7 @@ import { FeaturedDishes } from '@/components/guest/FeaturedDishes';
 import { AboutSection } from '@/components/guest/AboutSection';
 import { GuestFooter, SocialIconRow } from '@/components/guest/GuestFooter';
 import { AiChatWidget } from '@/components/guest/AiChatWidget';
-import { HomepageSectionBg } from '@/components/guest/HomepageSectionBg';
+import { HomepageBgStack } from '@/components/guest/HomepageBgStack';
 import { RevealSection } from '@/components/guest/RevealSection';
 import { FALLBACK_DISH_IMAGE } from '@/lib/customer-menu-data';
 
@@ -106,8 +106,9 @@ export default function GuestHomePage() {
   return (
     <div
       style={{ fontFamily: `${interTight.style.fontFamily}, "Inter Tight", var(--font-sans), sans-serif` }}
-      className={`${interTight.className} min-h-screen bg-[#F5F2EA] text-[#141210] antialiased selection:bg-[#8C1D2C] selection:text-white`}
+      className={`${interTight.className} relative min-h-screen bg-[#140d0a] text-[#F5F2EA] antialiased selection:bg-[#8C1D2C] selection:text-white`}
     >
+      <HomepageBgStack />
       {/* 1. Top Navbar */}
       <header className="fixed top-0 left-0 right-0 z-50 bg-[#F5F2EA]/95 backdrop-blur-md border-b border-[#E9E4DC]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
@@ -201,15 +202,9 @@ export default function GuestHomePage() {
         {/* 3. Link nhanh (1 hàng, 4 ô nút thật): Thực đơn | Đặt bàn | Giao hàng & Mang về | Khám phá */}
         <section
           aria-label="Liên kết nhanh"
-          className="relative overflow-hidden bg-[#141210] border-b border-[#E9E4DC] py-6 px-4 sm:px-6 lg:px-8"
+          data-bg-section="quick"
+          className="relative overflow-hidden bg-transparent py-6 px-4 sm:px-6 lg:px-8"
         >
-          <HomepageSectionBg
-            desktopSrc="/images/homepage/desktop-02-noi-that-hoi-an-sense.png"
-            desktopAlt="Không gian Phố Cổ"
-            mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
-            mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
-            mobileAlt="Hàng đèn lồng Phố Cổ"
-          />
           <div className="relative z-10 max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <Link
               href="/menu"
@@ -249,15 +244,9 @@ export default function GuestHomePage() {
         {/* 5. Section "Khám phá" (#kham-pha) — theo file Gallery mẫu */}
         <section
           id="kham-pha"
-          className="relative overflow-hidden py-16 px-4 sm:px-6 lg:px-8 border-t border-[#E9E4DC] bg-[#F5F2EA] text-[#F5F2EA]"
+          data-bg-section="kham-pha"
+          className="relative overflow-hidden py-16 px-4 sm:px-6 lg:px-8 bg-transparent text-[#F5F2EA]"
         >
-          <HomepageSectionBg
-            desktopSrc="/images/homepage/desktop-02-noi-that-hoi-an-sense.png"
-            desktopAlt="Không gian nội thất Phố Cổ"
-            mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
-            mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
-            mobileAlt="Cầu đèn lồng đêm Phố Cổ"
-          />
           <div className="relative z-10 max-w-7xl mx-auto">
           <RevealSection>
           <div className="text-center max-w-2xl mx-auto mb-10">
@@ -307,15 +296,9 @@ export default function GuestHomePage() {
         {/* 6. Section "Đánh giá" (#danh-gia) — theo file Reviews mẫu */}
         <section
           id="danh-gia"
-          className="relative overflow-hidden py-16 px-4 sm:px-6 lg:px-8 border-t border-[#E9E4DC] bg-[#F5F2EA] text-[#F5F2EA]"
+          data-bg-section="danh-gia"
+          className="relative overflow-hidden py-16 px-4 sm:px-6 lg:px-8 bg-transparent text-[#F5F2EA]"
         >
-          <HomepageSectionBg
-            desktopSrc="/images/homepage/desktop-03-khong-gian-bep.png"
-            desktopAlt="Không gian bếp Phố Cổ"
-            mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
-            mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
-            mobileAlt="Hàng đèn lồng Phố Cổ"
-          />
           <div className="relative z-10 max-w-7xl mx-auto">
           <RevealSection>
           {/* 6.1. Tiêu đề "Câu chuyện ẩm thực" + 1 câu ngắn */}
@@ -403,14 +386,7 @@ export default function GuestHomePage() {
         </section>
 
         {/* 7. Section #booking ("Đặt bàn nhanh qua Trợ lý AI Phố Cổ") */}
-        <section id="booking" className="relative overflow-hidden py-16 px-4 sm:px-6 lg:px-8 border-t border-[#E9E4DC] bg-[#F5F2EA] text-[#F5F2EA]">
-          <HomepageSectionBg
-            desktopSrc="/images/homepage/desktop-04-song-hoai-den-hoa-dang.png"
-            desktopAlt="Sông Hoài đèn hoa đăng"
-            mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
-            mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
-            mobileAlt="Hàng đèn lồng Phố Cổ"
-          />
+        <section id="booking" data-bg-section="booking" className="relative overflow-hidden py-16 px-4 sm:px-6 lg:px-8 bg-transparent text-[#F5F2EA]">
           <div className="relative z-10 max-w-7xl mx-auto">
           <RevealSection>
           <div className="rounded-lg bg-[#141210]/70 backdrop-blur-sm border border-[#F5F2EA]/20 p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 shadow-xs">
@@ -446,14 +422,7 @@ export default function GuestHomePage() {
         </section>
 
         {/* 8. Liên hệ + Bảng Giờ mở cửa (khớp doc/design/policy_faq.md, không bịa số) */}
-        <section id="contact" className="relative overflow-hidden py-16 px-4 sm:px-6 lg:px-8 border-t border-[#E9E4DC] bg-[#F5F2EA]">
-          <HomepageSectionBg
-            desktopSrc="/images/homepage/desktop-05-pho-den-long-chieu.png"
-            desktopAlt="Phố đèn lồng chiều Phố Cổ"
-            mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
-            mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
-            mobileAlt="Hàng đèn lồng Phố Cổ"
-          />
+        <section id="contact" data-bg-section="contact" className="relative overflow-hidden py-16 px-4 sm:px-6 lg:px-8 bg-transparent">
           <div className="relative z-10 max-w-7xl mx-auto">
           <RevealSection>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 items-start">

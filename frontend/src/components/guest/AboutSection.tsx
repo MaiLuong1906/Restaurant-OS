@@ -1,5 +1,4 @@
 import * as React from 'react';
-import { HomepageSectionBg } from './HomepageSectionBg';
 import { RevealSection } from './RevealSection';
 import { ShieldCheck, Flame, HeartHandshake } from 'lucide-react';
 
@@ -23,14 +22,7 @@ export function AboutSection() {
   ];
 
   return (
-    <section id="about" className="relative overflow-hidden py-20 border-t border-[#E9E4DC] bg-[#141210] text-[#F5F2EA]">
-      <HomepageSectionBg
-        desktopSrc="/images/homepage/desktop-03-khong-gian-bep.png"
-        desktopAlt="Không gian bếp Phố Cổ"
-        mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
-        mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
-        mobileAlt="Hàng đèn lồng Phố Cổ"
-      />
+    <section id="about" data-bg-section="about" className="relative overflow-hidden py-20 bg-transparent text-[#F5F2EA]">
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
       <RevealSection>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16 items-center">

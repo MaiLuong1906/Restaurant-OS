@@ -2,7 +2,6 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { HomepageSectionBg } from './HomepageSectionBg';
 
 interface HomeHeroProps {
   onBookTable?: () => void;
@@ -20,16 +19,9 @@ export function HomeHero({ onBookTable }: HomeHeroProps) {
   return (
     <section
       id="top"
-      className="relative min-h-[100svh] w-full flex flex-col justify-center items-center text-center px-4 pt-20 pb-12 bg-[#141210] text-white overflow-hidden"
+      data-bg-section="top"
+      className="relative min-h-[100svh] w-full flex flex-col justify-center items-center text-center px-4 pt-20 pb-12 bg-transparent text-white overflow-hidden"
     >
-      <HomepageSectionBg
-        desktopSrc="/images/homepage/desktop-01-pho-den-long.png"
-        desktopAlt="Phố đèn lồng Hội An về đêm tại Phố Cổ"
-        mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
-        mobileBlurSrc="/images/homepage/mobile-01-hang-den-long.png"
-        mobileAlt="Hàng đèn lồng Phố Cổ"
-        priority
-      />
 
       {/* Hero Center Content: Restaurant Name + Short Badge + CTAs */}
       <div className="relative z-10 max-w-3xl mx-auto flex flex-col items-center space-y-6">

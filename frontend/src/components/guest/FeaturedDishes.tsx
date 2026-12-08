@@ -4,7 +4,6 @@ import * as React from 'react';
 import Link from 'next/link';
 import { PHO_CO_DISHES, FALLBACK_DISH_IMAGE, CustomerDish } from '@/lib/customer-menu-data';
 import { formatVnd } from '@/lib/formatMoney';
-import { HomepageSectionBg } from './HomepageSectionBg';
 import { RevealSection } from './RevealSection';
 
 const LOCAL_DISH_IMAGES: Record<string, string> = {
@@ -75,14 +74,7 @@ export function FeaturedDishes() {
   const dishes = PHO_CO_DISHES.filter((d) => featuredIds.includes(d.id));
 
   return (
-    <section id="featured" className="relative overflow-hidden py-16 border-t border-[#E9E4DC] bg-[#141210] text-[#F5F2EA]">
-      <HomepageSectionBg
-        desktopSrc="/images/homepage/desktop-04-song-hoai-den-hoa-dang.png"
-        desktopAlt="Sông Hoài đèn hoa đăng"
-        mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
-        mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
-        mobileAlt="Hàng đèn lồng Phố Cổ"
-      />
+    <section id="featured" data-bg-section="featured" className="relative overflow-hidden py-16 bg-transparent text-[#F5F2EA]">
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
       <div className="text-center max-w-2xl mx-auto mb-10">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#8C1D2C] text-xs font-semibold text-[#F5F2EA] mb-3">
@@ -99,7 +91,7 @@ export function FeaturedDishes() {
       {/* Grid: 1 col on mobile 390px, 2 on tablet, 4 on desktop 1440px */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
         {dishes.map((dish, idx) => (
-          <RevealSection key={dish.id} delayMs={idx * 100}>
+          <RevealSection key={dish.id} delayMs={idx * 90}>
             <DishCard dish={dish} />
           </RevealSection>
         ))}

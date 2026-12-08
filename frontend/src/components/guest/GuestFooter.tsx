@@ -1,5 +1,4 @@
 import * as React from 'react';
-import { HomepageSectionBg } from './HomepageSectionBg';
 import { RevealSection } from './RevealSection';
 
 const MOCK_HOURS = [
@@ -74,14 +73,7 @@ export function SocialIconRow({ className = '' }: { className?: string }) {
 
 export function GuestFooter() {
   return (
-    <footer className="relative overflow-hidden bg-[#141210] border-t border-[#E9E4DC] text-[#F5F2EA]">
-      <HomepageSectionBg
-        desktopSrc="/images/homepage/desktop-01-pho-den-long.png"
-        desktopAlt="Phố đèn lồng Phố Cổ"
-        mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
-        mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
-        mobileAlt="Hàng đèn lồng Phố Cổ"
-      />
+    <footer data-bg-section="footer" className="relative overflow-hidden bg-transparent text-[#F5F2EA]">
       {/* MOCK — thay bằng dữ liệu thật của Phố Cổ */}
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-16 rounded-lg">
         <RevealSection>
