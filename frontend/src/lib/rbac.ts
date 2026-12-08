@@ -319,6 +319,7 @@ const PUBLIC_PREFIXES = [
   '/kds/login',
   '/qr',
   '/menu',
+  '/order',
   '/cart',
   '/orders',
   '/checkout',

@@ -3,12 +3,16 @@
 import * as React from 'react';
 import Link from 'next/link';
 import localFont from 'next/font/local';
-import { Menu, X, MapPin, Clock, Car, Wifi, Quote, Newspaper } from 'lucide-react';
+import { MapPin, Clock, Car, Wifi, Phone } from 'lucide-react';
 import { HomeHero } from '@/components/guest/HomeHero';
 import { FeaturedDishes } from '@/components/guest/FeaturedDishes';
 import { AboutSection } from '@/components/guest/AboutSection';
 import { GuestFooter, SocialIconRow } from '@/components/guest/GuestFooter';
 import { AiChatWidget } from '@/components/guest/AiChatWidget';
+import { HomepageBgStack } from '@/components/guest/HomepageBgStack';
+import { HomepageAtmosphere } from '@/components/guest/HomepageAtmosphere';
+import { RevealSection } from '@/components/guest/RevealSection';
+import { TiltCard } from '@/components/guest/TiltCard';
 import { FALLBACK_DISH_IMAGE } from '@/lib/customer-menu-data';
 
 const interTight = localFont({
@@ -75,15 +79,46 @@ const EXPLORE_FEED_ITEMS = [
   },
 ];
 
-const MOCK_RECENT_PRESS = [
-  'The Times Feature',
-  'Curry Culture — British Curry Awards',
-  'The Telegraph Review',
-  'Forbes Feature',
-];
-
 export default function GuestHomePage() {
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
+  const [headerGlass, setHeaderGlass] = React.useState(false);
+  const [headerHidden, setHeaderHidden] = React.useState(false);
+  const lastScrollY = React.useRef(0);
+
+  React.useEffect(() => {
+    const onScroll = () => {
+      const y = window.scrollY;
+      setHeaderGlass(y > 40);
+      if (y > 400 && y > lastScrollY.current + 4) {
+        setHeaderHidden(true);
+      } else if (y < lastScrollY.current - 4 || y <= 400) {
+        setHeaderHidden(false);
+      }
+      lastScrollY.current = y;
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  React.useEffect(() => {
+    const root = document.documentElement;
+    if (mobileMenuOpen) {
+      root.classList.add('menu-open');
+    } else {
+      root.classList.remove('menu-open');
+    }
+    return () => root.classList.remove('menu-open');
+  }, [mobileMenuOpen]);
+
+  React.useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
 
   const handleBooking = () => {
     setMobileMenuOpen(false);
@@ -92,27 +127,37 @@ export default function GuestHomePage() {
     }
   };
 
-  // 1. Nav: Trang chủ | Thực đơn | Khám phá | Đánh giá | Liên hệ (+ nút "Đặt bàn" thật, ≥48px)
   const navLinks = [
     { label: 'Trang chủ', href: '#top' },
     { label: 'Thực đơn', href: '/menu' },
     { label: 'Khám phá', href: '#kham-pha' },
-    { label: 'Đánh giá', href: '#danh-gia' },
+    { label: 'Đánh giá', href: '#kham-pha' },
     { label: 'Liên hệ', href: '#contact' },
   ];
 
   return (
     <div
       style={{ fontFamily: `${interTight.style.fontFamily}, "Inter Tight", var(--font-sans), sans-serif` }}
-      className={`${interTight.className} min-h-screen bg-[#F5F2EA] text-[#141210] antialiased selection:bg-[#8C1D2C] selection:text-white`}
+      className={`${interTight.className} relative min-h-screen bg-transparent text-[#F5F2EA] antialiased selection:bg-[#8C1D2C] selection:text-white`}
     >
-      {/* 1. Top Navbar */}
-      <header className="fixed top-0 left-0 right-0 z-50 bg-[#F5F2EA]/95 backdrop-blur-md border-b border-[#E9E4DC]">
+      <HomepageBgStack />
+      <HomepageAtmosphere />
+
+      {/* 1. Top Navbar (transparent -> dark glass >40px -> hide on scroll down >400px) */}
+      <header
+        className={`site-header fixed top-0 left-0 right-0 z-50 transition-[transform,background-color,border-color] duration-300 ease-out motion-reduce:transition-none ${
+          headerHidden && !mobileMenuOpen ? '-translate-y-full' : 'translate-y-0'
+        } ${
+          headerGlass && !mobileMenuOpen
+            ? 'bg-[#140c09]/55 backdrop-blur-md saturate-130 border-b border-[#f5f2ea]/15'
+            : 'bg-transparent border-b border-transparent'
+        }`}
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           {/* Brand */}
           <Link
             href="/"
-            className="min-h-[48px] px-2 rounded-lg text-xl font-bold tracking-tight text-[#8C1D2C] inline-flex items-center gap-2"
+            className="min-h-[48px] px-2 rounded-lg text-xl font-bold tracking-tight text-[#F5F2EA] inline-flex items-center gap-2"
           >
             <span className="w-2 h-2 rounded-full bg-[#8C1D2C]" />
             Phố Cổ
@@ -124,20 +169,20 @@ export default function GuestHomePage() {
               <Link
                 key={item.label}
                 href={item.href}
-                className="min-h-[48px] px-3.5 rounded-lg inline-flex items-center justify-center text-sm font-semibold text-[#141210] hover:bg-[#E9E4DC]/60 transition-colors"
+                className="min-h-[48px] px-3.5 rounded-lg inline-flex items-center justify-center text-sm font-semibold text-[#F5F2EA] hover:bg-[#F5F2EA]/15 transition-colors"
               >
                 {item.label}
               </Link>
             ))}
           </nav>
 
-          {/* Right Actions (Desktop): 5 Social Icons + Book Table Button */}
+          {/* Right Actions (Desktop): Social Icons + Book Table Button */}
           <div className="hidden md:flex items-center gap-3">
-            <SocialIconRow className="gap-0.5" />
+            <SocialIconRow className="gap-1" />
             <button
               type="button"
               onClick={handleBooking}
-              className="inline-flex items-center justify-center min-h-[48px] px-5 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-colors active:scale-[0.98] shadow-xs"
+              className="btn-book inline-flex items-center justify-center min-h-[48px] px-5 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-[opacity,background-color,transform] active:scale-[0.98] shadow-xs"
             >
               Đặt bàn
             </button>
@@ -148,63 +193,94 @@ export default function GuestHomePage() {
             <button
               type="button"
               onClick={handleBooking}
-              className="inline-flex items-center justify-center min-h-[48px] px-4 py-2 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-xs font-semibold active:scale-[0.98]"
+              className="btn-book inline-flex items-center justify-center min-h-[48px] px-4 py-2 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-xs font-semibold transition-[opacity,background-color,transform] active:scale-[0.98]"
             >
               Đặt bàn
             </button>
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
-              aria-label="Toggle navigation menu"
+              aria-label={mobileMenuOpen ? 'Đóng menu điều hướng' : 'Mở menu điều hướng'}
               aria-expanded={mobileMenuOpen}
-              className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center p-2.5 rounded-lg text-[#141210] hover:bg-[#E9E4DC]/60 transition-colors"
+              className="relative z-50 min-h-[48px] min-w-[48px] inline-flex flex-col items-center justify-center gap-[6px] p-2.5 rounded-lg text-[#F5F2EA] hover:bg-[#F5F2EA]/15 transition-colors"
             >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              <span
+                className={`block w-6 h-[2px] bg-[#F5F2EA] rounded-full transition-transform duration-300 ease-out motion-reduce:transition-none ${
+                  mobileMenuOpen ? 'rotate-45 translate-y-[4px]' : ''
+                }`}
+              />
+              <span
+                className={`block w-6 h-[2px] bg-[#F5F2EA] rounded-full transition-transform duration-300 ease-out motion-reduce:transition-none ${
+                  mobileMenuOpen ? '-rotate-45 -translate-y-[4px]' : ''
+                }`}
+              />
             </button>
           </div>
         </div>
-
-        {/* Mobile Dropdown Menu */}
-        {mobileMenuOpen && (
-          <div className="md:hidden border-b border-[#E9E4DC] bg-[#F5F2EA] px-4 pt-2 pb-4 space-y-1.5 shadow-sm">
-            {navLinks.map((item) => (
-              <Link
-                key={item.label}
-                href={item.href}
-                onClick={() => setMobileMenuOpen(false)}
-                className="min-h-[48px] flex items-center px-3.5 py-2.5 rounded-lg text-sm font-semibold text-[#141210] bg-white/60 hover:bg-white border border-[#E9E4DC]/60 transition-colors"
-              >
-                {item.label}
-              </Link>
-            ))}
-            <div className="pt-2 space-y-2">
-              <SocialIconRow />
-              <button
-                type="button"
-                onClick={handleBooking}
-                className="w-full flex items-center justify-center min-h-[48px] px-4 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold active:scale-[0.98]"
-              >
-                Đặt bàn
-              </button>
-            </div>
-          </div>
-        )}
       </header>
 
+      {/* Fullscreen Mobile Menu (clip-path circle expand from hamburger) */}
+      <div
+        aria-hidden={!mobileMenuOpen}
+        style={{
+          clipPath: mobileMenuOpen
+            ? 'circle(150% at calc(100% - 34px) 36px)'
+            : 'circle(0px at calc(100% - 34px) 36px)',
+          background:
+            'radial-gradient(circle at top right, rgba(140, 29, 44, 0.35), transparent 55%), rgba(14, 8, 6, 0.92)',
+        }}
+        className={`fixed inset-0 z-40 md:hidden backdrop-blur-[22px] flex flex-col justify-between px-6 pt-24 pb-10 transition-[clip-path] duration-[850ms] ease-[cubic-bezier(0.22,0.8,0.2,1)] motion-reduce:transition-none ${
+          mobileMenuOpen ? 'pointer-events-auto' : 'pointer-events-none'
+        }`}
+      >
+        <nav className="flex flex-col space-y-2" aria-label="Menu di động toàn màn hình">
+          {navLinks.map((item, idx) => (
+            <Link
+              key={item.label}
+              href={item.href}
+              onClick={() => setMobileMenuOpen(false)}
+              tabIndex={mobileMenuOpen ? 0 : -1}
+              style={{
+                fontSize: 'clamp(2rem, 9vw, 2.8rem)',
+                transitionDelay: mobileMenuOpen ? `${250 + idx * 70}ms` : '0ms',
+              }}
+              className={`font-bold leading-tight text-[#F5F2EA] hover:text-[#f0a9a0] py-1.5 transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,0.8,0.2,1)] motion-reduce:transition-none ${
+                mobileMenuOpen ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'
+              }`}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+
+        <div className="space-y-5 pt-6 border-t border-[#F5F2EA]/15">
+          <SocialIconRow className="justify-start gap-2" />
+          <button
+            type="button"
+            onClick={handleBooking}
+            tabIndex={mobileMenuOpen ? 0 : -1}
+            className="w-full flex items-center justify-center min-h-[52px] px-6 py-3 rounded-xl bg-[#8C1D2C] hover:bg-[#6F1623] text-[#F5F2EA] text-base font-semibold active:scale-[0.98]"
+          >
+            Đặt bàn
+          </button>
+        </div>
+      </div>
+
       {/* Main Content */}
-      <main>
-        {/* 2. Hero: 1 ảnh món/quán full-bleed + tên "Phố Cổ" + nút "Đặt bàn" */}
+      <main className="relative z-10">
+        {/* 2. Hero */}
         <HomeHero onBookTable={handleBooking} />
 
-        {/* 3. Link nhanh (1 hàng, 4 ô nút thật): Thực đơn | Đặt bàn | Giao hàng & Mang về | Khám phá */}
+        {/* 3. Link nhanh: Thực đơn | Đặt bàn | Khám phá */}
         <section
           aria-label="Liên kết nhanh"
-          className="bg-white border-b border-[#E9E4DC] py-6 px-4 sm:px-6 lg:px-8"
+          data-bg-section="quick"
+          className="relative overflow-hidden bg-transparent py-6 px-4 sm:px-6 lg:px-8"
         >
-          <div className="max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="relative z-10 max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
             <Link
               href="/menu"
-              className="min-h-[56px] px-5 py-3.5 rounded-lg border border-[#E9E4DC] bg-[#F5F2EA] hover:bg-[#8C1D2C] hover:border-[#8C1D2C] hover:text-white text-[#141210] font-bold text-sm tracking-wide flex items-center justify-center text-center transition-colors active:scale-[0.98]"
+              className="glass-btn min-h-[56px] px-5 py-3.5 rounded-xl text-[#F5F2EA] font-bold text-sm tracking-wide flex items-center justify-center text-center transition-colors active:scale-[0.98]"
             >
               Thực đơn
             </Link>
@@ -212,21 +288,14 @@ export default function GuestHomePage() {
             <button
               type="button"
               onClick={handleBooking}
-              className="min-h-[56px] px-5 py-3.5 rounded-lg border border-[#8C1D2C] bg-[#8C1D2C] hover:bg-[#6F1623] text-white font-bold text-sm tracking-wide flex items-center justify-center text-center transition-colors active:scale-[0.98]"
+              className="min-h-[56px] px-5 py-3.5 rounded-xl border border-[#8C1D2C] bg-[#8C1D2C] hover:bg-[#6F1623] text-white font-bold text-sm tracking-wide flex items-center justify-center text-center transition-colors active:scale-[0.98]"
             >
               Đặt bàn
             </button>
 
             <Link
-              href="/menu"
-              className="min-h-[56px] px-5 py-3.5 rounded-lg border border-[#E9E4DC] bg-[#F5F2EA] hover:bg-[#8C1D2C] hover:border-[#8C1D2C] hover:text-white text-[#141210] font-bold text-sm tracking-wide flex items-center justify-center text-center transition-colors active:scale-[0.98]"
-            >
-              Giao hàng &amp; Mang về
-            </Link>
-
-            <Link
               href="#kham-pha"
-              className="min-h-[56px] px-5 py-3.5 rounded-lg border border-[#E9E4DC] bg-[#F5F2EA] hover:bg-[#8C1D2C] hover:border-[#8C1D2C] hover:text-white text-[#141210] font-bold text-sm tracking-wide flex items-center justify-center text-center transition-colors active:scale-[0.98]"
+              className="glass-btn min-h-[56px] px-5 py-3.5 rounded-xl text-[#F5F2EA] font-bold text-sm tracking-wide flex items-center justify-center text-center transition-colors active:scale-[0.98]"
             >
               Khám phá
             </Link>
@@ -237,288 +306,222 @@ export default function GuestHomePage() {
         <AboutSection />
         <FeaturedDishes />
 
-        {/* 5. Section "Khám phá" (#kham-pha) — theo file Gallery mẫu */}
+        {/* 5. Section "Khám phá" (#kham-pha) */}
         <section
           id="kham-pha"
-          className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]"
+          data-bg-section="kham-pha"
+          className="section-exit relative overflow-hidden py-16 px-4 sm:px-6 lg:px-8 bg-transparent text-[#F5F2EA]"
         >
-          <div className="text-center max-w-2xl mx-auto mb-10">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E9E4DC]/60 text-xs font-semibold text-[#8C1D2C] mb-3">
-              Khám Phá Không Gian &amp; Hương Vị
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
-              Theo chân Phố Cổ
-            </h2>
-            <p className="mt-2 text-sm text-[#7A6A58]">
-              Những khoảnh khắc ấm cúng và hương vị truyền thống được chăm chút mỗi ngày tại gian bếp Phố Cổ.
-            </p>
-          </div>
-
-          {/* Lưới ảnh dạng feed (2 cột mobile, 4 cột desktop) kèm caption ngắn tiếng Việt */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {EXPLORE_FEED_ITEMS.map((item) => (
-              <figure
-                key={item.id}
-                className="bg-white border border-[#E9E4DC] rounded-lg overflow-hidden flex flex-col shadow-xs transition-shadow hover:shadow-md"
-              >
-                <div className="relative aspect-square w-full bg-[#E9E4DC]/40 overflow-hidden">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={item.image}
-                    alt={item.caption}
-                    className="w-full h-full object-cover"
-                    loading="lazy"
-                    onError={(e) => {
-                      const img = e.currentTarget;
-                      if (img.src !== FALLBACK_DISH_IMAGE) {
-                        img.src = FALLBACK_DISH_IMAGE;
-                      }
-                    }}
-                  />
-                </div>
-                <figcaption className="p-3.5 text-xs text-[#7A6A58] leading-relaxed">
-                  {item.caption}
-                </figcaption>
-              </figure>
-            ))}
-          </div>
-        </section>
-
-        {/* 6. Section "Đánh giá" (#danh-gia) — theo file Reviews mẫu */}
-        <section
-          id="danh-gia"
-          className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]"
-        >
-          {/* 6.1. Tiêu đề "Câu chuyện ẩm thực" + 1 câu ngắn */}
-          <div className="text-center max-w-2xl mx-auto mb-12">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E9E4DC]/60 text-xs font-semibold text-[#8C1D2C] mb-3">
-              Đánh Giá &amp; Dấu Ấn
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
-              Câu chuyện ẩm thực
-            </h2>
-            <p className="mt-2 text-sm sm:text-base text-[#7A6A58]">
-              Gìn giữ và nâng tầm hương vị truyền thống Hà Thành cho thực khách bốn phương qua hơn ba thập kỷ.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 items-stretch">
-            {/* 6.2. Khối quote Bếp trưởng (MOCK) */}
-            {/* MOCK — thay bằng chia sẻ và tiểu sử thật của Bếp trưởng Phố Cổ */}
-            <div className="bg-white border border-[#E9E4DC] rounded-lg p-6 sm:p-8 flex flex-col justify-between space-y-6 shadow-xs">
-              <div className="space-y-4">
-                <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#8C1D2C]">
-                  <Quote className="w-4 h-4" />
-                  <span>Bếp trưởng Phố Cổ</span>
-                </div>
-                <blockquote className="text-sm sm:text-base text-[#141210] leading-relaxed font-medium">
-                  &ldquo;Phố Cổ tọa lạc giữa không gian ấm cúng, mộc mạc và hiếu khách. Điểm làm nên dấu ấn riêng của nhà hàng chính là những món ăn truyền thống được chế biến tỉ mỉ từ bếp than hoa và nồi nước dùng ninh chậm suốt nhiều giờ, mang đến trải nghiệm ẩm thực Bắc Bộ nguyên bản cho mọi thực khách.&rdquo;
-                </blockquote>
-                <p className="text-xs sm:text-sm text-[#7A6A58] leading-relaxed">
-                  Đội ngũ đầu bếp của chúng tôi đã đưa những thức quà phố cổ Hà Nội vào thực đơn chuẩn vị từ những ngày đầu thành lập.
-                </p>
+          <div className="relative z-10 max-w-7xl mx-auto">
+            <div className="text-center max-w-2xl mx-auto mb-10 title-scrim">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#8C1D2C] text-xs font-semibold text-[#F5F2EA] mb-3">
+                Khám Phá Không Gian &amp; Hương Vị
               </div>
-
-              <div className="pt-4 border-t border-[#E9E4DC]/60 space-y-1">
-                <h3 className="text-sm font-bold text-[#141210]">Bếp trưởng Phố Cổ</h3>
-                <p className="text-xs text-[#7A6A58] leading-relaxed">
-                  Gắn bó cùng gian bếp Phố Cổ với gần 30 năm kinh nghiệm gìn giữ và sáng tạo ẩm thực truyền thống Việt Nam.
-                </p>
-              </div>
-            </div>
-
-            {/* 6.3. Mục "Báo chí nói về chúng tôi" + 2 nút CTA */}
-            {/* MOCK — thay bằng báo/đánh giá thật của Phố Cổ */}
-            <div className="bg-white border border-[#E9E4DC] rounded-lg p-6 sm:p-8 flex flex-col justify-between space-y-6 shadow-xs">
-              <div className="space-y-4">
-                <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#8C1D2C]">
-                  <Newspaper className="w-4 h-4" />
-                  <span>Báo chí nói về chúng tôi</span>
-                </div>
-                <h3 className="text-lg sm:text-xl font-bold text-[#141210]">
-                  Góc nhìn từ báo chí &amp; thực khách
-                </h3>
-                <ul className="divide-y divide-[#E9E4DC]/60 border-t border-b border-[#E9E4DC]">
-                  {MOCK_RECENT_PRESS.map((pressItem) => (
-                    <li
-                      key={pressItem}
-                      className="py-3.5 flex items-center justify-between text-sm font-semibold text-[#141210]"
-                    >
-                      <span>{pressItem}</span>
-                      <span className="text-xs font-medium text-[#7A6A58]">Điểm tin ẩm thực</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              {/* 6.4. 2 nút: "Để lại đánh giá" (link "#" mock) + "Đặt bàn" (mở widget AI) */}
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">
-                <a
-                  href="#"
-                  className="inline-flex items-center justify-center min-h-[48px] px-6 py-3 rounded-lg border-2 border-[#8C1D2C] bg-transparent text-[#8C1D2C] hover:bg-[#8C1D2C] hover:text-white text-sm font-semibold transition-colors active:scale-[0.98]"
-                >
-                  Để lại đánh giá
-                </a>
-                <button
-                  type="button"
-                  onClick={handleBooking}
-                  className="inline-flex items-center justify-center min-h-[48px] px-6 py-3 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-colors active:scale-[0.98] shadow-xs"
-                >
-                  Đặt bàn
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 7. Section #booking ("Đặt bàn nhanh qua Trợ lý AI Phố Cổ") */}
-        <section id="booking" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]">
-          <div className="rounded-lg bg-white border border-[#E9E4DC] p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 shadow-xs">
-            <div className="space-y-3 max-w-2xl">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F5F2EA] text-xs font-semibold text-[#8C1D2C]">
-                Đặt Bàn Trực Tuyến
-              </div>
-              <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
-                Đặt bàn nhanh qua Trợ lý AI Phố Cổ
+              <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
+                Theo chân Phố Cổ
               </h2>
-              <p className="text-sm sm:text-base text-[#7A6A58] leading-relaxed">
-                Không cần đăng nhập tài khoản — chỉ cần chọn khung giờ, số lượng khách và khu vực bàn mong muốn. Trợ lý AI Phố Cổ sẽ gợi ý bàn phù hợp và hỗ trợ tư vấn thực đơn ngay tức thì.
+              <p className="mt-2 text-sm text-[#f6efe6]/85">
+                Những khoảnh khắc ấm cúng và hương vị truyền thống được chăm chút mỗi ngày tại gian bếp Phố Cổ.
               </p>
             </div>
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={handleBooking}
-                className="inline-flex items-center justify-center min-h-[48px] px-6 py-3 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-colors active:scale-[0.98] shadow-xs"
-              >
-                Đặt bàn với Phố Cổ AI
-              </button>
-              <Link
-                href="/menu"
-                className="inline-flex items-center justify-center min-h-[48px] px-6 py-3 rounded-lg border border-[#E9E4DC] bg-[#F5F2EA] hover:bg-[#E9E4DC]/60 text-[#141210] text-sm font-semibold transition-colors active:scale-[0.98]"
-              >
-                Xem thực đơn
-              </Link>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {EXPLORE_FEED_ITEMS.map((item, idx) => (
+                <RevealSection key={item.id} delayMs={idx * 110}>
+                  <TiltCard className="glass-panel overflow-hidden flex flex-col h-full">
+                    <figure className="flex flex-col h-full">
+                      <div className="relative aspect-square w-full bg-[#140d0a]/40 overflow-hidden">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={item.image}
+                          alt={item.caption}
+                          className="w-full h-full object-cover"
+                          loading="lazy"
+                          onError={(e) => {
+                            const img = e.currentTarget;
+                            if (img.src !== FALLBACK_DISH_IMAGE) {
+                              img.src = FALLBACK_DISH_IMAGE;
+                            }
+                          }}
+                        />
+                      </div>
+                      <figcaption className="p-3.5 text-xs text-[#f6efe6]/78 leading-relaxed">
+                        {item.caption}
+                      </figcaption>
+                    </figure>
+                  </TiltCard>
+                </RevealSection>
+              ))}
             </div>
           </div>
         </section>
 
-        {/* 8. Liên hệ + Bảng Giờ mở cửa (khớp doc/design/policy_faq.md, không bịa số) */}
-        <section id="contact" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 items-start">
-            {/* Cột Liên hệ & Tiện ích */}
-            <div className="bg-white border border-[#E9E4DC] rounded-lg p-6 sm:p-8 space-y-6 shadow-xs">
-              <div>
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F5F2EA] text-xs font-semibold text-[#8C1D2C] mb-3">
-                  Thông Tin Nhà Hàng
+        {/* 6. Section #booking ("Đặt bàn nhanh qua Trợ lý AI Phố Cổ") */}
+        <section id="booking" data-bg-section="booking" className="section-exit relative overflow-hidden py-16 px-4 sm:px-6 lg:px-8 bg-transparent text-[#F5F2EA]">
+          <div className="relative z-10 max-w-7xl mx-auto">
+            <RevealSection>
+              <div className="glass-panel p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+                <div className="space-y-3 max-w-2xl">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#8C1D2C] text-xs font-semibold text-[#F5F2EA]">
+                    Đặt Bàn Trực Tuyến
+                  </div>
+                  <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
+                    Đặt bàn nhanh qua Trợ lý AI Phố Cổ
+                  </h2>
+                  <p className="text-sm sm:text-base text-[#f6efe6]/78 leading-relaxed">
+                    Không cần đăng nhập tài khoản — chỉ cần chọn khung giờ, số lượng khách và khu vực bàn mong muốn. Trợ lý AI Phố Cổ sẽ gợi ý bàn phù hợp và hỗ trợ tư vấn thực đơn ngay tức thì.
+                  </p>
                 </div>
-                <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
-                  Liên hệ &amp; Địa chỉ
-                </h2>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleBooking}
+                    className="inline-flex items-center justify-center min-h-[48px] px-6 py-3 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-colors active:scale-[0.98] shadow-xs"
+                  >
+                    Đặt bàn với Phố Cổ AI
+                  </button>
+                  <Link
+                    href="/menu"
+                    className="glass-btn inline-flex items-center justify-center min-h-[48px] px-6 py-3 rounded-lg text-[#F5F2EA] text-sm font-semibold transition-colors active:scale-[0.98]"
+                  >
+                    Xem thực đơn
+                  </Link>
+                </div>
               </div>
+            </RevealSection>
+          </div>
+        </section>
 
-              <div className="space-y-4 text-sm text-[#141210]">
-                <div className="flex items-start gap-3">
-                  <div className="p-2 rounded-lg bg-[#F5F2EA] text-[#8C1D2C] shrink-0">
-                    <MapPin className="w-5 h-5" />
-                  </div>
+        {/* 7. Liên hệ + Bảng Giờ mở cửa (12 Hàng Bè, 0979880454, 10:00–22:30) */}
+        <section id="contact" data-bg-section="contact" className="section-exit relative overflow-hidden py-16 px-4 sm:px-6 lg:px-8 bg-transparent">
+          <div className="relative z-10 max-w-7xl mx-auto">
+            <RevealSection>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 items-start">
+                {/* Cột Liên hệ & Tiện ích (kem ấm trong suốt thay trắng thuần) */}
+                <div className="bg-[#faf3ea]/90 backdrop-blur-md border border-[#E9E4DC]/80 rounded-[20px] p-6 sm:p-8 space-y-6 shadow-lg text-[#141210]">
                   <div>
-                    <p className="font-bold">Địa chỉ nhà hàng</p>
-                    <p className="text-[#7A6A58] mt-0.5">12 Hàng Bè, Hoàn Kiếm, Hà Nội</p>
+                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#8C1D2C]/10 text-xs font-semibold text-[#8C1D2C] mb-3">
+                      Thông Tin Nhà Hàng
+                    </div>
+                    <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
+                      Liên hệ &amp; Địa chỉ
+                    </h2>
+                  </div>
+
+                  <div className="space-y-4 text-sm text-[#141210]">
+                    <div className="flex items-start gap-3">
+                      <div className="p-2 rounded-lg bg-[#F5F2EA] text-[#8C1D2C] shrink-0">
+                        <MapPin className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <p className="font-bold">Địa chỉ nhà hàng</p>
+                        <p className="text-[#5a4c3e] mt-0.5">12 Hàng Bè, Hoàn Kiếm, Hà Nội</p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-3">
+                      <div className="p-2 rounded-lg bg-[#F5F2EA] text-[#8C1D2C] shrink-0">
+                        <Phone className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <p className="font-bold">Hotline đặt bàn</p>
+                        <p className="text-[#5a4c3e] mt-0.5 ops-nums">0979880454</p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-3">
+                      <div className="p-2 rounded-lg bg-[#F5F2EA] text-[#8C1D2C] shrink-0">
+                        <Clock className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <p className="font-bold">Chính sách đặt bàn &amp; giữ bàn</p>
+                        <p className="text-[#5a4c3e] mt-0.5">
+                          Đặt bàn trước 30 phút (cọc 0 VND cho nhóm dưới 10 người). Giữ bàn tối đa 15 phút sau giờ hẹn. Đổi giờ hoặc hủy bàn miễn phí trước giờ hẹn ít nhất 30 phút qua Trợ lý AI.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-3">
+                      <div className="p-2 rounded-lg bg-[#F5F2EA] text-[#8C1D2C] shrink-0">
+                        <Car className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <p className="font-bold">Chỗ để xe</p>
+                        <p className="text-[#5a4c3e] mt-0.5">
+                          Xe máy đỗ miễn phí ngay trước cửa nhà hàng (có bảo vệ hỗ trợ). Bãi đỗ xe ô tô cách nhà hàng 50m có bảo vệ trông giữ an toàn.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-3">
+                      <div className="p-2 rounded-lg bg-[#F5F2EA] text-[#8C1D2C] shrink-0">
+                        <Wifi className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <p className="font-bold">Tiện ích tại quán</p>
+                        <p className="text-[#5a4c3e] mt-0.5">
+                          Wifi miễn phí tốc độ cao phủ sóng toàn bộ quán. Nhận đặt tiệc đoàn từ 10 đến 50 khách có không gian riêng.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={handleBooking}
+                      className="w-full sm:w-auto inline-flex items-center justify-center min-h-[48px] px-6 py-3 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-colors active:scale-[0.98]"
+                    >
+                      Đặt bàn trực tuyến
+                    </button>
                   </div>
                 </div>
 
-                <div className="flex items-start gap-3">
-                  <div className="p-2 rounded-lg bg-[#F5F2EA] text-[#8C1D2C] shrink-0">
-                    <Clock className="w-5 h-5" />
-                  </div>
+                {/* Cột Bảng Giờ mở cửa (kem ấm trong suốt) */}
+                <div className="bg-[#faf3ea]/90 backdrop-blur-md border border-[#E9E4DC]/80 rounded-[20px] p-6 sm:p-8 space-y-5 shadow-lg text-[#141210]">
                   <div>
-                    <p className="font-bold">Chính sách đặt bàn &amp; giữ bàn</p>
-                    <p className="text-[#7A6A58] mt-0.5">
-                      Đặt bàn trước 30 phút (cọc 0 VND cho nhóm dưới 10 người). Giữ bàn tối đa 15 phút sau giờ hẹn. Đổi giờ hoặc hủy bàn miễn phí trước giờ hẹn ít nhất 30 phút qua Trợ lý AI.
+                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#8C1D2C]/10 text-xs font-semibold text-[#8C1D2C] mb-3">
+                      Phục Vụ Xuyên Suốt Cả Tuần
+                    </div>
+                    <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
+                      Giờ mở cửa
+                    </h2>
+                    <p className="text-sm text-[#5a4c3e] mt-1">
+                      Phục vụ liền ca mỗi ngày từ thứ Hai đến Chủ Nhật, kể cả cuối tuần và ngày lễ.
                     </p>
                   </div>
-                </div>
 
-                <div className="flex items-start gap-3">
-                  <div className="p-2 rounded-lg bg-[#F5F2EA] text-[#8C1D2C] shrink-0">
-                    <Car className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <p className="font-bold">Chỗ để xe</p>
-                    <p className="text-[#7A6A58] mt-0.5">
-                      Xe máy đỗ miễn phí ngay trước cửa nhà hàng (có bảo vệ hỗ trợ). Bãi đỗ xe ô tô cách nhà hàng 50m có bảo vệ trông giữ an toàn.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3">
-                  <div className="p-2 rounded-lg bg-[#F5F2EA] text-[#8C1D2C] shrink-0">
-                    <Wifi className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <p className="font-bold">Tiện ích tại quán</p>
-                    <p className="text-[#7A6A58] mt-0.5">
-                      Wifi miễn phí tốc độ cao phủ sóng toàn bộ quán. Nhận đặt tiệc đoàn từ 10 đến 50 khách có không gian riêng.
-                    </p>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-[#141210]/15 text-[#5a4c3e]">
+                          <th scope="col" className="py-3 font-semibold">Ngày trong tuần</th>
+                          <th scope="col" className="py-3 font-semibold text-right">Khung giờ phục vụ</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#141210]/10">
+                        {OPENING_HOURS.map((row) => (
+                          <tr key={row.day} className="hover:bg-[#141210]/5 transition-colors">
+                            <td className="py-3 font-medium text-[#141210]">{row.day}</td>
+                            <td className="py-3 font-semibold text-[#8C1D2C] text-right ops-nums">
+                              {row.hours}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               </div>
-
-              <div className="pt-2">
-                <button
-                  type="button"
-                  onClick={handleBooking}
-                  className="w-full sm:w-auto inline-flex items-center justify-center min-h-[48px] px-6 py-3 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-colors active:scale-[0.98]"
-                >
-                  Đặt bàn trực tuyến
-                </button>
-              </div>
-            </div>
-
-            {/* Cột Bảng Giờ mở cửa theo từng ngày trong tuần (1 cột giờ liền ca 10:00 – 22:30) */}
-            <div className="bg-white border border-[#E9E4DC] rounded-lg p-6 sm:p-8 space-y-5 shadow-xs">
-              <div>
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F5F2EA] text-xs font-semibold text-[#8C1D2C] mb-3">
-                  Phục Vụ Xuyên Suốt Cả Tuần
-                </div>
-                <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
-                  Giờ mở cửa
-                </h2>
-                <p className="text-sm text-[#7A6A58] mt-1">
-                  Phục vụ liền ca mỗi ngày từ thứ Hai đến Chủ Nhật, kể cả cuối tuần và ngày lễ.
-                </p>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-[#E9E4DC] text-[#7A6A58]">
-                      <th scope="col" className="py-3 font-semibold">Ngày trong tuần</th>
-                      <th scope="col" className="py-3 font-semibold text-right">Khung giờ phục vụ</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E9E4DC]/60">
-                    {OPENING_HOURS.map((row) => (
-                      <tr key={row.day} className="hover:bg-[#F5F2EA]/50 transition-colors">
-                        <td className="py-3 font-medium text-[#141210]">{row.day}</td>
-                        <td className="py-3 font-semibold text-[#8C1D2C] text-right ops-nums">
-                          {row.hours}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            </RevealSection>
           </div>
         </section>
       </main>
 
-      {/* 9. Guest Footer 3 cột mock */}
+      {/* 8. Guest Footer */}
       <GuestFooter />
 
-      {/* AI Chat Widget (G1 Mock) */}
+      {/* AI Chat Widget */}
       <AiChatWidget />
     </div>
   );

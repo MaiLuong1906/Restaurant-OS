@@ -413,7 +413,7 @@ export default function CustomerOrdersTrackingPage() {
             <div className="flex flex-col gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => router.push('/menu')}
+                onClick={() => router.push('/order')}
                 className="min-h-[44px] w-full rounded-full bg-[#9a401c] py-2.5 text-xs font-bold text-white shadow-xs active:scale-95 transition-transform"
               >
                 Chọn món trên Thực đơn
@@ -713,7 +713,7 @@ export default function CustomerOrdersTrackingPage() {
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => router.push('/menu')}
+                  onClick={() => router.push('/order')}
                   className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#efe6e4] hover:bg-[#e9e1df] px-4 py-2.5 text-xs font-bold text-[#1e1b1a] active:scale-[0.98] transition-all"
                 >
                   <PlusCircle className="h-4 w-4 text-[#9a401c]" />

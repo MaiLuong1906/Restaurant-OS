@@ -238,6 +238,13 @@ Chúng tôi luôn chào đón mọi sự đóng góp! Vui lòng đọc kỹ tài
 
 ---
 
+## 🖼️ Media / Ảnh
+
+- Ảnh admin có thể sửa (món, banner khuyến mãi) → Supabase. Ảnh thuộc giao diện (hero, nền các section) → `/public` trong repo.
+- Ảnh nền nén WebP khoảng 250KB/ảnh.
+
+---
+
 ## 📄 Bản Quyền & Giấy Phép (License)
 
 Dự án được phân phối dưới giấy phép **MIT License**. Xem chi tiết tại [LICENSE](file:///d:/my-project/restaurant-os/LICENSE).

@@ -509,7 +509,7 @@ export default function CustomerCartPage() {
             <div className="flex flex-col gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => router.push('/menu')}
+                onClick={() => router.push('/order')}
                 className="min-h-[44px] w-full rounded-full bg-[#9a401c] py-2.5 text-xs font-bold text-white shadow-xs active:scale-95 transition-transform"
               >
                 Khám phá Thực đơn
@@ -851,7 +851,7 @@ export default function CustomerCartPage() {
           {/* Add More Dishes Button */}
           <button
             type="button"
-            onClick={() => router.push('/menu')}
+            onClick={() => router.push('/order')}
             className="flex h-11 w-full items-center justify-center gap-1.5 rounded-full bg-[#e7e1dd] hover:bg-[#e9e1df] text-xs font-bold text-[#1d1b19] active:scale-[0.98] transition-all"
           >
             <Plus className="h-4 w-4 text-[#9a401c]" />

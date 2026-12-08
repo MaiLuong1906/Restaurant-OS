@@ -51,6 +51,7 @@ describe('Frontend RBAC Permission Catalog & Route Guards', () => {
     // Public routes
     expect(canAccessRoute('/qr/ban-01', null)).toBe(true);
     expect(canAccessRoute('/menu', null)).toBe(true);
+    expect(canAccessRoute('/order', null)).toBe(true);
     expect(canAccessRoute('/login', null)).toBe(true);
 
     // Owner-only routes & Menu-BOM access

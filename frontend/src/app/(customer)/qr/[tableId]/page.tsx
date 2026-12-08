@@ -206,7 +206,7 @@ function TableQrEntryContent() {
     if (hostPin) {
       setActorName(hostDisplayName.trim() || 'Chủ bàn');
     }
-    router.push('/menu');
+    router.push('/order');
   };
 
   return (
@@ -258,7 +258,7 @@ function TableQrEntryContent() {
             <div className="pt-2 w-full flex flex-col gap-2">
               <button
                 type="button"
-                onClick={() => router.push('/menu')}
+                onClick={() => router.push('/order')}
                 className="w-full min-h-[44px] py-2.5 px-4 rounded-full bg-[#9a401c] text-white font-bold text-xs shadow-md flex items-center justify-center gap-2 active:scale-95 transition-transform"
               >
                 <span>Xem Thực Đơn Chung</span>
@@ -378,11 +378,11 @@ function TableQrEntryContent() {
               actorName: customerName,
             });
             setRequiresPinModal(false);
-            router.push('/menu');
+            router.push('/order');
           }}
           onCancel={() => {
             setRequiresPinModal(false);
-            router.push('/menu');
+            router.push('/order');
           }}
         />
       )}
