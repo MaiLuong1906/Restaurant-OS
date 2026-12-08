@@ -9,6 +9,7 @@ import { FeaturedDishes } from '@/components/guest/FeaturedDishes';
 import { AboutSection } from '@/components/guest/AboutSection';
 import { GuestFooter, SocialIconRow } from '@/components/guest/GuestFooter';
 import { AiChatWidget } from '@/components/guest/AiChatWidget';
+import { HomepageSectionBg } from '@/components/guest/HomepageSectionBg';
 import { FALLBACK_DISH_IMAGE } from '@/lib/customer-menu-data';
 
 const interTight = localFont({
@@ -240,16 +241,24 @@ export default function GuestHomePage() {
         {/* 5. Section "Khám phá" (#kham-pha) — theo file Gallery mẫu */}
         <section
           id="kham-pha"
-          className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]"
+          className="relative overflow-hidden py-16 px-4 sm:px-6 lg:px-8 border-t border-[#E9E4DC] bg-[#F5F2EA] text-[#F5F2EA]"
         >
+          <HomepageSectionBg
+            desktopSrc="/images/homepage/desktop-02-noi-that-hoi-an-sense.png"
+            desktopAlt="Không gian nội thất Phố Cổ"
+            mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
+            mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
+            mobileAlt="Cầu đèn lồng đêm Phố Cổ"
+          />
+          <div className="relative z-10 max-w-7xl mx-auto">
           <div className="text-center max-w-2xl mx-auto mb-10">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E9E4DC]/60 text-xs font-semibold text-[#8C1D2C] mb-3">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#8C1D2C] text-xs font-semibold text-[#F5F2EA] mb-3">
               Khám Phá Không Gian &amp; Hương Vị
             </div>
-            <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#F5F2EA] tracking-tight">
               Theo chân Phố Cổ
             </h2>
-            <p className="mt-2 text-sm text-[#7A6A58]">
+            <p className="mt-2 text-sm text-[#F5F2EA]/85">
               Những khoảnh khắc ấm cúng và hương vị truyền thống được chăm chút mỗi ngày tại gian bếp Phố Cổ.
             </p>
           </div>
@@ -282,22 +291,28 @@ export default function GuestHomePage() {
               </figure>
             ))}
           </div>
+          </div>
         </section>
 
         {/* 6. Section "Đánh giá" (#danh-gia) — theo file Reviews mẫu */}
         <section
           id="danh-gia"
-          className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]"
+          className="relative overflow-hidden py-16 px-4 sm:px-6 lg:px-8 border-t border-[#E9E4DC] bg-[#F5F2EA] text-[#F5F2EA]"
         >
+          <HomepageSectionBg
+            desktopSrc="/images/homepage/desktop-03-khong-gian-bep.png"
+            desktopAlt="Không gian bếp Phố Cổ"
+          />
+          <div className="relative z-10 max-w-7xl mx-auto">
           {/* 6.1. Tiêu đề "Câu chuyện ẩm thực" + 1 câu ngắn */}
           <div className="text-center max-w-2xl mx-auto mb-12">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E9E4DC]/60 text-xs font-semibold text-[#8C1D2C] mb-3">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#8C1D2C] text-xs font-semibold text-[#F5F2EA] mb-3">
               Đánh Giá &amp; Dấu Ấn
             </div>
-            <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#F5F2EA] tracking-tight">
               Câu chuyện ẩm thực
             </h2>
-            <p className="mt-2 text-sm sm:text-base text-[#7A6A58]">
+            <p className="mt-2 text-sm sm:text-base text-[#F5F2EA]/85">
               Gìn giữ và nâng tầm hương vị truyền thống Hà Thành cho thực khách bốn phương qua hơn ba thập kỷ.
             </p>
           </div>
@@ -369,19 +384,25 @@ export default function GuestHomePage() {
               </div>
             </div>
           </div>
+          </div>
         </section>
 
         {/* 7. Section #booking ("Đặt bàn nhanh qua Trợ lý AI Phố Cổ") */}
-        <section id="booking" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]">
-          <div className="rounded-lg bg-white border border-[#E9E4DC] p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 shadow-xs">
+        <section id="booking" className="relative overflow-hidden py-16 px-4 sm:px-6 lg:px-8 border-t border-[#E9E4DC] bg-[#F5F2EA] text-[#F5F2EA]">
+          <HomepageSectionBg
+            desktopSrc="/images/homepage/desktop-04-song-hoai-den-hoa-dang.png"
+            desktopAlt="Sông Hoài đèn hoa đăng"
+          />
+          <div className="relative z-10 max-w-7xl mx-auto">
+          <div className="rounded-lg bg-[#141210]/70 backdrop-blur-sm border border-[#F5F2EA]/20 p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 shadow-xs">
             <div className="space-y-3 max-w-2xl">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F5F2EA] text-xs font-semibold text-[#8C1D2C]">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#8C1D2C] text-xs font-semibold text-[#F5F2EA]">
                 Đặt Bàn Trực Tuyến
               </div>
-              <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
+              <h2 className="text-2xl sm:text-3xl font-bold text-[#F5F2EA] tracking-tight">
                 Đặt bàn nhanh qua Trợ lý AI Phố Cổ
               </h2>
-              <p className="text-sm sm:text-base text-[#7A6A58] leading-relaxed">
+              <p className="text-sm sm:text-base text-[#F5F2EA]/85 leading-relaxed">
                 Không cần đăng nhập tài khoản — chỉ cần chọn khung giờ, số lượng khách và khu vực bàn mong muốn. Trợ lý AI Phố Cổ sẽ gợi ý bàn phù hợp và hỗ trợ tư vấn thực đơn ngay tức thì.
               </p>
             </div>
@@ -401,10 +422,16 @@ export default function GuestHomePage() {
               </Link>
             </div>
           </div>
+          </div>
         </section>
 
         {/* 8. Liên hệ + Bảng Giờ mở cửa (khớp doc/design/policy_faq.md, không bịa số) */}
-        <section id="contact" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]">
+        <section id="contact" className="relative overflow-hidden py-16 px-4 sm:px-6 lg:px-8 border-t border-[#E9E4DC] bg-[#F5F2EA]">
+          <HomepageSectionBg
+            desktopSrc="/images/homepage/desktop-05-pho-den-long-chieu.png"
+            desktopAlt="Phố đèn lồng chiều Phố Cổ"
+          />
+          <div className="relative z-10 max-w-7xl mx-auto">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 items-start">
             {/* Cột Liên hệ & Tiện ích */}
             <div className="bg-white border border-[#E9E4DC] rounded-lg p-6 sm:p-8 space-y-6 shadow-xs">
@@ -511,6 +538,7 @@ export default function GuestHomePage() {
                 </table>
               </div>
             </div>
+          </div>
           </div>
         </section>
       </main>

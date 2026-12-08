@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
+import { HomepageSectionBg } from './HomepageSectionBg';
 
 interface HomeHeroProps {
   onBookTable?: () => void;
@@ -21,19 +22,13 @@ export function HomeHero({ onBookTable }: HomeHeroProps) {
       id="top"
       className="relative min-h-[100svh] w-full flex flex-col justify-center items-center text-center px-4 pt-20 pb-12 bg-[#141210] text-white overflow-hidden"
     >
-      {/* Full-bleed Dish / Feast Background Image */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src="/images/hero-vietnamese-feast.jpg"
-        alt="Ẩm thực truyền thống Hà Nội tại Phố Cổ"
-        className="absolute inset-0 w-full h-full object-cover object-center"
-        fetchPriority="high"
-      />
-
-      {/* Dark Overlay for Contrast */}
-      <div
-        className="absolute inset-0 bg-[#141210]/50 pointer-events-none"
-        aria-hidden="true"
+      <HomepageSectionBg
+        desktopSrc="/images/homepage/desktop-01-pho-den-long.png"
+        desktopAlt="Phố đèn lồng Hội An về đêm tại Phố Cổ"
+        mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
+        mobileBlurSrc="/images/homepage/mobile-01-hang-den-long.png"
+        mobileAlt="Hàng đèn lồng Phố Cổ"
+        priority
       />
 
       {/* Hero Center Content: Restaurant Name + Short Badge + CTAs */}
