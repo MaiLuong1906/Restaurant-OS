@@ -210,7 +210,10 @@ class ChatEngine:
             "tables free", "tables available",
         ]):
             return True
-        return bool(re.search(r'\bis\s+table\s+0?\d{1,2}\s+(?:free|available)\b', msg))
+        return bool(
+            re.search(r'\bis\s+table\s+0?\d{1,2}\s+(?:free|available)\b', msg)
+            or re.search(r'\btables?\s+(?:are|is)\s+(?:free|available)\b', msg)
+        )
 
     def _is_qr_code_query(self, msg: str) -> bool:
         if any(kw in msg for kw in ["đặt bàn", "dat ban", "giữ bàn", "giu ban"]):
@@ -1178,7 +1181,11 @@ class ChatEngine:
             ])
             diet = None
             include_ingredient = None
-            if "chay" in msg or "vegetarian" in msg or "vegan" in msg:
+            if any(kw in msg for kw in [
+                "chay", "vegetarian", "vegan",
+                "không có thịt", "khong co thit", "không thịt", "khong thit",
+                "no meat", "meat-free", "meatless",
+            ]):
                 diet = "chay"
             elif "đậu phộng" in msg or "dau phong" in msg:
                 if is_allergy_exclusion:

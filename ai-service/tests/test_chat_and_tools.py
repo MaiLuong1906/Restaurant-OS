@@ -1159,3 +1159,24 @@ def test_direct_booking_with_any_table_and_parking_keeps_create_booking():
     assert d is not None
     assert d["name"] == "create_booking"
     assert "parking" in (d.get("extra_policy_topics") or [])
+
+
+def test_meatless_vietnamese_query_maps_to_chay():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision("món nào không có thịt", session_id=str(uuid.uuid4()), update_state=False)
+    assert d is not None
+    assert d["name"] == "search_menu"
+    assert d["arguments"]["diet_preference"] == "chay"
+
+
+def test_which_tables_are_free_triggers_availability_check():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision(
+        "which tables are free on Dec 21 at 7pm",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d is not None
+    assert d["name"] == "check_table_availability"
+    assert d["arguments"]["date"] == "2026-12-21"
+    assert d["arguments"]["time"] == "19:00"

@@ -1711,6 +1711,22 @@ GOLDEN_QUESTIONS = [
         "required_substring": "50m",
         "cleanup_phone": "0901234567",
     },
+    # Round 22 regressions (DN3, DQ2)
+    {
+        "id": 200,
+        "query": "món nào không có thịt",
+        "category": "menu",
+        "expected_tool": "search_menu",
+        "required_substring": "chay",
+        "required_substring_2": "0979880454",
+    },
+    {
+        "id": 201,
+        "query": "which tables are free on Dec 21 at 7pm",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "required_substring": "available",
+    },
 ]
 
 def cleanup_test_reservations():
