@@ -34,13 +34,13 @@ export function CustomerBottomNav({
     {
       key: 'menu',
       label: 'Thực đơn',
-      href: '/menu',
+      href: '/order',
       icon: UtensilsCrossed,
     },
     {
       key: 'search',
       label: 'Tìm món',
-      href: '/menu?tab=search',
+      href: '/order?tab=search',
       icon: Search,
     },
     {

@@ -540,7 +540,7 @@ export default function CustomerCheckoutPage() {
             </p>
             <button
               type="button"
-              onClick={() => router.push('/menu')}
+              onClick={() => router.push('/order')}
               className="min-h-[44px] w-full rounded-full bg-[#9a401c] py-2.5 text-xs font-bold text-white shadow-xs active:scale-95 transition-transform"
             >
               Quay lại Thực đơn
