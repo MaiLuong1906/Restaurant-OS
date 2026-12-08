@@ -32,6 +32,7 @@ export function ShowcaseStage({ dishes }: ShowcaseStageProps) {
     moved: 0,
   });
   const resumeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rafRef = React.useRef<number | null>(null);
 
   const pauseAndScheduleResume = React.useCallback(() => {
     setIsPaused(true);
@@ -101,11 +102,21 @@ export function ShowcaseStage({ dishes }: ShowcaseStageProps) {
     updateCardMetrics();
     const onResize = () => updateCardMetrics();
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      if (rafRef.current != null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
   }, [updateCardMetrics]);
 
   const handleScroll = React.useCallback(() => {
-    window.requestAnimationFrame(updateCardMetrics);
+    if (rafRef.current != null) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      updateCardMetrics();
+      rafRef.current = null;
+    });
   }, [updateCardMetrics]);
 
   const scrollToIndex = React.useCallback(
@@ -296,7 +307,7 @@ export function ShowcaseStage({ dishes }: ShowcaseStageProps) {
         })}
       </div>
 
-      {/* Always-visible Stacked Caption (crossfade + slide up + blur dissolve, no price) */}
+      {/* Always-visible Stacked Caption (crossfade + slide up, no price) */}
       <div
         aria-live="polite"
         className="relative z-10 max-w-xl mx-auto px-4 mt-2 min-h-[120px] grid place-items-center text-center"
@@ -309,10 +320,10 @@ export function ShowcaseStage({ dishes }: ShowcaseStageProps) {
             <div
               key={dish.id}
               aria-hidden={!isCurrent}
-              className={`col-start-1 row-start-1 flex flex-col items-center transition-[opacity,transform,filter] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-opacity motion-reduce:duration-200 motion-reduce:!transform-none motion-reduce:!filter-none ${
+              className={`col-start-1 row-start-1 flex flex-col items-center transition-[opacity,transform] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-opacity motion-reduce:duration-200 motion-reduce:!transform-none ${
                 isCurrent
-                  ? 'opacity-100 translate-y-0 blur-0 pointer-events-auto'
-                  : 'opacity-0 translate-y-[18px] blur-[6px] pointer-events-none'
+                  ? 'opacity-100 translate-y-0 pointer-events-auto'
+                  : 'opacity-0 translate-y-[18px] pointer-events-none'
               }`}
             >
               <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#F5F2EA]/70">

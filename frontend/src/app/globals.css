@@ -289,28 +289,24 @@ body {
 html.js [data-r] {
   opacity: 0;
   transform: translateY(36px);
-  filter: blur(8px);
   transition:
     opacity 0.8s cubic-bezier(0.22, 0.8, 0.2, 1),
-    transform 0.8s cubic-bezier(0.22, 0.8, 0.2, 1),
-    filter 0.8s cubic-bezier(0.22, 0.8, 0.2, 1);
+    transform 0.8s cubic-bezier(0.22, 0.8, 0.2, 1);
 }
 html.js [data-r].in {
   opacity: 1;
   transform: translateY(0);
-  filter: blur(0);
 }
 
 @media (prefers-reduced-motion: reduce) {
   html.js [data-r] {
     opacity: 1 !important;
     transform: none !important;
-    filter: none !important;
     transition: none !important;
   }
 }
 
-/* Scroll-driven exit fade/scale/blur (progressive enhancement) */
+/* Scroll-driven exit fade/scale (progressive enhancement) */
 @supports (animation-timeline: view()) {
   @media (prefers-reduced-motion: no-preference) {
     .section-exit {
@@ -322,12 +318,10 @@ html.js [data-r].in {
       from {
         opacity: 1;
         transform: translateY(0) scale(1);
-        filter: blur(0);
       }
       to {
         opacity: 0;
         transform: translateY(-6vh) scale(0.97);
-        filter: blur(6px);
       }
     }
   }
@@ -355,10 +349,10 @@ html.js [data-r].in {
   animation: vtFadeIn 0.7s cubic-bezier(0.22, 0.8, 0.2, 1) both;
 }
 @keyframes vtFadeOut {
-  to { opacity: 0; filter: blur(4px); }
+  to { opacity: 0; }
 }
 @keyframes vtFadeIn {
-  from { opacity: 0; filter: blur(4px); }
+  from { opacity: 0; }
 }
 
 /* Fullscreen mobile menu lock & hiding overlapping header/FAB controls */
