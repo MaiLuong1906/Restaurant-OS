@@ -1,12 +1,17 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   useCartStore,
   type CustomerPaymentMethod,
 } from '@/stores/useCartStore';
-import { formatVND } from '@/lib/utils';
+import {
+  customerMenuService,
+  isUuid,
+  type PublicReviewsSummaryResponse,
+} from '@/services/customerMenuService';
+import { formatVND, generateIdempotencyKey } from '@/lib/utils';
 import {
   FALLBACK_DISH_IMAGE,
   triggerHaptic,
@@ -31,6 +36,9 @@ import {
   Heart,
   Send,
   BookOpen,
+  Loader2,
+  AlertCircle,
+  MessageSquareQuote,
 } from 'lucide-react';
 
 const RATING_LABELS: Record<number, string> = {
@@ -58,63 +66,185 @@ const FEEDBACK_TAGS = [
   { id: 'fair-price', label: 'Giá hợp lý', icon: ShieldCheck },
 ];
 
+function formatReviewDate(iso?: string | null): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 function PaymentSuccessContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
+  const {
+    tableId,
+    tableNumber,
+    actorName,
+    activeOrderId,
+    activeOrderCode,
+    lastPaymentMethod,
+    lastPaidTotal,
+    lastPaidReceipt,
+  } = useCartStore();
+
   const [rating, setRating] = useState(0);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [customerName, setCustomerName] = useState(
+    actorName && actorName !== 'Chủ bàn' && actorName !== 'Thành viên'
+      ? actorName
+      : ''
+  );
   const [comment, setComment] = useState('');
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
+  const [reviewNotice, setReviewNotice] = useState<{
+    type: 'success' | 'info' | 'error';
+    message: string;
+  } | null>(null);
   const [receiptActionNote, setReceiptActionNote] = useState<string | null>(
     null
   );
   const [isCallStaffOpen, setIsCallStaffOpen] = useState(false);
+  const [publicReviews, setPublicReviews] =
+    useState<PublicReviewsSummaryResponse | null>(null);
+  const [loadingReviews, setLoadingReviews] = useState(true);
 
-  const {
-    tableNumber,
-    activeOrderCode,
-    activeOrderTotal,
-    hasMemberPromo,
-    lastPaymentMethod,
-    lastPaidTotal,
-    getPlacedSubtotal,
-  } = useCartStore();
-  const displayTable = tableNumber || 'Bàn chưa chọn';
+  const reviewIdempotencyKeyRef = useRef<string | null>(null);
+
+  const loadPublicReviews = useCallback(async () => {
+    try {
+      const data = await customerMenuService.getPublicReviews();
+      if (data) {
+        setPublicReviews(data);
+      }
+    } catch {
+      // Không chặn màn hình chính nếu danh sách đánh giá công khai tạm lỗi
+    } finally {
+      setLoadingReviews(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadPublicReviews();
+  }, [loadPublicReviews]);
+
+  const displayTable =
+    lastPaidReceipt?.tableNumber || tableNumber || 'Bàn ăn Phố Cổ';
+  const targetOrderId =
+    searchParams.get('orderId') || lastPaidReceipt?.orderId || activeOrderId;
+  const displayReceiptCode =
+    lastPaidReceipt?.billCode ||
+    lastPaidReceipt?.orderCode ||
+    activeOrderCode ||
+    'HD-HOAN-TAT';
 
   const urlMethod = searchParams.get('method') as CustomerPaymentMethod | null;
   const activeMethod: CustomerPaymentMethod =
     urlMethod && urlMethod in PAYMENT_METHOD_META
       ? urlMethod
-      : lastPaymentMethod || 'vietqr';
+      : lastPaidReceipt?.paymentMethod || lastPaymentMethod || 'vietqr';
   const MethodIcon = PAYMENT_METHOD_META[activeMethod].icon;
   const methodLabel = PAYMENT_METHOD_META[activeMethod].label;
 
   const urlTotal = Number(searchParams.get('total'));
-  const rawSubtotal = activeOrderTotal ?? getPlacedSubtotal();
-  const memberDiscount = hasMemberPromo ? Math.round(rawSubtotal * 0.1) : 0;
-  const afterDiscount = rawSubtotal - memberDiscount;
-  const vatAmount = Math.round(afterDiscount * 0.08);
-  const computedPayable = Math.round((afterDiscount + vatAmount) / 100) * 100;
-
   const finalPayable =
-    Number.isFinite(urlTotal) && urlTotal > 0
-      ? Math.round(urlTotal)
-      : lastPaidTotal > 0
-        ? lastPaidTotal
-        : computedPayable;
+    lastPaidReceipt && lastPaidReceipt.finalAmount >= 0
+      ? Math.round(lastPaidReceipt.finalAmount)
+      : Number.isFinite(urlTotal) && urlTotal > 0
+        ? Math.round(urlTotal)
+        : Math.max(0, Math.round(lastPaidTotal || 0));
 
   const toggleFeedbackTag = (label: string) => {
     triggerHaptic(10);
+    reviewIdempotencyKeyRef.current = null;
     setSelectedTags((prev) =>
       prev.includes(label) ? prev.filter((t) => t !== label) : [...prev, label]
     );
   };
 
-  const handleSubmitReview = () => {
-    if (rating === 0) return;
+  const handleSubmitReview = async () => {
+    if (rating === 0 || isSubmittingReview || reviewSubmitted) return;
     triggerHaptic(25);
-    setReviewSubmitted(true);
+    setReviewNotice(null);
+
+    if (!targetOrderId || !isUuid(targetOrderId)) {
+      setReviewNotice({
+        type: 'error',
+        message:
+          'Không tìm thấy mã đơn hàng đã quyết toán để gắn đánh giá. Vui lòng quét lại mã QR bàn.',
+      });
+      return;
+    }
+
+    const combinedCommentParts = [
+      selectedTags.length > 0 ? selectedTags.join(', ') : '',
+      comment.trim(),
+    ].filter(Boolean);
+    const finalComment = combinedCommentParts.join(' — ') || null;
+
+    const idempotencyKey =
+      reviewIdempotencyKeyRef.current || generateIdempotencyKey();
+    reviewIdempotencyKeyRef.current = idempotencyKey;
+
+    setIsSubmittingReview(true);
+    try {
+      const res = await customerMenuService.submitReview(
+        {
+          orderId: targetOrderId,
+          ratingStars: rating,
+          foodQualityScore: rating,
+          serviceScore: rating,
+          comment: finalComment,
+          customerName: customerName.trim() || null,
+        },
+        idempotencyKey
+      );
+      reviewIdempotencyKeyRef.current = null;
+      setReviewSubmitted(true);
+      setReviewNotice({
+        type: 'success',
+        message:
+          res.message || 'Cảm ơn quý khách đã đóng góp đánh giá cho Phố Cổ!',
+      });
+      loadPublicReviews();
+    } catch (err: unknown) {
+      const apiErr = err as { status?: number; code?: string; message?: string };
+      if (
+        apiErr.status === 409 &&
+        apiErr.code === 'ORDER_ALREADY_REVIEWED'
+      ) {
+        reviewIdempotencyKeyRef.current = null;
+        setReviewSubmitted(true);
+        setReviewNotice({
+          type: 'info',
+          message:
+            apiErr.message ||
+            'Đơn hàng này đã được đánh giá trước đó. Cảm ơn Quý khách!',
+        });
+      } else {
+        if (
+          typeof apiErr.status === 'number' &&
+          apiErr.status >= 400 &&
+          apiErr.status < 500
+        ) {
+          reviewIdempotencyKeyRef.current = null;
+        }
+        setReviewNotice({
+          type: 'error',
+          message:
+            apiErr.message ||
+            'Chưa thể gửi đánh giá lúc này. Vui lòng thử lại sau.',
+        });
+      }
+    } finally {
+      setIsSubmittingReview(false);
+    }
   };
 
   return (
@@ -167,10 +297,20 @@ function PaymentSuccessContent() {
           <div className="space-y-1.5 text-xs">
             <div className="flex items-center justify-between text-[#56423c]">
               <span>Mã hóa đơn:</span>
-              <span className="font-bold text-[#1e1b1a]">
-                {activeOrderCode ? `#${activeOrderCode}` : '#HD-HOÀN-TẤT'}
+              <span className="ops-nums font-mono font-bold text-[#1e1b1a]">
+                #{displayReceiptCode}
               </span>
             </div>
+            {lastPaidReceipt?.orderCode &&
+              lastPaidReceipt.billCode &&
+              lastPaidReceipt.orderCode !== lastPaidReceipt.billCode && (
+                <div className="flex items-center justify-between text-[#56423c]">
+                  <span>Mã đơn hàng:</span>
+                  <span className="ops-nums font-mono font-semibold text-[#56423c]">
+                    {lastPaidReceipt.orderCode}
+                  </span>
+                </div>
+              )}
             <div className="flex items-center justify-between text-[#56423c]">
               <span>Phương thức:</span>
               <span className="flex items-center gap-1 font-semibold text-[#1e1b1a]">
@@ -200,7 +340,7 @@ function PaymentSuccessContent() {
               onClick={() => {
                 triggerHaptic(10);
                 setReceiptActionNote(
-                  'Hóa đơn VAT điện tử (#HD-202410-04) sẽ được xuất tại quầy thu ngân.'
+                  `Hóa đơn VAT điện tử (#${displayReceiptCode}) sẽ được xuất trực tiếp tại quầy thu ngân.`
                 );
               }}
               className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-[#f5ecea] hover:bg-[#efe6e4] px-3 py-2 text-[11px] font-bold text-[#1e1b1a] transition-colors"
@@ -213,7 +353,7 @@ function PaymentSuccessContent() {
               onClick={() => {
                 triggerHaptic(10);
                 setReceiptActionNote(
-                  'Đã lưu tóm tắt biên nhận #HD-202410-04 trên thiết bị của Quý khách.'
+                  `Đã lưu tóm tắt biên nhận #${displayReceiptCode} (${formatVND(finalPayable)}) trên thiết bị của Quý khách.`
                 );
               }}
               className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-[#f5ecea] hover:bg-[#efe6e4] px-3 py-2 text-[11px] font-bold text-[#1e1b1a] transition-colors"
@@ -275,12 +415,14 @@ function PaymentSuccessContent() {
                 <button
                   key={starValue}
                   type="button"
+                  disabled={reviewSubmitted}
                   aria-label={`${starValue} sao`}
                   onClick={() => {
                     triggerHaptic(10);
+                    reviewIdempotencyKeyRef.current = null;
                     setRating(starValue);
                   }}
-                  className="flex h-11 w-11 items-center justify-center rounded-full hover:scale-110 active:scale-95 transition-transform"
+                  className="flex h-12 w-12 items-center justify-center rounded-full hover:scale-110 active:scale-95 transition-transform disabled:opacity-70"
                 >
                   <Star
                     className={`h-8 w-8 ${
@@ -311,8 +453,9 @@ function PaymentSuccessContent() {
                   <button
                     key={tag.id}
                     type="button"
+                    disabled={reviewSubmitted}
                     onClick={() => toggleFeedbackTag(tag.label)}
-                    className={`flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all active:scale-95 ${
+                    className={`flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all active:scale-95 disabled:opacity-60 ${
                       isSelected
                         ? 'bg-[#9a401c] text-white shadow-2xs'
                         : 'bg-[#f5ecea] text-[#1e1b1a] hover:bg-[#efe6e4]'
@@ -326,6 +469,29 @@ function PaymentSuccessContent() {
             </div>
           </div>
 
+          {/* Optional Display Name */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="review-customer-name"
+              className="text-[11px] font-semibold text-[#56423c]"
+            >
+              Tên hiển thị của Quý khách (tùy chọn):
+            </label>
+            <input
+              id="review-customer-name"
+              type="text"
+              maxLength={100}
+              disabled={reviewSubmitted}
+              value={customerName}
+              onChange={(e) => {
+                reviewIdempotencyKeyRef.current = null;
+                setCustomerName(e.target.value);
+              }}
+              placeholder="Ví dụ: Anh Minh, Chị Lan..."
+              className="w-full rounded-xl bg-[#f5ecea] px-3 py-2.5 text-xs text-[#1e1b1a] placeholder:text-[#89726a] focus:bg-[#efe6e4] focus:outline-none focus:ring-1 focus:ring-[#9a401c] disabled:opacity-60"
+            />
+          </div>
+
           {/* Comment Textarea */}
           <div className="space-y-1.5">
             <label
@@ -337,23 +503,38 @@ function PaymentSuccessContent() {
             <textarea
               id="review-comment"
               rows={3}
+              maxLength={1000}
+              disabled={reviewSubmitted}
               value={comment}
-              onChange={(e) => setComment(e.target.value)}
+              onChange={(e) => {
+                reviewIdempotencyKeyRef.current = null;
+                setComment(e.target.value);
+              }}
               placeholder="Chia sẻ thêm cảm nhận của Quý khách..."
-              className="w-full resize-none rounded-xl bg-[#f5ecea] p-3 text-xs text-[#1e1b1a] placeholder:text-[#89726a] focus:bg-[#efe6e4] focus:outline-none focus:ring-1 focus:ring-[#9a401c]"
+              className="w-full resize-none rounded-xl bg-[#f5ecea] p-3 text-xs text-[#1e1b1a] placeholder:text-[#89726a] focus:bg-[#efe6e4] focus:outline-none focus:ring-1 focus:ring-[#9a401c] disabled:opacity-60"
             />
           </div>
         </div>
 
-        {/* Review Submitted Toast */}
-        {reviewSubmitted && (
-          <div className="flex items-center gap-3 rounded-xl bg-[#00873a] p-4 text-white shadow-md">
-            <Heart className="h-6 w-6 shrink-0" />
-            <div>
-              <p className="text-xs font-bold">Cảm ơn lời góp ý của bạn!</p>
-              <p className="text-[11px] text-white/90">
-                Phố Cổ rất mong được phục vụ bạn trong những dịp tới.
-              </p>
+        {/* Review Notice Banner */}
+        {reviewNotice && (
+          <div
+            role={reviewNotice.type === 'error' ? 'alert' : 'status'}
+            className={`flex items-center gap-3 rounded-xl p-4 shadow-sm ${
+              reviewNotice.type === 'success'
+                ? 'bg-[#00873a] text-white'
+                : reviewNotice.type === 'info'
+                  ? 'bg-emerald-50 border border-emerald-200 text-emerald-900'
+                  : 'bg-amber-50 border border-amber-300 text-amber-900'
+            }`}
+          >
+            {reviewNotice.type === 'error' ? (
+              <AlertCircle className="h-5 w-5 shrink-0 text-amber-700" />
+            ) : (
+              <Heart className="h-5 w-5 shrink-0" />
+            )}
+            <div className="text-xs leading-snug font-semibold">
+              {reviewNotice.message}
             </div>
           </div>
         )}
@@ -362,18 +543,27 @@ function PaymentSuccessContent() {
         <div className="space-y-2.5 pt-1">
           <button
             type="button"
-            disabled={reviewSubmitted || rating === 0}
+            disabled={reviewSubmitted || isSubmittingReview || rating === 0}
             onClick={handleSubmitReview}
             className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#9a401c] hover:bg-[#ba5831] text-sm font-bold text-white shadow-md active:scale-[0.98] transition-all disabled:opacity-50"
           >
-            <Send className="h-4 w-4" />
-            <span>
-              {reviewSubmitted
-                ? 'Đã ghi nhận phản hồi!'
-                : rating === 0
-                  ? 'Chọn số sao để gửi đánh giá'
-                  : 'Gửi đánh giá & Kết thúc'}
-            </span>
+            {isSubmittingReview ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Đang gửi đánh giá...</span>
+              </>
+            ) : (
+              <>
+                <Send className="h-4 w-4" />
+                <span>
+                  {reviewSubmitted
+                    ? 'Đã ghi nhận phản hồi!'
+                    : rating === 0
+                      ? 'Chọn số sao để gửi đánh giá'
+                      : 'Gửi Đánh Giá'}
+                </span>
+              </>
+            )}
           </button>
 
           <button
@@ -385,6 +575,74 @@ function PaymentSuccessContent() {
             <span>Quay lại xem thực đơn</span>
           </button>
         </div>
+
+        {/* Public Community Reviews Section (UC06 - GET /api/v1/reviews/public) */}
+        <section className="rounded-2xl bg-white p-4 shadow-2xs border border-[#dcc1b8]/40 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MessageSquareQuote className="h-4 w-4 text-[#9a401c]" />
+              <h3 className="font-display text-sm font-bold text-[#1e1b1a]">
+                Cảm nhận thực khách gần đây
+              </h3>
+            </div>
+            {publicReviews && publicReviews.totalReviews > 0 ? (
+              <div className="ops-nums flex items-center gap-1 rounded-full bg-[#ffdbcf] px-2.5 py-0.5 text-[11px] font-bold text-[#380d00]">
+                <Star className="h-3 w-3 fill-[#ba5831] text-[#ba5831]" />
+                <span>
+                  {publicReviews.averageRating.toFixed(1)} ({publicReviews.totalReviews})
+                </span>
+              </div>
+            ) : null}
+          </div>
+
+          {loadingReviews ? (
+            <div className="space-y-2 animate-pulse">
+              <div className="h-14 rounded-xl bg-[#f5ecea]" />
+              <div className="h-14 rounded-xl bg-[#f5ecea]" />
+            </div>
+          ) : !publicReviews || publicReviews.reviews.length === 0 ? (
+            <p className="rounded-xl bg-[#fbf2f0] p-3 text-center text-xs text-[#56423c]">
+              Hãy là thực khách đầu tiên chia sẻ cảm nhận về bữa ăn hôm nay!
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {publicReviews.reviews.slice(0, 6).map((rev) => (
+                <div
+                  key={rev.id}
+                  className="rounded-xl bg-[#fbf2f0] p-3 border border-[#dcc1b8]/30 space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-bold text-[#1e1b1a]">
+                      {rev.customerName || 'Thực khách Phố Cổ'}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      {[1, 2, 3, 4, 5].map((s) => (
+                        <Star
+                          key={s}
+                          className={`h-3 w-3 ${
+                            s <= rev.ratingStars
+                              ? 'fill-[#ba5831] text-[#ba5831]'
+                              : 'text-[#dcc1b8]'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  {rev.comment ? (
+                    <p className="text-xs leading-relaxed text-[#56423c]">
+                      {rev.comment}
+                    </p>
+                  ) : null}
+                  {rev.createdAt ? (
+                    <p className="ops-nums text-[10px] text-[#89726a]">
+                      {formatReviewDate(rev.createdAt)}
+                    </p>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
 
         {/* Footer */}
         <div className="pt-2 text-center text-[11px] text-[#56423c]">
@@ -398,6 +656,7 @@ function PaymentSuccessContent() {
       <CallStaffSheet
         isOpen={isCallStaffOpen}
         tableNumber={displayTable}
+        tableId={tableId}
         onClose={() => setIsCallStaffOpen(false)}
       />
     </div>

@@ -9,6 +9,10 @@ export interface WaiterRealtimeAlertPayload {
   tags?: string[];
   note?: string | null;
   summary?: string | null;
+  paymentMethod?: string | null;
+  finalAmount?: number | null;
+  ratingStars?: number | null;
+  comment?: string | null;
   timestamp?: string;
 }
 
@@ -57,6 +61,28 @@ export function formatWaiterRealtimeAlert(
     return {
       toastMessage: `🔔 ${tableLabel} gọi hỗ trợ: ${detail}`,
       vibrationPattern: [250, 100, 250],
+    };
+  }
+
+  if (action === 'CUSTOMER_REQUEST_PAYMENT') {
+    const tableLabel = payload.tableNumber?.trim() || 'Khách tại bàn';
+    const text =
+      payload.message?.trim() ||
+      `${tableLabel} yêu cầu thanh toán${payload.paymentMethod ? ` (${payload.paymentMethod})` : ''}`;
+    return {
+      toastMessage: `💳 ${text}`,
+      vibrationPattern: [200, 80, 200],
+    };
+  }
+
+  if (action === 'NEGATIVE_REVIEW_ALERT') {
+    const tableLabel = payload.tableNumber?.trim() || 'Khách hàng';
+    const text =
+      payload.message?.trim() ||
+      `Cảnh báo đỏ: ${tableLabel} gửi đánh giá tiêu cực (${payload.ratingStars ?? '?'} sao)`;
+    return {
+      toastMessage: `🚨 ${text}`,
+      vibrationPattern: [300, 100, 300, 100, 300],
     };
   }
 
