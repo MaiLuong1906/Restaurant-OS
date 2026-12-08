@@ -993,3 +993,57 @@ def test_english_outdoor_seating_returns_english_no_info_and_hotline():
     text = "\n".join(e["data"] for e in events if e["event"] == "text").lower()
     assert "outdoor seating" in text
     assert "0979880454" in text
+
+
+def test_english_name_extraction_and_any_table_nho_ban_chon():
+    engine = ChatEngine(force_mock_llm=True)
+    slots = engine._extract_slots_from_message(
+        "book a table for 2 on December 21 at 7pm, my name is An, phone 0901234567, any table is fine"
+    )
+    assert slots.get("name") == "An"
+    assert slots.get("phone") == "0901234567"
+    assert slots.get("date") == "2026-12-21"
+    assert slots.get("time") == "19:00"
+    assert slots.get("party_size") == 2
+    assert engine._is_any_table_phrase("nhờ bạn chọn bàn") is True
+
+
+def test_turn1_named_table_resolves_for_create_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision(
+        "đặt bàn 31/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, chọn Bàn 01",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["date"] == "2026-12-31"
+    assert decision["arguments"]["table_id"] != ""
+
+
+def test_english_under_price_menu_query():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision(
+        "which dishes are under 50000",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "search_menu"
+    assert decision["arguments"]["budget_max"] == 50000
+    assert decision.get("strict_under") is True
+
+
+def test_english_policy_fallbacks_private_room_pets_wifi():
+    engine = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine.process_chat_stream(str(uuid.uuid4()), "do you have a private room"))
+    t1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "private" in t1 and "0979880454" in t1
+
+    ev2 = list(engine.process_chat_stream(str(uuid.uuid4()), "do you allow pets"))
+    t2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "pet" in t2 and "0979880454" in t2
+
+    ev3 = list(engine.process_chat_stream(str(uuid.uuid4()), "is there free wifi"))
+    t3 = "\n".join(e["data"] for e in ev3 if e["event"] == "text").lower()
+    assert "phoco2026" in t3 and "wi-fi" in t3
