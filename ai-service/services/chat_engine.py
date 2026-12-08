@@ -306,7 +306,7 @@ class ChatEngine:
             r'\b(?:kiểm tra|kiem tra|tra cứu|tra cuu)\s+(?:đặt bàn|dat ban|booking|trạng thái đặt bàn)\b',
             r'\b(?:what\s+is|what\'s|check|show|view)\s+my\s+(?:table(?:\s+number)?|booking|reservation)\b',
             r'\b(?:what\s+time|when)\s+is\s+my\s+(?:booking|reservation|table)\b',
-            r'\bwhich\s+table\s+(?:did\s+i\s+book|is\s+my\s+(?:booking|reservation)|am\s+i\s+at)\b',
+            r'\b(?:which|what)\s+table\s+(?:did\s+i\s+book|is\s+my\s+(?:booking|reservation)|am\s+i\s+at)\b',
         ]
         return any(re.search(p, msg) for p in lookup_patterns)
 
@@ -661,11 +661,16 @@ class ChatEngine:
         for pattern, digit in vn_word_nums:
             party_msg = re.sub(pattern + party_unit_lookahead, digit, party_msg)
 
-        # Loại trừ mệnh đề mô tả ghi chú/dị ứng (vd "có 1 người dị ứng đậu phộng", "1 người ăn chay") khỏi phép cộng số khách
+        # Loại trừ mệnh đề mô tả ghi chú/dị ứng (vd "có 1 người dị ứng đậu phộng", "1 người ăn chay") và câu hỏi giả định đoàn đông ("đoàn 10 người thì sao") khỏi phép cộng số khách
         party_count_msg = re.sub(
             r'(?:trong\s+đó\s+|trong\s+do\s+|có\s+|co\s+)?\b\d+\s*(?:người|nguoi|khách|khach|bạn|ban)\s+(?:bị\s+|bi\s+)?(?:dị\s*ứng|di\s*ung|ăn\s*chay|an\s*chay|không\s*ăn|khong\s*an|kiêng|kieng)\b[^,;.]*',
             ' ',
             party_msg,
+        )
+        party_count_msg = re.sub(
+            r'(?:đoàn|doan|nhóm|nhom)\s+\d+\s*(?:người|nguoi|khách|khach)\s*(?:thì\s*sao|thi\s*sao|thế\s*nào|the\s*nao|có\s*được|co\s*duoc)[^,;.]*',
+            ' ',
+            party_count_msg,
         )
 
         adults = sum(
@@ -949,6 +954,8 @@ class ChatEngine:
             extra_policy_topics.append("deposit")
         if any(kw in msg for kw in ["thanh toán thẻ", "thanh toan the", "thanh toán bằng thẻ", "quẹt thẻ", "pay by card", "credit card"]):
             extra_policy_topics.append("payment_card")
+        if re.search(r'(?:đoàn|doan|nhóm|nhom)\s+(?:\d+\s*(?:người|nguoi|khách|khach)|đông|dong)', msg):
+            extra_policy_topics.append("large_group")
 
         # Nhóm 9 & 10: Ngoài phạm vi hoặc câu hỏi thông tin không gọi tool (chỉ chặn khi KHÔNG kèm ý đặt bàn)
         has_full_new_booking_in_msg = bool(
@@ -1195,6 +1202,9 @@ class ChatEngine:
                 "rau củ", "rau cu", "plant-based", "vegetables",
             ]) or re.search(
                 r'\b(?:không|khong)\s+(?:(?:có|co|dùng|dung|ăn|an|chứa|chua|làm\s+từ|lam\s+tu)\s+)?(?:thịt|thit)\b',
+                msg,
+            ) or re.search(
+                r'\b(?:làm\s+từ|lam\s+tu|từ|tu|món|mon|có|co|toàn|toan)\s+rau\b',
                 msg,
             ):
                 diet = "chay"
@@ -1874,13 +1884,30 @@ class ChatEngine:
                         booking_topics = tool_call.get("extra_policy_topics") or []
                         is_en_book_reply = self._is_english_message(user_message.lower())
                         if "parking" in booking_topics and "xe máy" not in final_text.lower() and "50m" not in final_text.lower():
-                            final_text += "\n\nVề chỗ để xe: Xe máy miễn phí ngay trước cửa có bảo vệ; bãi đỗ ô tô cách nhà hàng 50m có bảo vệ trông giữ."
+                            if is_en_book_reply:
+                                final_text += "\n\nParking: Free motorbike parking in front with security; car parking is 50m away with security."
+                            else:
+                                final_text += "\n\nVề chỗ để xe: Xe máy miễn phí ngay trước cửa có bảo vệ; bãi đỗ ô tô cách nhà hàng 50m có bảo vệ trông giữ."
                         if "opening_hours" in booking_topics and "10:00" not in final_text and "22:30" not in final_text:
-                            final_text += "\n\nVề giờ mở cửa: Nhà hàng Phố Cổ mở cửa từ **10:00 – 22:30** hàng ngày ạ."
-                        if "address" in booking_topics and "12 hàng bè" not in final_text.lower():
-                            final_text += "\n\nVề địa chỉ: Nhà hàng Phố Cổ ở **12 Hàng Bè, Hoàn Kiếm, Hà Nội** ạ."
+                            if is_en_book_reply:
+                                final_text += "\n\nOpening hours: Pho Co Restaurant is open daily from **10:00 – 22:30**."
+                            else:
+                                final_text += "\n\nVề giờ mở cửa: Nhà hàng Phố Cổ mở cửa từ **10:00 – 22:30** hàng ngày ạ."
+                        if "address" in booking_topics and "12 hàng bè" not in final_text.lower() and "12 hang be" not in final_text.lower():
+                            if is_en_book_reply:
+                                final_text += "\n\nAddress: Pho Co Restaurant is located at **12 Hang Be, Hoan Kiem, Hanoi**."
+                            else:
+                                final_text += "\n\nVề địa chỉ: Nhà hàng Phố Cổ ở **12 Hàng Bè, Hoàn Kiếm, Hà Nội** ạ."
                         if "wifi" in booking_topics and "phoco2026" not in final_text.lower():
-                            final_text += "\n\nVề Wifi: Quán có Wifi miễn phí tốc độ cao (mật khẩu: `phoco2026`)."
+                            if is_en_book_reply:
+                                final_text += "\n\nWi-Fi: Free high-speed Wi-Fi is available throughout the restaurant (password: `phoco2026`)."
+                            else:
+                                final_text += "\n\nVề Wifi: Quán có Wifi miễn phí tốc độ cao (mật khẩu: `phoco2026`)."
+                        if "large_group" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nLarge groups (10–50 guests): We offer long tables and private space — please contact our hotline at **0979880454** for arrangement!"
+                            else:
+                                final_text += "\n\nVề đoàn đông (10–50 người): Nhà hàng hỗ trợ **ghép bàn dài / không gian riêng** — bạn vui lòng liên hệ hotline **0979880454** để quản lý tư vấn và bố trí giúp bạn nhé!"
                         if "deposit" in booking_topics and "0 vnd" not in final_text.lower() and "no deposit" not in final_text.lower():
                             if is_en_book_reply:
                                 final_text += "\n\nDeposit policy: **No deposit (0 VND)** is required for bookings under 10 guests."

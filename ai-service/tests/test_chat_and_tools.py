@@ -1257,3 +1257,41 @@ def test_english_direct_booking_with_deposit_replies_english():
     txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
     assert "no deposit" in txt and "0 vnd" in txt
     assert any(e["event"] == "booking_card" for e in ev)
+
+
+def test_lam_tu_rau_maps_to_chay():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision("món nào làm từ rau", session_id=str(uuid.uuid4()), update_state=False)
+    assert d is not None and d["name"] == "search_menu" and d["arguments"]["diet_preference"] == "chay"
+
+
+def test_what_table_did_i_book_lookup_in_english():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    list(engine.process_chat_stream(sid, "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được"))
+    ev = list(engine.process_chat_stream(sid, "what table did I book"))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "table:" in txt and "booking details" in txt
+
+
+def test_booking_2_guests_plus_large_group_question_keeps_party_size_2():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, đoàn 10 người thì sao",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d is not None
+    assert d["name"] == "create_booking"
+    assert d["arguments"]["party_size"] == 2
+    assert "large_group" in (d.get("extra_policy_topics") or [])
+
+
+def test_english_direct_booking_with_wifi_replies_english_wifi():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, is there free wifi",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "wi-fi" in txt and "phoco2026" in txt and "về wifi" not in txt
