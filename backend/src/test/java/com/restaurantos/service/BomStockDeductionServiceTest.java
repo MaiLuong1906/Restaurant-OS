@@ -1,16 +1,17 @@
 package com.restaurantos.service;
 
 import com.restaurantos.entity.DishEntity;
+import com.restaurantos.entity.DishPortionEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
 import com.restaurantos.entity.InventoryTransactionEntity;
 import com.restaurantos.entity.OrderItemEntity;
 import com.restaurantos.entity.UserEntity;
+import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
 import com.restaurantos.repository.InventoryItemRepository;
 import com.restaurantos.repository.InventoryTransactionRepository;
-import com.restaurantos.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,9 +20,11 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -30,8 +33,8 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -45,6 +48,9 @@ class BomStockDeductionServiceTest {
     private DishRecipeRepository dishRecipeRepository;
 
     @Mock
+    private DishPortionRepository dishPortionRepository;
+
+    @Mock
     private DishRepository dishRepository;
 
     @Mock
@@ -52,9 +58,6 @@ class BomStockDeductionServiceTest {
 
     @Mock
     private InventoryTransactionRepository inventoryTransactionRepository;
-
-    @Mock
-    private UserRepository userRepository;
 
     @Mock
     private SimpMessagingTemplate messagingTemplate;
@@ -75,7 +78,7 @@ class BomStockDeductionServiceTest {
     }
 
     @Test
-    @DisplayName("Trừ kho BOM chính xác theo định lượng + hao hụt và ghi sổ cái BOM_DEDUCTION")
+    @DisplayName("Trừ kho BOM chính xác theo định lượng + hao hụt với PESSIMISTIC_WRITE lock và ghi sổ cái BOM_DEDUCTION")
     void deductForOrderItems_deductsStockAndWritesLedger() {
         UUID userId = UUID.randomUUID();
         UUID dishId = UUID.randomUUID();
@@ -115,8 +118,9 @@ class BomStockDeductionServiceTest {
                 .costPerUnit(200_000L)
                 .build();
 
+        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.empty());
         when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of(recipe));
-        when(inventoryItemRepository.findAllById(Set.of(invId))).thenReturn(List.of(inv));
+        when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
         when(inventoryTransactionRepository.findByIdempotencyKey(
                 BomStockDeductionService.buildIdempotencyKey(orderItemId, invId)))
                 .thenReturn(Optional.empty());
@@ -125,6 +129,7 @@ class BomStockDeductionServiceTest {
 
         service.deductForOrderItems(List.of(orderItem));
 
+        verify(inventoryItemRepository).findByIdForUpdate(invId);
         assertThat(inv.getCurrentStock()).isEqualByComparingTo("4.780");
         assertThat(dish.getIsAvailable()).isTrue();
 
@@ -145,11 +150,99 @@ class BomStockDeductionServiceTest {
     }
 
     @Test
+    @DisplayName("Chống trừ đúp với prep-batch: khi available_portions đủ thì chỉ trừ suất đã sơ chế, không trừ nguyên liệu thô")
+    void deductForOrderItems_usesPreppedPortionsFirstAndSkipsRawDeduction() {
+        UUID dishId = UUID.randomUUID();
+        UUID portionId = UUID.randomUUID();
+        UUID orderItemId = UUID.randomUUID();
+
+        DishPortionEntity portion = DishPortionEntity.builder()
+                .id(portionId)
+                .dishId(dishId)
+                .availablePortions(5)
+                .isDefault(true)
+                .build();
+
+        OrderItemEntity orderItem = OrderItemEntity.builder()
+                .id(orderItemId)
+                .dishId(dishId)
+                .portionId(portionId)
+                .quantity(2)
+                .build();
+
+        when(dishPortionRepository.findByIdForUpdate(portionId)).thenReturn(Optional.of(portion));
+
+        service.deductForOrderItems(List.of(orderItem));
+
+        assertThat(portion.getAvailablePortions()).isEqualTo(3);
+        verify(dishPortionRepository).saveAll(any());
+        verify(dishRecipeRepository, never()).findByDishIdIn(any());
+        verify(inventoryItemRepository, never()).findByIdForUpdate(any());
+    }
+
+    @Test
+    @DisplayName("Trừ kết hợp prep-batch + nguyên liệu thô: available_portions=1, đặt 3 suất -> trừ 1 prep và 2 suất nguyên liệu thô")
+    void deductForOrderItems_deductsPartialPrepAndRemainingRawBom() {
+        UUID userId = UUID.randomUUID();
+        UUID dishId = UUID.randomUUID();
+        UUID portionId = UUID.randomUUID();
+        UUID invId = UUID.randomUUID();
+        UUID orderItemId = UUID.randomUUID();
+        mockAuthenticatedUser(userId);
+
+        DishPortionEntity portion = DishPortionEntity.builder()
+                .id(portionId)
+                .dishId(dishId)
+                .availablePortions(1)
+                .isDefault(true)
+                .build();
+
+        OrderItemEntity orderItem = OrderItemEntity.builder()
+                .id(orderItemId)
+                .dishId(dishId)
+                .portionId(portionId)
+                .dishNameSnapshot("Phở Bò")
+                .quantity(3)
+                .build();
+
+        DishRecipeEntity recipe = DishRecipeEntity.builder()
+                .id(UUID.randomUUID())
+                .dishId(dishId)
+                .inventoryItemId(invId)
+                .quantityRequired(new BigDecimal("0.100"))
+                .wastageRate(BigDecimal.ZERO)
+                .build();
+
+        InventoryItemEntity inv = InventoryItemEntity.builder()
+                .id(invId)
+                .name("Thịt bò")
+                .unit("kg")
+                .currentStock(new BigDecimal("5.000"))
+                .minimumThreshold(new BigDecimal("1.000"))
+                .costPerUnit(200_000L)
+                .build();
+
+        when(dishPortionRepository.findByIdForUpdate(portionId)).thenReturn(Optional.of(portion));
+        when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of(recipe));
+        when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
+        when(inventoryTransactionRepository.findByIdempotencyKey(any())).thenReturn(Optional.empty());
+        when(dishRecipeRepository.findByInventoryItemIdIn(Set.of(invId))).thenReturn(List.of());
+
+        service.deductForOrderItems(List.of(orderItem));
+
+        assertThat(portion.getAvailablePortions()).isEqualTo(0);
+        // Chỉ trừ cho 2 suất còn lại: 2 * 0.100 = 0.200 kg => 5.000 - 0.200 = 4.800
+        assertThat(inv.getCurrentStock()).isEqualByComparingTo("4.800");
+    }
+
+    @Test
     @DisplayName("Idempotent: nếu orderItem đã trừ kho trước đó thì bỏ qua, không trừ đúp")
     void deductForOrderItems_skipsAlreadyDeductedItem() {
+        UUID userId = UUID.randomUUID();
         UUID dishId = UUID.randomUUID();
         UUID invId = UUID.randomUUID();
         UUID orderItemId = UUID.randomUUID();
+        mockAuthenticatedUser(userId);
 
         OrderItemEntity orderItem = OrderItemEntity.builder()
                 .id(orderItemId)
@@ -173,8 +266,9 @@ class BomStockDeductionServiceTest {
                 .costPerUnit(200_000L)
                 .build();
 
+        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.empty());
         when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of(recipe));
-        when(inventoryItemRepository.findAllById(Set.of(invId))).thenReturn(List.of(inv));
+        when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
         when(inventoryTransactionRepository.findByIdempotencyKey(
                 BomStockDeductionService.buildIdempotencyKey(orderItemId, invId)))
                 .thenReturn(Optional.of(new InventoryTransactionEntity()));
@@ -184,6 +278,44 @@ class BomStockDeductionServiceTest {
         assertThat(inv.getCurrentStock()).isEqualByComparingTo("3.000");
         verify(inventoryItemRepository, never()).saveAll(anyList());
         verify(inventoryTransactionRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    @DisplayName("Throw 401 UNAUTHORIZED nếu không xác định được actor trong SecurityContext (không bỏ qua ledger)")
+    void deductForOrderItems_throwsUnauthorizedWhenNoActor() {
+        UUID dishId = UUID.randomUUID();
+        UUID invId = UUID.randomUUID();
+        UUID orderItemId = UUID.randomUUID();
+
+        OrderItemEntity orderItem = OrderItemEntity.builder()
+                .id(orderItemId)
+                .dishId(dishId)
+                .quantity(1)
+                .build();
+
+        DishRecipeEntity recipe = DishRecipeEntity.builder()
+                .id(UUID.randomUUID())
+                .dishId(dishId)
+                .inventoryItemId(invId)
+                .quantityRequired(new BigDecimal("0.200"))
+                .wastageRate(BigDecimal.ZERO)
+                .build();
+
+        InventoryItemEntity inv = InventoryItemEntity.builder()
+                .id(invId)
+                .name("Thịt bò")
+                .currentStock(new BigDecimal("3.000"))
+                .build();
+
+        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.empty());
+        when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of(recipe));
+        when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
+
+        assertThatThrownBy(() -> service.deductForOrderItems(List.of(orderItem)))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED));
+
+        verify(inventoryItemRepository, never()).saveAll(anyList());
     }
 
     @Test
@@ -226,8 +358,9 @@ class BomStockDeductionServiceTest {
                 .costPerUnit(350_000L)
                 .build();
 
+        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.empty());
         when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of(recipe));
-        when(inventoryItemRepository.findAllById(Set.of(invId))).thenReturn(List.of(inv));
+        when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
         when(inventoryTransactionRepository.findByIdempotencyKey(any())).thenReturn(Optional.empty());
         when(dishRecipeRepository.findByInventoryItemIdIn(Set.of(invId))).thenReturn(List.of(recipe));
         when(dishRepository.findAllById(Set.of(dishId))).thenReturn(List.of(dish));
@@ -241,6 +374,50 @@ class BomStockDeductionServiceTest {
         verify(messagingTemplate).convertAndSend(
                 eq(BomStockDeductionService.DISH_AVAILABILITY_TOPIC),
                 any(BomStockDeductionService.DishAvailabilityEvent.class));
+    }
+
+    @Test
+    @DisplayName("Không ghi dòng ledger 0-đồng khi tồn kho vốn đã ở mức 0")
+    void deductForOrderItems_skipsZeroQuantityLedgerEntry() {
+        UUID userId = UUID.randomUUID();
+        UUID dishId = UUID.randomUUID();
+        UUID invId = UUID.randomUUID();
+        UUID orderItemId = UUID.randomUUID();
+        mockAuthenticatedUser(userId);
+
+        OrderItemEntity orderItem = OrderItemEntity.builder()
+                .id(orderItemId)
+                .dishId(dishId)
+                .quantity(1)
+                .build();
+
+        DishRecipeEntity recipe = DishRecipeEntity.builder()
+                .id(UUID.randomUUID())
+                .dishId(dishId)
+                .inventoryItemId(invId)
+                .quantityRequired(new BigDecimal("0.200"))
+                .wastageRate(BigDecimal.ZERO)
+                .build();
+
+        InventoryItemEntity inv = InventoryItemEntity.builder()
+                .id(invId)
+                .name("Thăn ngoại bò")
+                .unit("kg")
+                .currentStock(BigDecimal.ZERO)
+                .minimumThreshold(new BigDecimal("0.500"))
+                .costPerUnit(350_000L)
+                .build();
+
+        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.empty());
+        when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of(recipe));
+        when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
+        when(inventoryTransactionRepository.findByIdempotencyKey(any())).thenReturn(Optional.empty());
+        when(dishRecipeRepository.findByInventoryItemIdIn(Set.of(invId))).thenReturn(List.of());
+
+        service.deductForOrderItems(List.of(orderItem));
+
+        assertThat(inv.getCurrentStock()).isEqualByComparingTo("0.000");
+        verify(inventoryTransactionRepository, never()).saveAll(anyList());
     }
 
     @Test
@@ -283,8 +460,9 @@ class BomStockDeductionServiceTest {
                 .costPerUnit(30_000L)
                 .build();
 
+        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.empty());
         when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of(recipe));
-        when(inventoryItemRepository.findAllById(Set.of(invId))).thenReturn(List.of(inv));
+        when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
         when(inventoryTransactionRepository.findByIdempotencyKey(any())).thenReturn(Optional.empty());
         when(dishRecipeRepository.findByInventoryItemIdIn(Set.of(invId))).thenReturn(List.of(recipe));
         when(dishRepository.findAllById(Set.of(dishId))).thenReturn(List.of(dish));
@@ -306,11 +484,12 @@ class BomStockDeductionServiceTest {
                 .quantity(2)
                 .build();
 
+        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.empty());
         when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of());
 
         service.deductForOrderItems(List.of(orderItem));
 
-        verify(inventoryItemRepository, never()).findAllById(anyCollection());
+        verify(inventoryItemRepository, never()).findByIdForUpdate(any());
         verify(inventoryTransactionRepository, never()).saveAll(anyList());
     }
 }

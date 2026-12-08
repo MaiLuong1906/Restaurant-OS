@@ -1,18 +1,20 @@
 package com.restaurantos.service;
 
 import com.restaurantos.entity.DishEntity;
+import com.restaurantos.entity.DishPortionEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
 import com.restaurantos.entity.InventoryTransactionEntity;
 import com.restaurantos.entity.OrderItemEntity;
 import com.restaurantos.entity.UserEntity;
+import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
 import com.restaurantos.repository.InventoryItemRepository;
 import com.restaurantos.repository.InventoryTransactionRepository;
-import com.restaurantos.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -20,24 +22,32 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * Service tự động trừ kho theo định lượng BOM khi bếp bắt đầu/hoàn tất chế biến
+ * Service tự động trừ kho theo định lượng BOM khi bếp hoàn tất chế biến
  * và tự động khóa món khi nguyên liệu xuống dưới ngưỡng an toàn (UC_OWN_03).
+ *
+ * Nguyên tắc chống trừ đúp với luồng sơ chế (KdsStockService.createPrepBatch):
+ * - Nếu món có sẵn suất đã sơ chế (dish_portions.available_portions > 0), ưu tiên trừ vào
+ *   available_portions trước (vì nguyên liệu thô cho các suất đó đã được trừ khi sơ chế).
+ * - Chỉ trừ nguyên liệu thô theo BOM cho phần suất vượt quá available_portions.
  */
 @Service
 @RequiredArgsConstructor
@@ -58,16 +68,19 @@ public class BomStockDeductionService {
             Instant timestamp) {}
 
     private final DishRecipeRepository dishRecipeRepository;
+    private final DishPortionRepository dishPortionRepository;
     private final DishRepository dishRepository;
     private final InventoryItemRepository inventoryItemRepository;
     private final InventoryTransactionRepository inventoryTransactionRepository;
-    private final UserRepository userRepository;
     private final SimpMessagingTemplate messagingTemplate;
 
     /**
-     * Tự động trừ kho theo công thức BOM cho danh sách OrderItem vừa được bếp chế biến.
-     * - Idempotent theo khóa BOM-{orderItemId}-{inventoryItemId}: gọi lại nhiều lần chỉ trừ 1 lần.
-     * - Không chặn bếp nếu tồn kho thực tế thấp hơn lượng cần trừ (trừ tối đa về 0 + ghi log cảnh báo).
+     * Tự động trừ kho theo công thức BOM cho danh sách OrderItem vừa chuyển READY trên KDS.
+     * - Ưu tiên trừ available_portions (suất đã sơ chế) trước để tránh trừ nguyên liệu thô 2 lần.
+     * - Khóa bi quan (PESSIMISTIC_WRITE) theo thứ tự UUID tăng dần trên inventory_items để chống lost update & deadlock.
+     * - Idempotent theo khóa BOM-{orderItemId}-{inventoryItemId} (kiểm tra sau khi đã giữ row lock).
+     * - Bắt buộc xác định được actor từ SecurityContextHolder (401 nếu thiếu) và luôn ghi sổ cái cho mọi khoản trừ > 0.
+     * - Không chặn bếp nếu tồn kho thực tế thấp hơn lượng cần trừ (ép tồn về 0 + ghi log cảnh báo).
      * - Tự động khóa các món đang bật autoStockoutLock nếu nguyên liệu không còn đủ/dưới ngưỡng an toàn.
      */
     @Transactional
@@ -84,7 +97,44 @@ public class BomStockDeductionService {
             return;
         }
 
-        Set<UUID> dishIds = eligibleItems.stream()
+        Instant now = Instant.now();
+
+        // Bước 1: Ưu tiên trừ các suất đã sơ chế sẵn (dish_portions.available_portions) để tránh trừ nguyên liệu thô 2 lần
+        Map<UUID, Integer> rawServingsByItemId = new LinkedHashMap<>();
+        Map<UUID, DishPortionEntity> lockedPortions = new HashMap<>();
+
+        for (OrderItemEntity item : eligibleItems) {
+            int requestedQty = item.getQuantity();
+            DishPortionEntity portion = resolveAndLockPortion(item, lockedPortions);
+            int remainingRaw = requestedQty;
+
+            if (portion != null && portion.getAvailablePortions() != null && portion.getAvailablePortions() > 0) {
+                int avail = portion.getAvailablePortions();
+                int fromPrep = Math.min(avail, requestedQty);
+                portion.setAvailablePortions(avail - fromPrep);
+                remainingRaw = requestedQty - fromPrep;
+                log.debug("Trừ {} suất đã sơ chế (portion {}) cho orderItem {}, còn lại {} suất trừ nguyên liệu thô",
+                        fromPrep, portion.getId(), item.getId(), remainingRaw);
+            }
+
+            if (remainingRaw > 0) {
+                rawServingsByItemId.put(item.getId(), remainingRaw);
+            }
+        }
+
+        if (!lockedPortions.isEmpty()) {
+            dishPortionRepository.saveAll(lockedPortions.values());
+        }
+
+        if (rawServingsByItemId.isEmpty()) {
+            return;
+        }
+
+        List<OrderItemEntity> rawItems = eligibleItems.stream()
+                .filter(i -> rawServingsByItemId.containsKey(i.getId()))
+                .toList();
+
+        Set<UUID> dishIds = rawItems.stream()
                 .map(OrderItemEntity::getDishId)
                 .collect(Collectors.toSet());
 
@@ -96,34 +146,42 @@ public class BomStockDeductionService {
         Map<UUID, List<DishRecipeEntity>> recipesByDish = allRecipes.stream()
                 .collect(Collectors.groupingBy(DishRecipeEntity::getDishId));
 
-        Set<UUID> inventoryItemIds = allRecipes.stream()
+        // Bước 2: Khóa dòng nguyên liệu theo thứ tự UUID tăng dần (PESSIMISTIC_WRITE) chống lost update & deadlock
+        List<UUID> sortedInventoryIds = allRecipes.stream()
                 .map(DishRecipeEntity::getInventoryItemId)
-                .collect(Collectors.toSet());
+                .filter(Objects::nonNull)
+                .distinct()
+                .sorted(Comparator.naturalOrder())
+                .toList();
 
-        Map<UUID, InventoryItemEntity> inventoryMap = new HashMap<>(
-                inventoryItemRepository.findAllById(inventoryItemIds).stream()
-                        .collect(Collectors.toMap(InventoryItemEntity::getId, Function.identity()))
-        );
+        Map<UUID, InventoryItemEntity> inventoryMap = new HashMap<>();
+        for (UUID invId : sortedInventoryIds) {
+            inventoryItemRepository.findByIdForUpdate(invId)
+                    .ifPresent(inv -> inventoryMap.put(inv.getId(), inv));
+        }
 
         if (inventoryMap.isEmpty()) {
             return;
         }
 
-        Instant now = Instant.now();
-        UUID performedBy = resolveActorUserId();
+        UUID performedBy = getCurrentUserId();
         Set<UUID> touchedInventoryIds = new HashSet<>();
         List<InventoryTransactionEntity> ledgerEntries = new ArrayList<>();
 
-        for (OrderItemEntity item : eligibleItems) {
+        for (OrderItemEntity item : rawItems) {
+            int rawServingsCount = rawServingsByItemId.getOrDefault(item.getId(), 0);
+            if (rawServingsCount <= 0) {
+                continue;
+            }
             List<DishRecipeEntity> dishRecipes = recipesByDish.get(item.getDishId());
             if (dishRecipes == null || dishRecipes.isEmpty()) {
                 continue;
             }
 
-            BigDecimal servings = BigDecimal.valueOf(item.getQuantity());
+            BigDecimal servings = BigDecimal.valueOf(rawServingsCount);
             String dishLabel = item.getDish() != null && item.getDish().getName() != null
                     ? item.getDish().getName()
-                    : item.getDishId().toString();
+                    : (item.getDishNameSnapshot() != null ? item.getDishNameSnapshot() : item.getDishId().toString());
 
             for (DishRecipeEntity recipe : dishRecipes) {
                 InventoryItemEntity inv = inventoryMap.get(recipe.getInventoryItemId());
@@ -131,6 +189,7 @@ public class BomStockDeductionService {
                     continue;
                 }
 
+                // Kiểm tra idempotency SAU khi đã giữ PESSIMISTIC_WRITE lock trên dòng nguyên liệu
                 String idempotencyKey = buildIdempotencyKey(item.getId(), inv.getId());
                 if (inventoryTransactionRepository.findByIdempotencyKey(idempotencyKey).isPresent()) {
                     continue;
@@ -162,7 +221,8 @@ public class BomStockDeductionService {
                 inv.setUpdatedAt(now);
                 touchedInventoryIds.add(inv.getId());
 
-                if (performedBy != null) {
+                // Chỉ ghi sổ cái khi thực sự có lượng nguyên liệu bị trừ (> 0), tránh rác dòng 0-đồng
+                if (actualDeducted.compareTo(BigDecimal.ZERO) > 0) {
                     long unitCost = inv.getCostPerUnit() != null ? inv.getCostPerUnit() : 0L;
                     long totalCostVnd = actualDeducted.multiply(BigDecimal.valueOf(unitCost))
                             .setScale(0, RoundingMode.HALF_UP)
@@ -175,7 +235,7 @@ public class BomStockDeductionService {
                             .balanceAfter(newStock)
                             .costPrice(totalCostVnd)
                             .referenceId(item.getId())
-                            .notes("Tự động trừ kho BOM: " + dishLabel + " x" + item.getQuantity())
+                            .notes("Tự động trừ kho BOM: " + dishLabel + " x" + rawServingsCount)
                             .idempotencyKey(idempotencyKey)
                             .performedBy(performedBy)
                             .createdAt(now)
@@ -209,6 +269,29 @@ public class BomStockDeductionService {
         publishInventoryStockAfterCommit(stockEvents);
 
         autoLockAffectedDishes(touchedInventoryIds, inventoryMap, now);
+    }
+
+    private DishPortionEntity resolveAndLockPortion(
+            OrderItemEntity item,
+            Map<UUID, DishPortionEntity> lockedPortions) {
+        if (item.getPortionId() != null) {
+            if (lockedPortions.containsKey(item.getPortionId())) {
+                return lockedPortions.get(item.getPortionId());
+            }
+            Optional<DishPortionEntity> locked = dishPortionRepository.findByIdForUpdate(item.getPortionId());
+            if (locked.isPresent()) {
+                lockedPortions.put(locked.get().getId(), locked.get());
+                return locked.get();
+            }
+        }
+
+        Optional<DishPortionEntity> defaultPortion = dishPortionRepository.findDefaultByDishIdForUpdate(item.getDishId());
+        if (defaultPortion.isPresent()) {
+            DishPortionEntity p = defaultPortion.get();
+            lockedPortions.putIfAbsent(p.getId(), p);
+            return lockedPortions.get(p.getId());
+        }
+        return null;
     }
 
     private void autoLockAffectedDishes(
@@ -334,17 +417,13 @@ public class BomStockDeductionService {
         }
     }
 
-    private UUID resolveActorUserId() {
+    private UUID getCurrentUserId() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof UserEntity currentUser
                 && currentUser.getId() != null) {
             return currentUser.getId();
         }
-        return userRepository.findAll().stream()
-                .map(UserEntity::getId)
-                .filter(Objects::nonNull)
-                .findFirst()
-                .orElse(null);
+        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Không xác định được người dùng hiện tại");
     }
 
     public static String buildIdempotencyKey(UUID orderItemId, UUID inventoryItemId) {

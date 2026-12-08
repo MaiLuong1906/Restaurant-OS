@@ -2,15 +2,18 @@ package com.restaurantos.service;
 
 import com.restaurantos.common.dto.bom.BomDtos;
 import com.restaurantos.entity.DishEntity;
+import com.restaurantos.entity.DishPortionEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
 import com.restaurantos.exception.ResourceNotFoundException;
+import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
 import com.restaurantos.repository.InventoryItemRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -35,6 +38,9 @@ class DishBomServiceTest {
 
     @Mock
     private DishRepository dishRepository;
+
+    @Mock
+    private DishPortionRepository dishPortionRepository;
 
     @Mock
     private DishRecipeRepository dishRecipeRepository;
@@ -231,7 +237,15 @@ class DishBomServiceTest {
                 .costPerUnit(250_000L)
                 .build();
 
+        UUID defaultPortionId = UUID.randomUUID();
+        DishPortionEntity defaultPortion = DishPortionEntity.builder()
+                .id(defaultPortionId)
+                .dishId(dishId)
+                .isDefault(true)
+                .build();
+
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(defaultPortion));
         when(inventoryItemRepository.findAllById(Set.of(invId))).thenReturn(List.of(beef));
         when(dishRecipeRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
 
@@ -249,6 +263,13 @@ class DishBomServiceTest {
         verify(dishRecipeRepository).deleteByDishId(dishId);
         verify(dishRecipeRepository).flush();
         verify(dishRepository).save(dish);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<DishRecipeEntity>> savedCaptor = ArgumentCaptor.forClass(List.class);
+        verify(dishRecipeRepository).saveAll(savedCaptor.capture());
+        assertThat(savedCaptor.getValue()).hasSize(1);
+        assertThat(savedCaptor.getValue().get(0).getPortionId()).isEqualTo(defaultPortionId);
+
         assertThat(res.getAutoStockoutLock()).isFalse();
         assertThat(res.getTotalCostVnd()).isEqualTo(52_500L); // 0.200 * 1.05 = 0.210 kg * 250,000
     }

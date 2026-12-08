@@ -13,11 +13,9 @@
 
 -- Viết các câu lệnh DDL (CREATE TABLE, ALTER TABLE, CREATE INDEX) bên dưới:
 -- Use Case: UC_OWN_03 (Setup BOM recipe, preparation waste margin, safety stock & auto stockout lock)
+-- Lưu ý: Tái sử dụng trực tiếp cột waste_percentage (V2) và portion_id (V3) trên dish_recipes để đảm bảo 1 nguồn sự thật duy nhất.
 
--- 1. Mở rộng bảng dish_recipes: thêm tỷ lệ hao hụt sơ chế (wastage_rate %) và audit column updated_at
-ALTER TABLE dish_recipes
-    ADD COLUMN IF NOT EXISTS wastage_rate NUMERIC(5, 2) NOT NULL DEFAULT 0.00;
-
+-- 1. Mở rộng bảng dish_recipes: bổ sung audit column updated_at và check constraints toàn vẹn
 ALTER TABLE dish_recipes
     ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP;
 
@@ -31,10 +29,10 @@ BEGIN
     END IF;
 
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'chk_dish_recipes_wastage_rate'
+        SELECT 1 FROM pg_constraint WHERE conname = 'chk_dish_recipes_waste_percentage'
     ) THEN
         ALTER TABLE dish_recipes
-            ADD CONSTRAINT chk_dish_recipes_wastage_rate CHECK (wastage_rate >= 0 AND wastage_rate <= 100);
+            ADD CONSTRAINT chk_dish_recipes_waste_percentage CHECK (waste_percentage >= 0 AND waste_percentage <= 100);
     END IF;
 END $$;
 

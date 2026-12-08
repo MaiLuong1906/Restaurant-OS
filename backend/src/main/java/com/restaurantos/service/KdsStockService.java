@@ -198,7 +198,10 @@ public class KdsStockService {
             InventoryItemEntity inv = inventoryItemRepository.findByIdForUpdate(recipe.getInventoryItemId())
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
                             "Không tìm thấy nguyên liệu trong kho: " + recipe.getInventoryItemId()));
-            BigDecimal required = recipe.getQuantityRequired().multiply(multiplier).setScale(3, RoundingMode.HALF_UP);
+            BigDecimal effectivePerServing = DishBomService.calculateEffectiveQuantity(
+                    recipe.getQuantityRequired(),
+                    recipe.getWastageRate());
+            BigDecimal required = effectivePerServing.multiply(multiplier).setScale(3, RoundingMode.HALF_UP);
             if (inv.getCurrentStock().compareTo(required) < 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Không đủ nguyên liệu '" + inv.getName() + "' (cần " + required + ", còn "

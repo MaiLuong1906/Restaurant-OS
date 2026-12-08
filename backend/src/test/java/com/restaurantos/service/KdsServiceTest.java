@@ -882,4 +882,62 @@ class KdsServiceTest {
         verify(orderItemVoidRepository, never()).save(pendingVoid);
         assertThat(kdsService.getPendingOrderChanges()).hasSize(1);
     }
+
+    @Test
+    @DisplayName("UC_OWN_03: completeTicket gọi BomStockDeductionService cho các món chuyển WAITING -> READY")
+    void completeTicket_invokesBomDeductionForWaitingItems() {
+        OrderItemEntity waitingItem = createItem("WAITING", null, now.plus(Duration.ofMinutes(10)));
+        OrderItemEntity alreadyReady = createItem("READY", null, now.plus(Duration.ofMinutes(10)));
+        when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        when(orderItemRepository.findByOrderIdOrderByCreatedAtAsc(order.getId()))
+                .thenReturn(List.of(waitingItem, alreadyReady));
+
+        kdsService.completeTicket(order.getId(), new CompleteTicketRequest(null));
+
+        verify(bomStockDeductionService, times(1)).deductForOrderItems(List.of(waitingItem));
+    }
+
+    @Test
+    @DisplayName("UC_OWN_03: updateItemStatus chuyển WAITING -> READY gọi BomStockDeductionService")
+    void updateItemStatus_toReady_invokesBomDeduction() {
+        OrderItemEntity waitingItem = createItem("WAITING", null, now.plus(Duration.ofMinutes(10)));
+        when(orderItemRepository.findById(waitingItem.getId())).thenReturn(Optional.of(waitingItem));
+        when(orderItemRepository.save(any(OrderItemEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        kdsService.updateItemStatus(waitingItem.getId(), new UpdateItemStatusRequest("READY", null));
+
+        verify(bomStockDeductionService, times(1)).deductForOrderItems(List.of(waitingItem));
+    }
+
+    @Test
+    @DisplayName("UC_OWN_03: updateItemStatus idempotent (đã READY) và REJECTED không gọi BomStockDeductionService")
+    void updateItemStatus_idempotentReadyOrRejected_doesNotInvokeBomDeduction() {
+        OrderItemEntity readyItem = createItem("READY", null, now.plus(Duration.ofMinutes(10)));
+        when(orderItemRepository.findById(readyItem.getId())).thenReturn(Optional.of(readyItem));
+        kdsService.updateItemStatus(readyItem.getId(), new UpdateItemStatusRequest("READY", null));
+
+        OrderItemEntity waitingItem = createItem("WAITING", null, now.plus(Duration.ofMinutes(10)));
+        when(orderItemRepository.findById(waitingItem.getId())).thenReturn(Optional.of(waitingItem));
+        when(orderItemRepository.save(any(OrderItemEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderItemRepository.findByOrderIdOrderByCreatedAtAsc(order.getId())).thenReturn(List.of(waitingItem));
+        kdsService.updateItemStatus(waitingItem.getId(), new UpdateItemStatusRequest("REJECTED", "Hết nguyên liệu tươi"));
+
+        verify(bomStockDeductionService, never()).deductForOrderItems(any());
+    }
+
+    @Test
+    @DisplayName("UC_OWN_03: completeBatch gọi BomStockDeductionService cho các món WAITING trong mẻ")
+    void completeBatch_invokesBomDeductionForTransitionedItems() {
+        OrderItemEntity item1 = createItem("WAITING", null, now.plus(Duration.ofMinutes(10)));
+        OrderItemEntity item2 = createItem("WAITING", null, now.plus(Duration.ofMinutes(10)));
+        when(orderItemRepository.findAllById(List.of(item1.getId(), item2.getId())))
+                .thenReturn(List.of(item1, item2));
+        when(orderRepository.findAllById(List.of(order.getId()))).thenReturn(List.of(order));
+        when(orderItemRepository.findByOrderIdInOrderByCreatedAtAsc(List.of(order.getId())))
+                .thenReturn(List.of(item1, item2));
+
+        kdsService.completeBatch(new CompleteBatchRequest(List.of(item1.getId(), item2.getId())));
+
+        verify(bomStockDeductionService, times(1)).deductForOrderItems(List.of(item1, item2));
+    }
 }

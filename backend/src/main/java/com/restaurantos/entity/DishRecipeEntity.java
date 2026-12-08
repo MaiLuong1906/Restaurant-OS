@@ -24,6 +24,9 @@ public class DishRecipeEntity {
     @Column(name = "dish_id", nullable = false)
     private UUID dishId;
 
+    @Column(name = "portion_id")
+    private UUID portionId;
+
     @Column(name = "inventory_item_id", nullable = false)
     private UUID inventoryItemId;
 
@@ -31,7 +34,7 @@ public class DishRecipeEntity {
     private BigDecimal quantityRequired;
 
     @Builder.Default
-    @Column(name = "wastage_rate", nullable = false, precision = 5, scale = 2)
+    @Column(name = "waste_percentage", nullable = false, precision = 5, scale = 2)
     private BigDecimal wastageRate = BigDecimal.ZERO;
 
     @Column(name = "created_at", nullable = false)

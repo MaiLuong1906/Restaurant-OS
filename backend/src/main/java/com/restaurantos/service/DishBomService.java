@@ -2,13 +2,16 @@ package com.restaurantos.service;
 
 import com.restaurantos.common.dto.bom.BomDtos;
 import com.restaurantos.entity.DishEntity;
+import com.restaurantos.entity.DishPortionEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
 import com.restaurantos.exception.ResourceNotFoundException;
+import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
 import com.restaurantos.repository.InventoryItemRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,11 +35,13 @@ import java.util.stream.Collectors;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class DishBomService {
 
     private static final BigDecimal ONE_HUNDRED = BigDecimal.valueOf(100);
 
     private final DishRepository dishRepository;
+    private final DishPortionRepository dishPortionRepository;
     private final DishRecipeRepository dishRecipeRepository;
     private final InventoryItemRepository inventoryItemRepository;
 
@@ -105,6 +110,11 @@ public class DishBomService {
         dishRecipeRepository.deleteByDishId(dishId);
         dishRecipeRepository.flush();
 
+        // Giữ liên kết portion_id về portion mặc định của món ăn (V3 schema)
+        UUID defaultPortionId = dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)
+                .map(DishPortionEntity::getId)
+                .orElse(null);
+
         List<DishRecipeEntity> newRecipes = new ArrayList<>();
         for (BomDtos.BomIngredientInput input : inputs) {
             BigDecimal wastage = input.getWastageRate() != null
@@ -113,6 +123,7 @@ public class DishBomService {
             DishRecipeEntity entity = DishRecipeEntity.builder()
                     .id(UUID.randomUUID())
                     .dishId(dishId)
+                    .portionId(defaultPortionId)
                     .inventoryItemId(input.getInventoryItemId())
                     .quantityRequired(input.getQuantityRequired().setScale(3, RoundingMode.HALF_UP))
                     .wastageRate(wastage)
@@ -187,6 +198,8 @@ public class DishBomService {
         for (DishRecipeEntity recipe : recipes) {
             InventoryItemEntity inv = itemsById.get(recipe.getInventoryItemId());
             if (inv == null) {
+                log.warn("Bỏ qua dòng BOM {} của món {} vì nguyên liệu {} không tồn tại trong inventory_items",
+                        recipe.getId(), dish.getId(), recipe.getInventoryItemId());
                 continue;
             }
             BigDecimal wastageRate = recipe.getWastageRate() != null ? recipe.getWastageRate() : BigDecimal.ZERO;
