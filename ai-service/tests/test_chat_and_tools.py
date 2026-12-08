@@ -848,3 +848,53 @@ def test_confirm_extra_booking_with_named_table():
     engine = ChatEngine(force_mock_llm=True)
     assert engine._is_confirm_extra_booking_intent("đúng rồi, chọn bàn 01", has_pending_extra=True) is True
     assert engine._is_confirm_extra_booking_intent("đúng rồi, không cần nữa", has_pending_extra=True) is False
+
+
+def test_reschedule_date_from_x_to_y_extracts_target_date():
+    engine = ChatEngine(force_mock_llm=True)
+    slots = engine._extract_slots_from_message("đổi bàn 21/12 sang 22/12")
+    assert slots.get("date") == "2026-12-22"
+
+
+def test_any_table_phrase_with_full_info_auto_picks_table():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"].get("table_id")
+
+
+def test_confirm_extra_booking_overrides_party_size():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+        "last_booking_snapshot": {
+            "booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "table_id": "TB-01",
+            "phone": "0901234567",
+        },
+        "last_booking_cancelled": False,
+        "pending_extra_booking": {
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "name": "An",
+            "phone": "0901234567",
+        },
+    }
+    decision = engine._simulate_tool_decision(
+        "đúng rồi, đặt thêm 1 bàn cho 4 người",
+        session_id=sid,
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["party_size"] == 4

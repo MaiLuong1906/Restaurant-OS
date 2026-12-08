@@ -186,6 +186,7 @@ class ChatEngine:
             return True
         return any(kw in msg for kw in [
             "thôi không cần", "thoi khong can", "không cần nữa", "khong can nua",
+            "không cần đâu", "khong can dau", "không cần", "khong can",
             "không đặt thêm", "khong dat them", "thôi không đặt", "thoi khong dat",
             "không muốn đặt thêm", "khong muon dat them", "hủy yêu cầu", "huy yeu cau",
             "không, cảm ơn", "khong, cam on", "không cảm ơn", "khong cam on",
@@ -223,8 +224,8 @@ class ChatEngine:
         if any(kw in msg for kw in ["mang về", "mang ve", "mua về", "mua ve", "takeaway", "take away", "giao hàng", "giao hang", "ship", "delivery"]):
             if not any(kw in chunk_blob for kw in ["mang về", "giao hàng", "takeaway", "delivery"]):
                 return "takeaway"
-        if any(kw in msg for kw in ["ngoài trời", "ngoai troi", "outdoor", "sân thượng", "san thuong", "rooftop", "ban công", "ban cong", "vỉa hè", "via he"]):
-            if not any(kw in chunk_blob for kw in ["ngoài trời", "ngoai troi", "outdoor", "sân thượng", "rooftop"]):
+        if any(kw in msg for kw in ["ngoài trời", "ngoai troi", "ngoài sân", "ngoai san", "sân vườn", "san vuon", "outdoor", "sân thượng", "san thuong", "rooftop", "ban công", "ban cong", "vỉa hè", "via he"]):
+            if not any(kw in chunk_blob for kw in ["ngoài trời", "ngoai troi", "ngoài sân", "sân vườn", "outdoor", "sân thượng", "rooftop"]):
                 return "outdoor_seating"
         if any(kw in msg for kw in ["bàn vip", "ban vip", "phòng vip", "phong vip"]):
             if not any(kw in chunk_blob for kw in ["bàn vip", "phòng vip"]):
@@ -232,6 +233,9 @@ class ChatEngine:
         if any(kw in msg for kw in ["view đẹp", "view dep", "có view", "co view", "khung cảnh", "khung canh", "cảnh đẹp", "canh dep", "góc đẹp", "goc dep"]):
             if not any(kw in chunk_blob for kw in ["view", "khung cảnh", "cảnh đẹp"]):
                 return "table_view"
+        if any(kw in msg for kw in ["gần cửa sổ", "gan cua so", "cửa sổ", "cua so", "yên tĩnh", "yen tinh", "trẻ em", "tre em", "ghế trẻ em", "ghe tre em"]):
+            if not any(kw in chunk_blob for kw in ["cửa sổ", "yên tĩnh", "trẻ em", "ghế trẻ em"]):
+                return "seating_feature"
         return None
 
     def _get_max_single_table_capacity(self) -> int:
@@ -424,8 +428,15 @@ class ChatEngine:
             elif inv_d:
                 slots["invalid_date"] = inv_d
         elif dm_slash and dm_slash.group(0) != "24/7":
-            d, m = int(dm_slash.group(1)), int(dm_slash.group(2))
-            valid_d, inv_d = self._validate_and_format_date(today.year, m, d, False, dm_slash.group(0), today)
+            target_dm = re.search(r'(?:sang|thành|thanh)\s+(?:ngày\s+|ngay\s+)?(\d{1,2})[/\-](\d{1,2})(?:[/\-](\d{4}))?', msg)
+            if target_dm:
+                d, m = int(target_dm.group(1)), int(target_dm.group(2))
+                has_y = bool(target_dm.group(3))
+                y = int(target_dm.group(3)) if has_y else today.year
+                valid_d, inv_d = self._validate_and_format_date(y, m, d, has_y, f"{d}/{m}", today)
+            else:
+                d, m = int(dm_slash.group(1)), int(dm_slash.group(2))
+                valid_d, inv_d = self._validate_and_format_date(today.year, m, d, False, dm_slash.group(0), today)
             if valid_d:
                 slots["date"] = valid_d
             elif inv_d:
@@ -746,9 +757,11 @@ class ChatEngine:
                 slot_ref["declined_extra_booking"] = True
             return None
 
-        # AU2 / BM5: Xác nhận đặt thêm bàn thứ 2 đã lưu ở lượt trước
+        # AU2 / BM5 / BZ3: Xác nhận đặt thêm bàn thứ 2 đã lưu ở lượt trước
         if prior_slots.get("pending_extra_booking") and self._is_confirm_extra_booking_intent(msg, has_pending_extra=True):
             pending_extra = dict(prior_slots["pending_extra_booking"])
+            if current_slots.get("party_size"):
+                pending_extra["party_size"] = int(current_slots["party_size"])
             prev_tid = str((prior_slots.get("last_booking_snapshot") or {}).get("table_id") or prior_slots.get("table_id") or "")
             chosen_tid = ""
             try:
@@ -1265,8 +1278,12 @@ class ChatEngine:
                     "party_size_increased": int(req_party) > int(last_snap.get("party_size") or 0),
                 }
 
-            # BC4 / BH3 / BH4: Câu đa ý định đặt bàn + hỏi chính sách (giờ mở cửa, địa chỉ...) hoặc xem thực đơn khi chưa chọn bàn
-            if (extra_policy_topics or is_explicit_menu_browse) and not current_slots.get("table_id"):
+            # BC4 / BH3 / BH4 / CB3: Câu đa ý định đặt bàn + hỏi chính sách (giờ mở cửa, địa chỉ...) hoặc xem thực đơn / món rẻ nhất / đắt nhất khi chưa chọn bàn
+            is_menu_superlative_in_booking = any(kw in msg for kw in [
+                "món nào rẻ nhất", "mon nao re nhat", "món rẻ nhất", "mon re nhat",
+                "món nào đắt nhất", "mon nao dat nhat", "món đắt nhất", "mon dat nhat",
+            ])
+            if (extra_policy_topics or is_explicit_menu_browse or is_menu_superlative_in_booking) and not current_slots.get("table_id"):
                 decision = {
                     "name": "check_table_availability",
                     "arguments": {
@@ -1278,7 +1295,7 @@ class ChatEngine:
                 }
                 if extra_policy_topics:
                     decision["extra_policy_topics"] = extra_policy_topics
-                if is_explicit_menu_browse:
+                if is_explicit_menu_browse or is_menu_superlative_in_booking:
                     decision["extra_menu_tool"] = {
                         "name": "search_menu",
                         "arguments": {
@@ -1324,6 +1341,17 @@ class ChatEngine:
                             self._session_slots.setdefault(session_id, {})["cross_session_duplicate_booking"] = existing_active
                         return None
 
+                # CA3: Khách đã đủ thông tin (tên + SĐT) và nói "bàn nào cũng được" -> tự chọn 1 bàn trống phù hợp và đặt luôn
+                chosen_tid = merged_slots.get("table_id") or ""
+                if is_any_table and not chosen_tid:
+                    try:
+                        avail_any = self.tool_executor.adapter.check_table_availability(req_date, req_time, int(req_party))
+                        any_tables = avail_any.get("available_tables", [])
+                        if any_tables:
+                            chosen_tid = str(any_tables[0].get("table_id") or "")
+                    except Exception:
+                        pass
+
                 decision: Dict[str, Any] = {
                     "name": "create_booking",
                     "arguments": {
@@ -1332,7 +1360,7 @@ class ChatEngine:
                         "date": req_date,
                         "time": req_time,
                         "party_size": int(req_party),
-                        "table_id": merged_slots.get("table_id") or "",
+                        "table_id": chosen_tid,
                         "note": merged_slots.get("note") or "",
                     }
                 }
@@ -1645,8 +1673,15 @@ class ChatEngine:
                         if extra_menu_tool and extra_menu_tool.get("name") == "search_menu":
                             m_args = extra_menu_tool.get("arguments", {})
                             m_res = self.tool_executor.execute("search_menu", m_args)
-                            executed_tools.append({"tool": "search_menu", "args": m_args, "result": m_res})
                             extra_menu_dishes = m_res.get("dishes", [])
+                            msg_l_extra = user_message.lower()
+                            if extra_menu_dishes and any(kw in msg_l_extra for kw in ["rẻ nhất", "re nhat"]):
+                                extra_menu_dishes = [min(extra_menu_dishes, key=lambda d: int(d.get("price", 0)))]
+                                m_res = {**m_res, "dishes": extra_menu_dishes}
+                            elif extra_menu_dishes and any(kw in msg_l_extra for kw in ["đắt nhất", "dat nhat"]):
+                                extra_menu_dishes = [max(extra_menu_dishes, key=lambda d: int(d.get("price", 0)))]
+                                m_res = {**m_res, "dishes": extra_menu_dishes}
+                            executed_tools.append({"tool": "search_menu", "args": m_args, "result": m_res})
                             for d in extra_menu_dishes:
                                 yield {"event": "dish_card", "data": json.dumps(d, ensure_ascii=False)}
 
@@ -2197,6 +2232,11 @@ class ChatEngine:
                             final_text = (
                                 "Dạ hiện tại hệ thống chưa có thông tin về view / khung cảnh cụ thể của từng bàn tại Nhà hàng Phố Cổ ạ. "
                                 "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** hoặc trao đổi với nhân viên khi đến quán để được sắp xếp vị trí phù hợp nhé!"
+                            )
+                        elif unmatched_topic == "seating_feature":
+                            final_text = (
+                                "Dạ hiện tại hệ thống chưa có thông tin chi tiết về các vị trí/tiện ích bàn cụ thể (như bàn gần cửa sổ, góc yên tĩnh hay ghế/bàn trẻ em) tại Nhà hàng Phố Cổ ạ. "
+                                "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận và sắp xếp giúp bạn nhé!"
                             )
                         else:
                             live_reply = self._generate_live_reply(
