@@ -47,3 +47,24 @@
 6. **BH3** — Sai: `"đặt bàn 21/12 lúc 19:00 cho 2 người và hỏi địa chỉ quán"` chỉ kiểm tra bàn trống, bỏ sót địa chỉ quán — Đúng: kiểm tra bàn trống VÀ trả đúng địa chỉ **12 Hàng Bè**.
 7. **BH4** — Sai: `"đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567 và xem thực đơn"` chỉ hiện thực đơn 5 món, bỏ sót ý đặt bàn — Đúng: xử lý đồng thời cả kiểm tra bàn trống/đặt bàn VÀ hiển thị đầy đủ thực đơn 5 món.
 8. **BH5** — Sai: `"hủy bàn 21/12 và đặt bàn 22/12 lúc 19:00 cho 2 người"` chỉ hủy đơn `21/12`, không tạo đơn mới `22/12` — Đúng: hủy đơn `21/12` VÀ tạo đơn mới `22/12 19:00` cho 2 người (DB còn 1 booking `22/12`).
+
+
+---
+
+## Xác minh sau khi sửa 8 bug vòng 10 (Post-fix Verification)
+
+- **Compile (`py_compile`)**: PASS (`services/chat_engine.py`, `tests/eval_golden.py`, `tests/test_chat_and_tools.py`).
+- **Mock `pytest`**: **198 passed, 0 failed** (188 baseline + 8 golden Cases 122–129 + 2 unit tests).
+- **Live eval (`BACKEND_MODE=real`, 129 cases)**: Intent+Slots **128/129 (99.2%)**, Booking **50/50 (100.0%)**, Hallucination **0**, Cleanup failures **0** — **GATE PASSED** (Case 122–129 toàn bộ PASS).
+- **Re-test 8 case FAIL cũ qua widget live (`localhost:3001` → `ai-service:8000` → `backend:8080`)**: **8/8 PASS**, DB cleanup `SELECT COUNT(*) FROM table_reservations WHERE customer_phone = '0901234567'` = **0**.
+
+| Case | Input | Kết quả sau sửa | DB verify |
+| :--- | :--- | :--- | :--- |
+| **BD4** | `"đổi thành 0 người"` | **PASS** — Từ chối rõ (`từ 1 người trở lên`), giữ nguyên đơn 2 người | `2026-12-21 19:00 \| 2 \| CONFIRMED` |
+| **BE2** | `"hủy giúp tôi booking lúc 19:00"` | **PASS** — Gọi `cancel_booking`, xác nhận hủy đơn 19:00 | `2026-12-21 19:00 \| 2 \| CANCELLED` |
+| **BG1** | `"món nào có đậu phộng"` | **PASS** — Trả đúng **Nem Lụi Nướng Sả (55.000 VND)** kèm `dish_card` | N/A |
+| **BG2** | `"món bún chả giá bao nhiêu, có cay không"` | **PASS** — Trả **65.000 VND** + nêu rõ hệ thống chưa có thông tin độ cay | N/A |
+| **BH2** | `"quán có bán mang về không"` | **PASS** — Nêu rõ chưa có thông tin mang về/giao hàng + hotline `0979880454` | N/A |
+| **BH3** | `"đặt bàn 21/12 lúc 19:00 cho 2 người và hỏi địa chỉ quán"` | **PASS** — Trả 4 bàn trống 21/12 19:00 + địa chỉ **12 Hàng Bè, Hoàn Kiếm, Hà Nội** | N/A |
+| **BH4** | `"đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567 và xem thực đơn"` | **PASS** — Trả 4 bàn trống + đủ 5 món ăn (`dish_card`) | N/A |
+| **BH5** | `"hủy bàn 21/12 và đặt bàn 22/12 lúc 19:00 cho 2 người"` | **PASS** — Hủy đơn `21/12` + tạo mới `22/12 19:00` trên Bàn 02 | `21/12 CANCELLED` + `22/12 CONFIRMED` |

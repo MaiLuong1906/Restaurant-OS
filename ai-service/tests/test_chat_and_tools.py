@@ -713,3 +713,42 @@ def test_missing_dish_nutrition_attribute_states_no_info():
     assert "chưa có thông tin" in text.lower()
     assert "calo" in text.lower()
     assert not re.search(r'\b\d{2,4}\s*(?:calo|kcal)\b', text.lower())
+
+
+def test_cancel_intent_recognizes_booking_loanword():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_cancel_intent("hủy giúp tôi booking lúc 19:00") is True
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+        "last_booking_snapshot": {
+            "booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "table_id": "Bàn 02 (Tầng 1 - Sảnh Chính)",
+            "name": "An",
+            "phone": "0901234567",
+        },
+        "last_booking_cancelled": False,
+        "phone": "0901234567",
+    }
+    decision = engine._simulate_tool_decision("hủy giúp tôi booking lúc 19:00", session_id=sid, update_state=False)
+    assert decision is not None
+    assert decision["name"] == "cancel_booking"
+    assert decision["arguments"]["booking_code"] == "6e61a8d6-576f-4d56-9aac-bc1021438ab2"
+
+
+def test_ingredient_inclusion_vs_allergy_exclusion():
+    engine = ChatEngine(force_mock_llm=True)
+    inc = engine._simulate_tool_decision("món nào có đậu phộng", session_id=str(uuid.uuid4()), update_state=False)
+    assert inc is not None
+    assert inc["name"] == "search_menu"
+    assert inc["arguments"]["diet_preference"] is None
+    assert inc.get("include_ingredient") == "đậu phộng"
+
+    exc = engine._simulate_tool_decision("mình dị ứng đậu phộng, quán có món nào an toàn?", session_id=str(uuid.uuid4()), update_state=False)
+    assert exc is not None
+    assert exc["name"] == "search_menu"
+    assert exc["arguments"]["diet_preference"] == "đậu phộng"
+    assert exc.get("include_ingredient") is None

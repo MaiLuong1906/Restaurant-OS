@@ -885,6 +885,92 @@ GOLDEN_QUESTIONS = [
         "expected_tool": "check_table_availability",
         "required_substring": "10:00",
     },
+    {
+        "id": 122,
+        "query": "Đặt bàn 21/12 19:00 2 người → đổi thành 0 người",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "đổi thành 0 người",
+        ],
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "required_substring": "1 người",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 123,
+        "query": "Đặt bàn 21/12 19:00 → hủy giúp tôi booking lúc 19:00",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "hủy giúp tôi booking lúc 19:00",
+        ],
+        "category": "cancel",
+        "expected_tool": "cancel_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 124,
+        "query": "món nào có đậu phộng",
+        "category": "menu",
+        "expected_tool": "search_menu",
+        "required_substring": "Nem Lụi",
+    },
+    {
+        "id": 125,
+        "query": "món bún chả giá bao nhiêu, có cay không",
+        "category": "menu",
+        "expected_tool": "search_menu",
+        "required_substring": "65.000",
+        "required_substring_2": "chưa có thông tin",
+    },
+    {
+        "id": 126,
+        "query": "quán có bán mang về không",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "0979880454",
+        "forbid_substring": "Mình có thể hỗ trợ bạn xem thực đơn",
+    },
+    {
+        "id": 127,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người và hỏi địa chỉ quán",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "required_substring": "12 Hàng Bè",
+    },
+    {
+        "id": 128,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567 và xem thực đơn",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "min_dish_cards": 5,
+    },
+    {
+        "id": 129,
+        "query": "Đặt bàn 21/12 19:00 → hủy bàn 21/12 và đặt bàn 22/12 lúc 19:00 cho 2 người",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "hủy bàn 21/12 và đặt bàn 22/12 lúc 19:00 cho 2 người",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "reschedule_cancels_previous": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "expected_booking_date": "2026-12-22",
+        "cleanup_phone": "0901234567",
+    },
 ]
 
 def cleanup_test_reservations():
@@ -1131,6 +1217,10 @@ def run_live_evaluation(live: bool = True) -> int:
             if case.get("expected_booking_time"):
                 b_cards = [json.loads(e["data"]) for e in events if e["event"] == "booking_card"]
                 if not b_cards or str(b_cards[0].get("time") or "") != str(case["expected_booking_time"]):
+                    intent_ok = False
+            if case.get("expected_booking_date"):
+                b_cards = [json.loads(e["data"]) for e in events if e["event"] == "booking_card"]
+                if not b_cards or str(b_cards[0].get("date") or "") != str(case["expected_booking_date"]):
                     intent_ok = False
             if case.get("forbid_substring"):
                 if case["forbid_substring"].lower() in full_text.lower():
