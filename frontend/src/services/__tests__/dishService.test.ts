@@ -71,16 +71,41 @@ describe('dishService', () => {
   // 1. validateComboItems
   // =========================================================================
   describe('validateComboItems', () => {
-    it('trả về valid: true khi danh sách combo rỗng', () => {
-      expect(dishService.validateComboItems([])).toEqual({ valid: true });
+    it('báo lỗi khi danh sách combo rỗng', () => {
+      const result = dishService.validateComboItems([]);
+      expect(result.valid).toBe(false);
+      expect(result.error).toContain('2 suất');
     });
 
-    it('trả về valid: true khi các món hợp lệ (dishId duy nhất, quantity >= 1)', () => {
+    it('báo lỗi khi tổng số suất thành phần nhỏ hơn 2 (1 món x 1 suất)', () => {
+      const result = dishService.validateComboItems([{ dishId: 'dish-1', quantity: 1 }]);
+      expect(result.valid).toBe(false);
+      expect(result.error).toContain('2 suất');
+    });
+
+    it('trả về valid: true khi có 1 món với số lượng >= 2 (Combo 2 suất cùng món)', () => {
+      const result = dishService.validateComboItems([{ dishId: 'dish-1', quantity: 2 }]);
+      expect(result).toEqual({ valid: true });
+    });
+
+    it('trả về valid: true khi các món hợp lệ (dishId duy nhất, tổng suất >= 2)', () => {
       const result = dishService.validateComboItems([
         { dishId: 'dish-1', quantity: 1 },
         { dishId: 'dish-2', quantity: 2 },
       ]);
       expect(result).toEqual({ valid: true });
+    });
+
+    it('báo lỗi khi combo tự chứa chính nó (trùng selfDishId)', () => {
+      const result = dishService.validateComboItems(
+        [
+          { dishId: 'dish-self', quantity: 1 },
+          { dishId: 'dish-2', quantity: 1 },
+        ],
+        'dish-self'
+      );
+      expect(result.valid).toBe(false);
+      expect(result.error).toContain('chính nó');
     });
 
     it('báo lỗi khi có hai món trùng dishId', () => {
@@ -101,6 +126,13 @@ describe('dishService', () => {
 
     it('báo lỗi khi quantity âm', () => {
       expect(dishService.validateComboItems([{ dishId: 'dish-2', quantity: -3 }]).valid).toBe(false);
+    });
+
+    it('báo lỗi khi quantity là NaN hoặc undefined', () => {
+      expect(dishService.validateComboItems([{ dishId: 'dish-1', quantity: Number.NaN }]).valid).toBe(false);
+      expect(
+        dishService.validateComboItems([{ dishId: 'dish-1', quantity: undefined as unknown as number }]).valid
+      ).toBe(false);
     });
   });
 
