@@ -284,7 +284,7 @@ class AdminPhase2ServiceTest {
         slip.setNetSalary(5_000_000L);
 
         when(payslipRepository.findByMonthOrderByStaffNameAsc("2026-12")).thenReturn(List.of(slip));
-        when(authService.verifyManagerPin(any())).thenReturn(new VerifyManagerPinResponse(
+        when(authService.verifyManagerPin(any(), any())).thenReturn(new VerifyManagerPinResponse(
                 true, approverId, "OWN01", "Chủ quán", "OWNER", 100, "tok", 300));
         when(userRepository.findAllById(any())).thenReturn(List.of());
 

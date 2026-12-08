@@ -3,6 +3,7 @@ package com.restaurantos.service;
 import com.restaurantos.common.dto.auth.VerifyManagerPinRequest;
 import com.restaurantos.common.dto.auth.VerifyManagerPinResponse;
 import com.restaurantos.common.enums.Permission;
+import com.restaurantos.common.http.ClientIpResolver;
 import com.restaurantos.dto.admin.AdminPayrollDtos;
 import com.restaurantos.entity.AdminAuditLogEntity;
 import com.restaurantos.entity.PayslipEntity;
@@ -244,7 +245,7 @@ public class AdminPayrollService {
                 request.managerPin(),
                 Permission.HR_PAYROLL_TIP_POOL_APPROVE.getAuthority(),
                 null
-        ));
+        ), ClientIpResolver.current());
 
         OffsetDateTime now = OffsetDateTime.now();
         for (PayslipEntity p : payslips) {
