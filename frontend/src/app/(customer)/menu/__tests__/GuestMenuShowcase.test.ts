@@ -30,7 +30,7 @@ describe('Guest Menu Showcase v2 (/menu) — Stage, List, Isolation & No Prices'
       price: 85000,
       category: 'APPETIZER',
       subCategory: 'APPETIZER',
-      imageUrl: '/images/dishes/nem-lui-nuong-sa.webp',
+      imageUrl: 'https://dnkgjuyrygvvzrdgvcuu.supabase.co/storage/v1/object/public/restaurant-dishes/nem-lui-nuong-sa.webp',
       isAvailable: true,
     },
     {
@@ -40,7 +40,7 @@ describe('Guest Menu Showcase v2 (/menu) — Stage, List, Isolation & No Prices'
       price: 75000,
       category: 'MAIN',
       subCategory: 'MAIN',
-      imageUrl: '/images/dishes/bun-cha-ha-noi.webp',
+      imageUrl: 'https://dnkgjuyrygvvzrdgvcuu.supabase.co/storage/v1/object/public/restaurant-dishes/bun-cha-ha-noi.webp',
       isAvailable: true,
     },
   ];
@@ -76,7 +76,7 @@ describe('Guest Menu Showcase v2 (/menu) — Stage, List, Isolation & No Prices'
     );
     expect(html).toContain('Nem Lụi Nướng Sả');
     expect(html).toContain('Set 5 xiên nem lụi nướng sả');
-    expect(html).toContain('/images/dishes/nem-lui-nuong-sa.webp');
+    expect(html).toContain('https://dnkgjuyrygvvzrdgvcuu.supabase.co/storage/v1/object/public/restaurant-dishes/nem-lui-nuong-sa.webp');
     expect(html).toContain('aria-live="polite"');
     expect(html).toContain('role="progressbar"');
     expect(html).not.toContain('85.000');
