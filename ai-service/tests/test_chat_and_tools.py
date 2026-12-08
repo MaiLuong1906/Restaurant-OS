@@ -374,3 +374,26 @@ def test_extract_customer_name_keeps_digits_inside_words():
     s3 = engine._extract_slots_from_message("tên An 0901234567")
     assert s3["name"] == "An"
     assert s3["phone"] == "0901234567"
+
+
+def test_extract_party_size_includes_infants_em_be():
+    engine = ChatEngine(force_mock_llm=True)
+
+    assert engine._extract_slots_from_message("đặt bàn 2 người lớn 1 trẻ em 1 em bé")["party_size"] == 4
+    assert engine._extract_slots_from_message("2 nguoi lon 1 tre em 1 em be")["party_size"] == 4
+
+
+def test_extract_phone_with_spaces_or_separators():
+    engine = ChatEngine(force_mock_llm=True)
+
+    slots = engine._extract_slots_from_message("tên Nguyễn Văn A, SĐT 0901 234 567")
+    assert slots["name"] == "Nguyễn Văn A"
+    assert slots["phone"] == "0901234567"
+
+
+def test_extract_phone_with_plus84_prefix():
+    engine = ChatEngine(force_mock_llm=True)
+
+    slots = engine._extract_slots_from_message("tên An, SĐT +84901234567")
+    assert slots["name"] == "An"
+    assert slots["phone"] == "0901234567"

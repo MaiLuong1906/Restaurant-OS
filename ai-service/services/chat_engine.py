@@ -178,14 +178,14 @@ class ChatEngine:
         elif "trưa" in msg or "trua" in msg:
             slots["time"] = "12:00"
 
-        # 4. Party size (cộng người lớn + trẻ em; chỉ tính số có từ chỉ khách/người/trẻ đi sau)
+        # 4. Party size (cộng người lớn + trẻ em + em bé; chỉ tính số có từ chỉ khách/người/trẻ/em bé đi sau)
         adults = sum(
             int(m.group(1))
             for m in re.finditer(r'\b(\d+)\s*(?:người|nguoi|ng\b|khách|khach)', msg)
         )
         children = sum(
             int(m.group(1))
-            for m in re.finditer(r'\b(\d+)\s*(?:trẻ\s*em|tre\s*em|trẻ|tre)\b', msg)
+            for m in re.finditer(r'\b(\d+)\s*(?:trẻ\s*em|tre\s*em|trẻ|tre|em\s*bé|em\s*be)\b', msg)
         )
         total_party = adults + children
         if total_party > 0:
@@ -204,7 +204,10 @@ class ChatEngine:
             slots["area_preference"] = "yên tĩnh"
 
         # 6. Phone & Name
-        phone_match = re.search(r'\b(0\d{8,10})\b', msg)
+        # Chuẩn hóa SĐT: đổi +84 ở đầu số thành 0 và bỏ khoảng trắng/dấu gạch/dấu chấm giữa các chữ số
+        phone_candidate_msg = re.sub(r'(?<!\w)\+84\s*(?=\d)', '0', msg)
+        phone_candidate_msg = re.sub(r'(?<=\d)[\s.\-]+(?=\d)', '', phone_candidate_msg)
+        phone_match = re.search(r'\b(0\d{8,10})\b', phone_candidate_msg)
         if phone_match:
             slots["phone"] = phone_match.group(1)
 
@@ -446,11 +449,20 @@ class ChatEngine:
 
             if executed_tools:
                 tool_context = json.dumps(executed_tools, ensure_ascii=False)
+                has_created_booking = any(
+                    t.get("tool") == "create_booking" and t.get("result", {}).get("status") == "success"
+                    for t in executed_tools
+                )
+                booking_guard = (
+                    ""
+                    if has_created_booking
+                    else " (CHƯA tạo đặt bàn — tuyệt đối KHÔNG xác nhận đặt bàn thành công và KHÔNG tự sinh mã đặt bàn)"
+                )
                 messages.append({
                     "role": "user",
                     "content": (
                         f"Khách hỏi: {user_message}\n"
-                        f"Kết quả hệ thống (BẮT BUỘC chỉ trả lời dựa trên dữ liệu này, "
+                        f"Kết quả hệ thống{booking_guard} (BẮT BUỘC chỉ trả lời dựa trên dữ liệu này, "
                         f"tuyệt đối không bịa thêm bàn, món hay mã voucher ngoài dữ liệu): {tool_context}"
                     ),
                 })
@@ -624,6 +636,15 @@ class ChatEngine:
                     elif has_booking_kw and req_time and (req_time < "10:00" or req_time > "22:30"):
                         final_text = "Dạ nhà hàng Phố Cổ chỉ mở cửa từ 10:00 đến 22:30 hàng ngày ạ. Bạn vui lòng chọn khung giờ trong khoảng 10:00 – 22:30 giúp mình nhé?"
                     elif has_booking_kw and (not session_slots.get("date") or not session_slots.get("time") or not session_slots.get("party_size")):
+                        known_parts = []
+                        if session_slots.get("party_size"):
+                            known_parts.append(f"cho {session_slots['party_size']} người")
+                        if session_slots.get("date"):
+                            known_parts.append(f"ngày {session_slots['date']}")
+                        if session_slots.get("time"):
+                            known_parts.append(f"lúc {session_slots['time']}")
+                        known_ctx = (" " + " ".join(known_parts)) if known_parts else ""
+
                         missing = []
                         if not session_slots.get("date"):
                             missing.append("ngày đặt")
@@ -632,7 +653,7 @@ class ChatEngine:
                         if not session_slots.get("party_size"):
                             missing.append("số lượng khách")
                         missing_str = ", ".join(missing)
-                        final_text = f"Dạ để mình hỗ trợ đặt bàn chính xác, bạn vui lòng cho mình biết thêm {missing_str} được không ạ?"
+                        final_text = f"Dạ để mình hỗ trợ đặt bàn{known_ctx} chính xác, bạn vui lòng cho mình biết thêm {missing_str} được không ạ?"
                     else:
                         live_reply = self._generate_live_reply(
                             full_system, user_message, executed_tools, history=history, session_slots=session_slots

@@ -33,3 +33,30 @@
 - **Bug 3 (Case 7 — Không nhận diện SĐT có khoảng trắng)**: Nhập `"SĐT 0901 234 567"` nhưng AI không trích xuất được SĐT; hành vi đúng là phải chuẩn hóa bỏ khoảng trắng/dấu gạch để nhận ra `0901234567`.
 - **Bug 4 (Case 8 — Không nhận diện SĐT có tiền tố `+84`)**: Nhập `"SĐT +84901234567"` nhưng AI hỏi lại SĐT; hành vi đúng là phải chuẩn hóa `+84` thành `0` để nhận ra `0901234567`.
 - **Ghi nhận thêm theo tiêu chí Case 1, 3, 4, 5**: Case 1 (`"đặt bàn tối nay 7h cho 2 người"`) không hỏi lại ngày mà tự gán `"tối nay"` = `2026-12-08`; Case 3, 4, 5 thiếu slot (`party_size` hoặc `date`/`time`) nên AI hỏi lại thông tin thiếu thay vì gọi `check_table_availability` ngay (và Case 4, 5 không nhắc lại con số `1` / `10` trong câu hỏi lại).
+
+---
+
+## Kiểm Chứng Sau Khi Sửa 4 Bug + §5
+
+- **`py_compile`**: `PY_COMPILE=OK` (`services/chat_engine.py`, `tests/eval_golden.py`, `tests/test_chat_and_tools.py`).
+- **Mock `pytest` (5 file CI)**: **`112 passed, 2 warnings in 70.78s`** (`105` baseline + 4 golden case mới 62–65 + 3 unit test mới).
+- **Eval live 65 câu (`BACKEND_MODE=real`)**:
+  - **Intent & Slots**: **`65/65 (100.0%)`** [Gate >= 90%]
+  - **Booking Resolution**: **`17/17 (100.0%)`** [Gate >= 85%]
+  - **Bịa bàn / voucher**: **`0`** [Gate = 0]
+  - **Cleanup Failures**: **`0`** (đã xóa 8 bản ghi test khỏi Postgres)
+  - **GATE CHUNG**: **`PASSED`** (Case 62, 63, 64, 65 đều **PASS**).
+
+### Re-test 8 Case (1–8) Qua Widget Live (`http://localhost:3001`, 0 leftover booking)
+
+| Case | Hành vi sau khi sửa | Trạng thái |
+| :---: | :--- | :---: |
+| **1** | Gọi `check_table_availability(2026-12-08, 19:00, 2)` (`"tối nay"` = `08/12` đúng) và hỏi chọn bàn + tên + SĐT, không bịa mã. | **PASS** |
+| **2** | Gọi `check_table_availability(2026-12-09, 19:30, 3)` và liệt kê 3 bàn trống + hỏi chọn bàn/tên/SĐT, **không còn bịa đặt bàn thành công hay mã UUID giả**. | **PASS** |
+| **3** | Nhắc lại slot đã biết (`ngày 2026-12-09 lúc 12:00`) và hỏi thêm `số lượng khách`. | **PASS** |
+| **4** | Nhắc lại slot đã biết (`cho 1 người`) và hỏi thêm `ngày đặt, giờ nhận bàn`. | **PASS** |
+| **5** | Nhắc lại slot đã biết (`cho 10 người`) và hỏi thêm `ngày đặt, giờ nhận bàn`. | **PASS** |
+| **6** | Nhắc lại **`cho 4 người`** (cộng đúng `2 người lớn + 1 trẻ em + 1 em bé = 4`) và hỏi thêm `ngày đặt, giờ nhận bàn`. | **PASS** |
+| **7** | Trích xuất `name="Nguyễn Văn A"`, `phone="0901234567"`, gọi `create_booking(..., table_id="")` trả `needs_table_selection` hỏi chọn bàn, **không còn bịa mã**. | **PASS** |
+| **8** | Trích xuất `name="An"`, `phone="0901234567"` từ `+84901234567`, chọn Bàn 01 → tạo booking thật `17be7e49-95a9-46d4-8c91-c4aca3bdcdef` (`CONFIRMED`), hủy qua chat (`CANCELLED`), dọn sạch (`0` dòng test). | **PASS** |
+

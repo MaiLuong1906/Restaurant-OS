@@ -191,6 +191,42 @@ GOLDEN_QUESTIONS = [
         "booking_party_size": 4,
         "cleanup_phone": "0901234567",
     },
+    # 4 bug-hunt regression cases (Bug 1-4)
+    {
+        "id": 62,
+        "query": "đặt bàn 19h30 ngày mai cho 3 người",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "forbid_booking_confirmation": True,
+    },
+    {
+        "id": 63,
+        "query": "đặt bàn 21/12 lúc 19:00, 2 người lớn 1 trẻ em 1 em bé",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+    },
+    {
+        "id": 64,
+        "query": "Đặt bàn ngày 21 tháng 12 lúc 19:00 cho 4 người, tên Nguyễn Văn A, SĐT 0901 234 567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 4,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 65,
+        "query": "Đặt bàn ngày 21 tháng 12 lúc 19:00 cho 4 người, tên An, SĐT +84901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 4,
+        "cleanup_phone": "0901234567",
+    },
 ]
 
 def cleanup_test_reservations():
@@ -352,6 +388,14 @@ def run_live_evaluation(live: bool = True) -> int:
             intent_ok = (actual_tool is None) and ("booking_card" not in event_names) and ("?" in full_text) and ("error" not in event_names)
         else:
             intent_ok = (actual_tool == case["expected_tool"]) and ("error" not in event_names) and ("done" in event_names)
+            if case.get("forbid_booking_confirmation"):
+                lowered_text = full_text.lower()
+                has_fake_confirm = any(
+                    phrase in lowered_text
+                    for phrase in ["đặt bàn thành công", "đã đặt thành công", "đã tạo đặt bàn thành công", "mã đặt bàn"]
+                )
+                if has_fake_confirm:
+                    intent_ok = False
 
         if intent_ok:
             intent_pass += 1
