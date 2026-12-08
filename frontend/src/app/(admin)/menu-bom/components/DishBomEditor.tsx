@@ -116,15 +116,6 @@ export function DishBomEditor({
     );
   }, [latestStockEvent]);
 
-  // Reconnect REST Sync: đồng bộ lại tồn kho mới nhất khi WebSocket kết nối lại sau rớt mạng
-  React.useEffect(() => {
-    if (reconnectSyncTick <= 0) return;
-    dishService
-      .getInventoryItemsForBom()
-      .then((freshInv) => setInventoryItems(freshInv))
-      .catch(() => {});
-  }, [reconnectSyncTick]);
-
   const inventoryMap = React.useMemo(() => {
     const map = new Map<string, InventoryItemStock>();
     for (const item of inventoryItems) {
@@ -158,6 +149,34 @@ export function DishBomEditor({
     }
     return false;
   }, [bomData, rows, autoStockoutLock]);
+
+  // Reconnect REST Sync: đồng bộ lại tồn kho (và BOM nếu người dùng chưa sửa dở) khi WebSocket kết nối lại
+  const hasChangesRef = React.useRef(false);
+  hasChangesRef.current = hasChanges;
+
+  React.useEffect(() => {
+    if (reconnectSyncTick <= 0) return;
+    dishService
+      .getInventoryItemsForBom()
+      .then((freshInv) => setInventoryItems(freshInv))
+      .catch(() => {});
+    if (!hasChangesRef.current) {
+      dishService
+        .getDishBom(dish.id)
+        .then((freshBom) => {
+          setBomData(freshBom);
+          setAutoStockoutLock(freshBom.autoStockoutLock);
+          setRows(
+            freshBom.ingredients.map((ing) => ({
+              inventoryItemId: ing.inventoryItemId,
+              quantityRequired: ing.quantityRequired,
+              wastageRate: ing.wastageRate,
+            }))
+          );
+        })
+        .catch(() => {});
+    }
+  }, [reconnectSyncTick, dish.id]);
 
   const handleAddRow = () => {
     const usedIds = new Set(rows.map((r) => r.inventoryItemId));
@@ -248,7 +267,12 @@ export function DishBomEditor({
   };
 
   const handleSaveThreshold = async (inventoryItemId: string) => {
-    const parsed = Number(thresholdDraft);
+    const trimmed = thresholdDraft.trim();
+    if (!trimmed) {
+      onNotify?.('Ngưỡng tồn kho tối thiểu không được để trống', 'error');
+      return;
+    }
+    const parsed = Number(trimmed);
     if (!Number.isFinite(parsed) || parsed < 0) {
       onNotify?.('Ngưỡng tồn kho tối thiểu phải là số không âm', 'error');
       return;

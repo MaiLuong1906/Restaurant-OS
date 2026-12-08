@@ -388,4 +388,80 @@ describe('dishService', () => {
       expect(res.optionGroups?.[0].items).toHaveLength(2);
     });
   });
+
+  // =========================================================================
+  // 8. BOM Recipe & Inventory Threshold APIs (UC_OWN_03)
+  // =========================================================================
+  describe('BOM Recipe APIs', () => {
+    it('getDishBom gọi GET /admin/dishes/{dishId}/bom', async () => {
+      const mockBom = {
+        dishId: 'dish-pho',
+        dishName: 'Phở Bò',
+        dishPrice: 65000,
+        isAvailable: true,
+        isCombo: false,
+        autoStockoutLock: true,
+        ingredients: [],
+        totalCostVnd: 0,
+        grossProfitVnd: 65000,
+        foodCostPercent: 0,
+        maxAvailableServings: null,
+        hasLowStockWarning: false,
+        updatedAt: null,
+      };
+      mockFetchApi.mockResolvedValueOnce(mockBom);
+
+      const res = await dishService.getDishBom('dish-pho');
+      expect(mockFetchApi).toHaveBeenCalledWith('/admin/dishes/dish-pho/bom', {
+        method: 'GET',
+      });
+      expect(res.dishId).toBe('dish-pho');
+    });
+
+    it('updateDishBom gọi PUT /admin/dishes/{dishId}/bom với đúng payload', async () => {
+      const payload = {
+        autoStockoutLock: true,
+        ingredients: [
+          { inventoryItemId: 'inv-beef', quantityRequired: 0.15, wastageRate: 5 },
+        ],
+      };
+      mockFetchApi.mockResolvedValueOnce({ dishId: 'dish-pho', ...payload });
+
+      await dishService.updateDishBom('dish-pho', payload);
+      expect(mockFetchApi).toHaveBeenCalledWith('/admin/dishes/dish-pho/bom', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    });
+
+    it('updateInventoryThreshold gọi PATCH /admin/inventory/{id}/threshold với đúng payload', async () => {
+      const payload = { minimumThreshold: 2.5 };
+      mockFetchApi.mockResolvedValueOnce({
+        inventoryItemId: 'inv-beef',
+        name: 'Thịt bò',
+        unit: 'kg',
+        currentStock: 5,
+        minimumThreshold: 2.5,
+        stockStatus: 'ok',
+        updatedAt: '2026-12-08T00:00:00Z',
+      });
+
+      const res = await dishService.updateInventoryThreshold('inv-beef', payload);
+      expect(mockFetchApi).toHaveBeenCalledWith('/admin/inventory/inv-beef/threshold', {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      expect(res.minimumThreshold).toBe(2.5);
+    });
+
+    it('getInventoryItemsForBom gọi GET /inventory/items', async () => {
+      mockFetchApi.mockResolvedValueOnce([{ id: 'inv-beef', name: 'Thịt bò' }]);
+
+      const res = await dishService.getInventoryItemsForBom();
+      expect(mockFetchApi).toHaveBeenCalledWith('/inventory/items', {
+        method: 'GET',
+      });
+      expect(res).toHaveLength(1);
+    });
+  });
 });
