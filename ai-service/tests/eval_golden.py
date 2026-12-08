@@ -489,6 +489,70 @@ GOLDEN_QUESTIONS = [
         "required_substring": "0979880454",
         "forbid_ask_code": True,
     },
+    {
+        "id": 93,
+        "query": "đặt bàn 21/12 hoặc 22/12 lúc 19:00 cho 2 người",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "required_substring": "22/12",
+    },
+    {
+        "id": 94,
+        "query": "Đặt bàn 21/12 19:00 2 người → thêm 1 người nữa",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "thêm 1 người nữa",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "reschedule_cancels_previous": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "expected_party_size": 3,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 95,
+        "query": "Phiên 1 đặt 21/12 19:00 → Phiên 2 đặt trùng SĐT 0901234567",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+        ],
+        "separate_sessions": True,
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+        "required_substring": "đặt thêm",
+    },
+    {
+        "id": 96,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, có 1 người dị ứng đậu phộng",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "expected_party_size": 2,
+        "expected_note_substring": "đậu phộng",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 97,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "required_substring": "số điện thoại",
+    },
 ]
 
 def cleanup_test_reservations():
@@ -516,7 +580,9 @@ def test_golden_eval_mock(case):
     session_id = str(uuid.uuid4())
     turns = case.get("turns") or [case["query"]]
     events = []
-    for turn_query in turns:
+    for turn_idx, turn_query in enumerate(turns):
+        if case.get("separate_sessions") and turn_idx > 0:
+            session_id = str(uuid.uuid4())
         events = list(chat_engine.process_chat_stream(session_id, turn_query))
         event_names = [e["event"] for e in events]
         assert "error" not in event_names, f"Query '{turn_query}' resulted in an error event"
@@ -583,6 +649,8 @@ def run_live_evaluation(live: bool = True) -> int:
         elapsed_ms = 0
 
         for turn_idx, turn_query in enumerate(raw_turns):
+            if case.get("separate_sessions") and turn_idx > 0:
+                session_id = str(uuid.uuid4())
             is_last_turn = (turn_idx == len(raw_turns) - 1)
             t0 = time.time()
 
@@ -620,7 +688,7 @@ def run_live_evaluation(live: bool = True) -> int:
         full_text = "\n".join(text_chunks)
 
         # BẮT BUỘC dọn dẹp booking thật tạo ra ở TẤT CẢ các lượt (cancel-by-code với đúng SĐT)
-        if case.get("creates_real_booking") and not case.get("no_append_table_turn1"):
+        if case.get("creates_real_booking"):
             booking_card_events = [evt for evt in all_turn_events if evt.get("event") == "booking_card"]
             if case.get("reschedule_cancels_previous") and len(booking_card_events) > 1:
                 booking_card_events = booking_card_events[-1:]
@@ -701,6 +769,14 @@ def run_live_evaluation(live: bool = True) -> int:
             if case.get("expected_booking_name"):
                 b_cards = [json.loads(e["data"]) for e in events if e["event"] == "booking_card"]
                 if not b_cards or b_cards[0].get("name") != case["expected_booking_name"]:
+                    intent_ok = False
+            if case.get("expected_party_size") is not None:
+                b_cards = [json.loads(e["data"]) for e in events if e["event"] == "booking_card"]
+                if not b_cards or int(b_cards[0].get("party_size") or 0) != int(case["expected_party_size"]):
+                    intent_ok = False
+            if case.get("expected_note_substring"):
+                b_cards = [json.loads(e["data"]) for e in events if e["event"] == "booking_card"]
+                if not b_cards or case["expected_note_substring"].lower() not in str(b_cards[0].get("note") or "").lower():
                     intent_ok = False
             if case.get("expect_contains_created_booking_code"):
                 created_codes = [

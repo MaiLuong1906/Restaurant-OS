@@ -46,3 +46,23 @@
 3. **AH2** — Sai: ở phiên mới, khách đặt trùng SĐT `0901234567` + cùng khung giờ `21/12 19:00` và chọn bàn trống khác (`Bàn 01`), hệ thống tạo trùng lặng lẽ booking thứ 2 (`CONFIRMED`) — Đúng: phát hiện SĐT đã có booking active trong cùng khung giờ (qua kiểm tra BE/AI) và hỏi xác nhận hoặc chặn trùng kèm giải thích rõ.
 4. **AI1** — Sai: câu `"cho 2 người, ..., có 1 người dị ứng đậu phộng"` bị cộng nhầm thành `party_size=3` (làm chọn bàn 2 ghế thất bại) và tham số `note` của `create_booking` không được truyền thông tin dị ứng đậu phộng — Đúng: giữ đúng `party_size=2` (không cộng mệnh đề mô tả *"có 1 người dị ứng..."* vào tổng số khách) và truyền ghi chú dị ứng vào trường `note` của `create_booking`.
 5. **AM2** — Sai: khi khách đã cung cấp ngày/giờ/số người/tên nhưng thiếu SĐT (`"đặt bàn 21/12 lúc 19:00 cho 2 người, tên An"`), AI vẫn gọi `check_table_availability` và chuyển sang liệt kê/hỏi chọn bàn trước khi có SĐT — Đúng: hỏi bổ sung SĐT trước, chưa chuyển sang bước chọn bàn khi chưa có SĐT.
+
+
+---
+
+## Kiểm chứng sau khi sửa 5 bug vòng 6 + mục nhỏ AG3
+
+- **`py_compile`**: PASS (`services/chat_engine.py`, `tools/backend_adapter.py`, `tools/real_backend_adapter.py`, `tests/eval_golden.py`, `tests/test_chat_and_tools.py`).
+- **Mock `pytest`**: **158 passed, 0 failed** (61 unit/integration + 97 golden cases).
+- **Live eval (`BACKEND_MODE=real`, 97 câu)**:
+  - Intent & Slots: **96/97 (99.0%)** — Case 93 (`AF1`), 94 (`AG2`), 95 (`AH2`), 96 (`AI1`), 97 (`AM2`) đều **PASS** (1 case cũ #71 `"quán ở đâu"` tạm rơi về RAG fallback khi cả 5 key Groq cùng cooldown liên tiếp).
+  - Booking resolution: **34/34 (100.0%)** (32 baseline + Case 94 AG2 + Case 96 AI1).
+  - Hallucination: **0** · Cleanup failures: **0** · **GATE PASSED**.
+- **Re-test trực tiếp qua widget live (`localhost:3001` → `ai-service:8000` → `backend:8080`)**:
+  - **AF1** (`"đặt bàn 21/12 hoặc 22/12 lúc 19:00 cho 2 người"`): **PASS** — hỏi khách chọn `21/12` hay `22/12`, không gọi `check_table_availability`.
+  - **AG2** (`"đặt bàn 21/12 lúc 19:00 2 người ..."` → `"thêm 1 người nữa"`): **PASS** — hủy đơn cũ `Bàn 02` (`CANCELLED`) và tạo đơn mới **3 người** tại `Bàn 01` (`CONFIRMED`), DB chỉ còn 1 đơn active, không bịa giờ/bàn.
+  - **AH2** (2 phiên mới, cùng SĐT `0901234567` + `21/12 19:00`): **PASS** — phiên 2 phát hiện đơn active `Bàn 02` trên Postgres và hỏi muốn sửa đơn cũ hay xác nhận **đặt thêm**, không tạo trùng lặng lẽ (DB giữ nguyên 1 đơn).
+  - **AI1** (`"... cho 2 người, tên An, SĐT 0901234567, có 1 người dị ứng đậu phộng"`): **PASS** — DB lưu đúng `guest_count = 2` và `notes = 'có 1 người dị ứng đậu phộng'`.
+  - **AM2** (`"đặt bàn 21/12 lúc 19:00 cho 2 người, tên An"`): **PASS** — chỉ hỏi SĐT trước, không gọi `check_table_availability` và không liệt kê chọn bàn.
+  - **AG3** (`"cho tôi xem lại thông tin đặt bàn"`): **PASS** — trả tóm tắt 6 dòng sạch từ session, không dính đuôi câu hỏi duplicate-guard.
+- **Dọn DB sau test**: `SELECT COUNT(*) FROM table_reservations WHERE customer_phone = '0901234567'` = **0**.

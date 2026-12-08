@@ -4,6 +4,7 @@ import logging
 import uuid
 from typing import Dict, Any, List, Optional
 import httpx
+import psycopg
 from config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -372,3 +373,44 @@ class RealBackendAdapter:
             "discount_vnd": found["discount_vnd"],
             "booking_code": booking_code
         }
+
+    def find_active_booking_by_phone_and_slot(self, phone: str, date: str, time: str) -> Optional[Dict[str, Any]]:
+        """Tra cứu đơn đặt bàn đang hoạt động (PENDING/CONFIRMED) trong khung ±2 giờ cho cùng SĐT trên Postgres."""
+        if not phone or not date or not time:
+            return None
+        settings = get_settings()
+        db_url = settings.database_url or "postgresql://postgres:postgres@localhost:5434/restaurant_os"
+        iso_time = self._convert_to_utc_iso(date, time)
+        try:
+            with psycopg.connect(db_url, connect_timeout=1) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT r.id, r.guest_count, r.reservation_time AT TIME ZONE 'Asia/Ho_Chi_Minh', r.status,
+                               COALESCE(t.table_number, '') AS table_number
+                        FROM table_reservations r
+                        LEFT JOIN restaurant_tables t ON t.id = r.table_id
+                        WHERE r.customer_phone = %s
+                          AND r.status IN ('PENDING', 'CONFIRMED')
+                          AND r.reservation_time BETWEEN (%s::timestamptz - INTERVAL '2 hours') AND (%s::timestamptz + INTERVAL '2 hours')
+                        ORDER BY r.created_at DESC
+                        LIMIT 1;
+                        """,
+                        (phone, iso_time, iso_time),
+                    )
+                    row = cur.fetchone()
+                    if not row:
+                        return None
+                    res_id, guest_count, local_dt, status, table_number = row
+                    return {
+                        "booking_code": str(res_id),
+                        "party_size": int(guest_count),
+                        "date": local_dt.strftime("%Y-%m-%d") if local_dt else date,
+                        "time": local_dt.strftime("%H:%M") if local_dt else time,
+                        "status": str(status),
+                        "table_id": table_number or "Bàn đã đặt",
+                        "phone": phone,
+                    }
+        except Exception as e:
+            logger.debug(f"find_active_booking_by_phone_and_slot skipped: {e}")
+            return None

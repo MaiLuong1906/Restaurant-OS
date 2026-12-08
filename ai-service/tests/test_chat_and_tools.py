@@ -550,3 +550,48 @@ def test_extract_booking_code_from_lookup_message():
     assert "11111111-2222-3333-4444-555555555555" in text
     assert "0979880454" in text
     assert "vui lòng cung cấp **mã đặt bàn**" not in text.lower()
+
+
+def test_add_party_size_delta_triggers_reschedule_to_three():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+        "last_booking_snapshot": {
+            "booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "table_id": "Bàn 02 (Tầng 1 - Sảnh Chính)",
+            "phone": "0901234567",
+        },
+        "last_booking_cancelled": False,
+        "date": "2026-12-21",
+        "time": "19:00",
+        "party_size": 2,
+        "name": "An",
+        "phone": "0901234567",
+        "table_id": "f9807f70-fb48-4e6a-86ad-6d5f5f2fc2d8",
+    }
+
+    decision = engine._simulate_tool_decision("thêm 1 người nữa", session_id=sid, update_state=False)
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["party_size"] == 3
+    assert decision.get("reschedule_cancel_code") == "6e61a8d6-576f-4d56-9aac-bc1021438ab2"
+    assert decision.get("party_size_increased") is True
+
+
+def test_allergy_qualifier_not_counted_and_passed_as_note():
+    engine = ChatEngine(force_mock_llm=True)
+    msg = "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, có 1 người dị ứng đậu phộng"
+    slots = engine._extract_slots_from_message(msg)
+    assert slots.get("party_size") == 2
+    assert "đậu phộng" in (slots.get("note") or "").lower()
+
+    sid = str(uuid.uuid4())
+    decision = engine._simulate_tool_decision(msg, session_id=sid, update_state=False)
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["party_size"] == 2
+    assert "đậu phộng" in (decision["arguments"].get("note") or "").lower()
