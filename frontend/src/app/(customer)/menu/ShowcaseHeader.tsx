@@ -17,18 +17,18 @@ export function ShowcaseHeader() {
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-50 bg-[#F5F2EA]/95 backdrop-blur-md border-b border-[#E9E4DC]">
+    <header className="fixed top-0 left-0 right-0 z-50 bg-[#120b08]/85 backdrop-blur-md border-b border-[#F5F2EA]/10 text-[#F5F2EA]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
         {/* Brand */}
         <Link
           href="/"
-          className="min-h-[48px] px-2 rounded-lg text-xl font-bold tracking-tight text-[#8C1D2C] inline-flex items-center gap-2"
+          className="min-h-[48px] px-2 rounded-lg text-xl font-bold tracking-tight text-[#F5F2EA] inline-flex items-center gap-2"
         >
           <span className="w-2 h-2 rounded-full bg-[#8C1D2C]" />
           Phố Cổ
         </Link>
 
-        {/* Desktop Nav Links (matching homepage) */}
+        {/* Desktop Nav Links */}
         <nav className="hidden md:flex items-center gap-2" aria-label="Điều hướng chính">
           {NAV_LINKS.map((item) => (
             <Link
@@ -37,8 +37,8 @@ export function ShowcaseHeader() {
               aria-current={item.active ? 'page' : undefined}
               className={`min-h-[48px] px-3.5 rounded-lg inline-flex items-center justify-center text-sm font-semibold transition-colors ${
                 item.active
-                  ? 'text-[#8C1D2C] bg-[#E9E4DC]/70'
-                  : 'text-[#141210] hover:bg-[#E9E4DC]/60'
+                  ? 'text-[#F5F2EA] bg-[#8C1D2C]/80'
+                  : 'text-[#F5F2EA]/85 hover:bg-[#F5F2EA]/10 hover:text-[#F5F2EA]'
               }`}
             >
               {item.label}
@@ -48,10 +48,10 @@ export function ShowcaseHeader() {
 
         {/* Right Actions (Desktop): Social Icons + Single CTA "Đặt bàn" */}
         <div className="hidden md:flex items-center gap-3">
-          <SocialIconRow className="gap-0.5" />
+          <SocialIconRow className="gap-0.5 text-[#F5F2EA]" />
           <Link
             href="/#contact"
-            className="inline-flex items-center justify-center min-h-[48px] px-5 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-colors active:scale-[0.98] shadow-xs"
+            className="inline-flex items-center justify-center min-h-[48px] px-5 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-[#F5F2EA] text-sm font-semibold transition-colors active:scale-[0.98] shadow-xs"
           >
             Đặt bàn
           </Link>
@@ -63,7 +63,7 @@ export function ShowcaseHeader() {
           onClick={() => setMobileMenuOpen((prev) => !prev)}
           aria-label={mobileMenuOpen ? 'Đóng menu điều hướng' : 'Mở menu điều hướng'}
           aria-expanded={mobileMenuOpen}
-          className="md:hidden min-h-[48px] min-w-[48px] inline-flex items-center justify-center rounded-lg text-[#141210] hover:bg-[#E9E4DC]/60 transition-colors"
+          className="md:hidden min-h-[48px] min-w-[48px] inline-flex items-center justify-center rounded-lg text-[#F5F2EA] hover:bg-[#F5F2EA]/10 transition-colors"
         >
           {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
         </button>
@@ -71,7 +71,7 @@ export function ShowcaseHeader() {
 
       {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-[#E9E4DC] bg-[#F5F2EA] px-4 py-4 space-y-2 shadow-lg">
+        <div className="md:hidden border-t border-[#F5F2EA]/10 bg-[#120b08] px-4 py-4 space-y-2 shadow-lg">
           <nav className="flex flex-col space-y-1" aria-label="Điều hướng di động">
             {NAV_LINKS.map((item) => (
               <Link
@@ -81,23 +81,23 @@ export function ShowcaseHeader() {
                 aria-current={item.active ? 'page' : undefined}
                 className={`min-h-[48px] px-3 rounded-lg inline-flex items-center text-sm font-semibold transition-colors ${
                   item.active
-                    ? 'text-[#8C1D2C] bg-[#E9E4DC]/70'
-                    : 'text-[#141210] hover:bg-[#E9E4DC]/60'
+                    ? 'text-[#F5F2EA] bg-[#8C1D2C]/80'
+                    : 'text-[#F5F2EA]/85 hover:bg-[#F5F2EA]/10'
                 }`}
               >
                 {item.label}
               </Link>
             ))}
           </nav>
-          <div className="pt-2 border-t border-[#E9E4DC] flex flex-col gap-3">
+          <div className="pt-2 border-t border-[#F5F2EA]/10 flex flex-col gap-3">
             <Link
               href="/#contact"
               onClick={() => setMobileMenuOpen(false)}
-              className="w-full inline-flex items-center justify-center min-h-[48px] px-5 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-colors"
+              className="w-full inline-flex items-center justify-center min-h-[48px] px-5 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-[#F5F2EA] text-sm font-semibold transition-colors"
             >
               Đặt bàn
             </Link>
-            <SocialIconRow />
+            <SocialIconRow className="text-[#F5F2EA]" />
           </div>
         </div>
       )}

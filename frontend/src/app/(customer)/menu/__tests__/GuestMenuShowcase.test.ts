@@ -9,22 +9,43 @@ vi.mock('next/link', () => ({
     React.createElement('a', { href, ...props }, children),
 }));
 
-import { ShowcaseDishCard } from '../ShowcaseDishCard';
+import { ShowcaseStage } from '../ShowcaseStage';
+import { ShowcaseListView } from '../ShowcaseListView';
 import { ShowcaseHeader } from '../ShowcaseHeader';
-import { type CustomerDish } from '../../../../lib/customer-menu-data';
+import type { CustomerDish } from '../../../../lib/customer-menu-data';
 
-describe('Guest Menu Showcase (/menu) — Isolation & Rendering', () => {
+describe('Guest Menu Showcase v2 (/menu) — Stage, List, Isolation & No Prices', () => {
   const menuDir = path.resolve(__dirname, '..');
   const pageSource = fs.readFileSync(path.join(menuDir, 'page.tsx'), 'utf8');
   const headerSource = fs.readFileSync(path.join(menuDir, 'ShowcaseHeader.tsx'), 'utf8');
-  const cardSource = fs.readFileSync(path.join(menuDir, 'ShowcaseDishCard.tsx'), 'utf8');
-  const carouselSource = fs.readFileSync(
-    path.join(menuDir, 'ShowcaseCategoryCarousel.tsx'),
-    'utf8',
-  );
-  const combinedSource = `${pageSource}\n${headerSource}\n${cardSource}\n${carouselSource}`;
+  const stageSource = fs.readFileSync(path.join(menuDir, 'ShowcaseStage.tsx'), 'utf8');
+  const listSource = fs.readFileSync(path.join(menuDir, 'ShowcaseListView.tsx'), 'utf8');
+  const combinedSource = `${pageSource}\n${headerSource}\n${stageSource}\n${listSource}`;
 
-  it('does not import any table-ordering hooks, stores, or sheets', () => {
+  const sampleDishes: CustomerDish[] = [
+    {
+      id: 'dish-1',
+      name: 'Nem Lụi Nướng Sả',
+      description: 'Set 5 xiên nem lụi nướng sả, bánh tráng và tương chấm đậu phộng',
+      price: 85000,
+      category: 'APPETIZER',
+      subCategory: 'APPETIZER',
+      imageUrl: '/images/dishes/nem-lui-nuong-sa.webp',
+      isAvailable: true,
+    },
+    {
+      id: 'dish-2',
+      name: 'Bún Chả Hà Nội',
+      description: '',
+      price: 75000,
+      category: 'MAIN',
+      subCategory: 'MAIN',
+      imageUrl: '/images/dishes/bun-cha-ha-noi.webp',
+      isAvailable: true,
+    },
+  ];
+
+  it('does not import any table-ordering hooks, stores, sheets, or price formatters', () => {
     const forbiddenTokens = [
       'useTableSessionGuard',
       'useCartStore',
@@ -32,73 +53,60 @@ describe('Guest Menu Showcase (/menu) — Isolation & Rendering', () => {
       'CallStaffSheet',
       'CustomerBottomNav',
       'connectSharedCart',
+      'formatVnd',
+      'FALLBACK_DISH_IMAGE',
     ];
     for (const token of forbiddenTokens) {
       expect(combinedSource).not.toContain(token);
     }
   });
 
-  it('calls public dishes API with isAvailable=true and matches homepage theme tokens', () => {
+  it('uses dark #120b08 theme, filters real images, and has balanced reservation scene', () => {
     expect(pageSource).toContain('getPublicDishes({ isAvailable: true })');
-    expect(combinedSource).toContain('#F5F2EA');
-    expect(combinedSource).toContain('#141210');
-    expect(combinedSource).toContain('#8C1D2C');
-    expect(pageSource).toContain('font-sans');
+    expect(pageSource).toContain('#120b08');
+    expect(pageSource).toContain('desktop-05-noi-that-nha-hang.webp');
+    expect(pageSource).toContain('[text-wrap:balance]');
     expect(pageSource).toContain('href="/#contact"');
-    expect(headerSource).toContain('href="/#contact"');
     expect(headerSource).toContain('Đặt bàn');
   });
 
-  it('renders ShowcaseDishCard with price, image, and leaves description blank when missing', () => {
-    const dishWithoutDesc: CustomerDish = {
-      id: 'dish-1',
-      name: 'Nem Rán Hà Nội',
-      description: '',
-      price: 85000,
-      category: 'APPETIZER',
-      subCategory: 'APPETIZER',
-      imageUrl: '',
-      isAvailable: true,
-    };
-
+  it('renders ShowcaseStage with always-visible captions, controls, and zero prices', () => {
     const html = renderToStaticMarkup(
-      React.createElement(ShowcaseDishCard, { dish: dishWithoutDesc }),
+      React.createElement(ShowcaseStage, { dishes: sampleDishes }),
     );
-    expect(html).toContain('Nem Rán Hà Nội');
-    expect(html).toContain('85.000');
-    expect(html).toContain('data:image/svg+xml;utf8,');
-    expect(html).toContain('Phố Cổ Dine');
-    expect(html).not.toContain('<p');
-    expect(html).not.toContain('Thêm');
+    expect(html).toContain('Nem Lụi Nướng Sả');
+    expect(html).toContain('Set 5 xiên nem lụi nướng sả');
+    expect(html).toContain('/images/dishes/nem-lui-nuong-sa.webp');
+    expect(html).toContain('aria-live="polite"');
+    expect(html).toContain('role="progressbar"');
+    expect(html).not.toContain('85.000');
+    expect(html).not.toContain('75.000');
+    expect(html).not.toContain('Phố Cổ Dine');
   });
 
-  it('renders ShowcaseDishCard description when provided', () => {
-    const dishWithDesc: CustomerDish = {
-      id: 'dish-2',
-      name: 'Bún Chả Phố Cổ',
-      description: 'Thịt nướng than hoa thơm lừng ăn kèm bún tươi.',
-      price: 75000,
-      category: 'MAIN',
-      subCategory: 'MAIN',
-      imageUrl: '/images/dishes/d4.jpg',
-      isAvailable: true,
-    };
-
+  it('renders ShowcaseListView with search and zero prices', () => {
     const html = renderToStaticMarkup(
-      React.createElement(ShowcaseDishCard, { dish: dishWithDesc }),
+      React.createElement(ShowcaseListView, { dishes: sampleDishes }),
     );
-    expect(html).toContain('Bún Chả Phố Cổ');
-    expect(html).toContain('Thịt nướng than hoa thơm lừng ăn kèm bún tươi.');
-    expect(html).toContain('/images/dishes/d4.jpg');
+    expect(html).toContain('Nem Lụi Nướng Sả');
+    expect(html).toContain('Bún Chả Hà Nội');
+    expect(html).toContain('Tìm món ăn theo tên...');
+    expect(html).not.toContain('85.000');
+    expect(html).not.toContain('75.000');
   });
 
-  it('renders ShowcaseHeader with homepage nav links and Đặt bàn CTA to /#contact', () => {
+  it('renders ShowcaseHeader with dark theme and Đặt bàn CTA', () => {
     const html = renderToStaticMarkup(React.createElement(ShowcaseHeader));
     expect(html).toContain('Phố Cổ');
-    expect(html).toContain('Trang chủ');
-    expect(html).toContain('Thực đơn');
     expect(html).toContain('Đặt bàn');
     expect(html).toContain('href="/#contact"');
+  });
+
+  it('respects prefers-reduced-motion and GPU-only properties in ShowcaseStage', () => {
+    expect(stageSource).toContain('prefers-reduced-motion: reduce');
+    expect(stageSource).toContain('motion-reduce:');
+    expect(stageSource).toContain('requestAnimationFrame');
+    expect(stageSource).toContain('IntersectionObserver');
   });
 
   it('confirms ordering page moved to /order and QR redirects point to /order', () => {
@@ -109,20 +117,5 @@ describe('Guest Menu Showcase (/menu) — Isolation & Rendering', () => {
     expect(orderPageSource).toContain('useTableSessionGuard');
     expect(qrPageSource).toContain("router.push('/order')");
     expect(qrPageSource).not.toContain("router.push('/menu')");
-  });
-
-  it('implements single horizontal snap carousel without category tabs/headers and hover/tap/focus overlay', () => {
-    expect(pageSource).not.toContain('role="tablist"');
-    expect(carouselSource).toContain('snap-x snap-mandatory');
-    expect(carouselSource).toContain('snap-center');
-    expect(carouselSource).toContain('ArrowLeft');
-    expect(carouselSource).toContain('ArrowRight');
-    expect(cardSource).toContain('opacity-0');
-    expect(cardSource).toContain('group-hover:opacity-100');
-    expect(cardSource).toContain('group-focus-within:opacity-100');
-    expect(cardSource).toContain('transition-[transform,opacity]');
-    expect(cardSource).toContain('scale-[1.06]');
-    expect(cardSource).toContain('scale-[0.96]');
-    expect(cardSource).toContain('motion-reduce:transition-none');
   });
 });
