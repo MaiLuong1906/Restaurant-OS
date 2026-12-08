@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restaurantos.common.dto.auth.VerifyManagerPinRequest;
 import com.restaurantos.common.dto.auth.VerifyManagerPinResponse;
 import com.restaurantos.common.enums.Permission;
+import com.restaurantos.common.http.ClientIpResolver;
 import com.restaurantos.dto.admin.AdminBillDtos;
 import com.restaurantos.entity.AdminAuditLogEntity;
 import com.restaurantos.entity.BillEntity;
@@ -170,7 +171,8 @@ public class AdminBillService {
                         request.managerPin(),
                         Permission.POS_BILL_REFUND_VOID_APPROVE.getAuthority(),
                         null
-                )
+                ),
+                ClientIpResolver.current()
         );
 
         BillEntity bill = billRepository.findByIdForUpdate(billId)
@@ -312,7 +314,8 @@ public class AdminBillService {
                         request.managerPin(),
                         Permission.ORDER_VOID_ITEM_APPROVE.getAuthority(),
                         null
-                )
+                ),
+                ClientIpResolver.current()
         );
 
         OrderItemEntity item = orderItemRepository.findByIdForUpdate(orderItemId)

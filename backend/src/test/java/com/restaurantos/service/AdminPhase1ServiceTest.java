@@ -298,7 +298,7 @@ class AdminPhase1ServiceTest {
                 .build();
 
         when(billRepository.findByVoidIdempotencyKey("key-1")).thenReturn(Optional.empty());
-        when(authService.verifyManagerPin(any())).thenReturn(new VerifyManagerPinResponse(
+        when(authService.verifyManagerPin(any(), any())).thenReturn(new VerifyManagerPinResponse(
                 true, managerId, "MGR01", "Nguyễn Quản Lý", "MANAGER", 20, "tok", 300));
         when(billRepository.findByIdForUpdate(billId)).thenReturn(Optional.of(paidBill));
         when(billRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -370,7 +370,7 @@ class AdminPhase1ServiceTest {
         UUID orderId = UUID.randomUUID();
 
         when(orderItemVoidRepository.findByIdempotencyKey(any())).thenReturn(Optional.empty());
-        when(authService.verifyManagerPin(any())).thenReturn(new VerifyManagerPinResponse(
+        when(authService.verifyManagerPin(any(), any())).thenReturn(new VerifyManagerPinResponse(
                 true, managerId, "MGR01", "Nguyễn Quản Lý", "MANAGER", 20, "tok", 300));
 
         // 1) SERVED item -> 409 Conflict
@@ -493,6 +493,43 @@ class AdminPhase1ServiceTest {
                             .isPresent();
                 }
             }
+        }
+    }
+
+    @Test
+    void voidOrRefundBill_forwardsRealClientIpToManagerPinRateLimiter() {
+        UUID billId = UUID.randomUUID();
+        UUID managerId = UUID.randomUUID();
+        BillEntity bill = BillEntity.builder()
+                .id(billId).orderId(UUID.randomUUID()).billCode("BILL-IP")
+                .subtotal(100_000L).finalAmount(100_000L).status("UNPAID")
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build();
+
+        org.springframework.mock.web.MockHttpServletRequest httpRequest =
+                new org.springframework.mock.web.MockHttpServletRequest();
+        httpRequest.setRemoteAddr("10.1.2.3");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(httpRequest));
+        try {
+            when(billRepository.findByVoidIdempotencyKey("ip-1")).thenReturn(Optional.empty());
+            when(authService.verifyManagerPin(any(), eq("10.1.2.3"))).thenReturn(new VerifyManagerPinResponse(
+                    true, managerId, "MGR01", "Quản lý", "MANAGER", 20, "tok", 300));
+            when(billRepository.findByIdForUpdate(billId)).thenReturn(Optional.of(bill));
+            when(billRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            when(orderRepository.findById(any())).thenReturn(Optional.empty());
+            when(orderRepository.findAllById(any())).thenReturn(List.of());
+            when(orderItemRepository.findByOrderIdInOrderByCreatedAtAsc(any())).thenReturn(List.of());
+            when(paymentRepository.findByBillIdIn(any())).thenReturn(List.of());
+            when(userRepository.findAllById(any())).thenReturn(List.of());
+
+            newAdminBillService().voidOrRefundBill(
+                    billId,
+                    new AdminBillDtos.VoidOrRefundBillRequest("Khách đổi bàn", "1234", 0L, false, "ip-1"),
+                    "ip-1", managerId);
+
+            verify(authService).verifyManagerPin(any(), eq("10.1.2.3"));
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
         }
     }
 
