@@ -51,7 +51,8 @@ public final class AdminPayrollDtos {
             @NotBlank(message = "Tháng kỳ lương (YYYY-MM) không được để trống")
             String month,
             @Min(value = 0, message = "Tổng quỹ Tip không được âm")
-            Long tipPoolVnd
+            Long tipPoolVnd,
+            String idempotencyKey
     ) {}
 
     public record ApprovePayrollRequest(
@@ -59,6 +60,12 @@ public final class AdminPayrollDtos {
             String month,
             @NotBlank(message = "Bắt buộc nhập mã PIN Chủ quán/Quản lý để chốt bảng lương")
             String managerPin,
+            String note
+    ) {}
+
+    public record MarkPayrollPaidRequest(
+            @NotBlank(message = "Tháng kỳ lương (YYYY-MM) không được để trống")
+            String month,
             String note
     ) {}
 }

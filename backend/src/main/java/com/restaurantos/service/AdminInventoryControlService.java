@@ -6,6 +6,7 @@ import com.restaurantos.entity.InventoryItemEntity;
 import com.restaurantos.entity.InventoryTransactionEntity;
 import com.restaurantos.entity.PoReturnNoteEntity;
 import com.restaurantos.entity.PurchaseOrderEntity;
+import com.restaurantos.entity.PurchaseOrderItemEntity;
 import com.restaurantos.entity.RawInventoryAuditEntity;
 import com.restaurantos.entity.SupplierEntity;
 import com.restaurantos.entity.UserEntity;
@@ -13,6 +14,7 @@ import com.restaurantos.repository.AdminAuditLogRepository;
 import com.restaurantos.repository.InventoryItemRepository;
 import com.restaurantos.repository.InventoryTransactionRepository;
 import com.restaurantos.repository.PoReturnNoteRepository;
+import com.restaurantos.repository.PurchaseOrderItemRepository;
 import com.restaurantos.repository.PurchaseOrderRepository;
 import com.restaurantos.repository.RawInventoryAuditRepository;
 import com.restaurantos.repository.SupplierRepository;
@@ -24,6 +26,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
@@ -31,6 +35,7 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -53,6 +58,7 @@ public class AdminInventoryControlService {
     private final InventoryItemRepository inventoryItemRepository;
     private final InventoryTransactionRepository inventoryTransactionRepository;
     private final PurchaseOrderRepository purchaseOrderRepository;
+    private final PurchaseOrderItemRepository purchaseOrderItemRepository;
     private final SupplierRepository supplierRepository;
     private final UserRepository userRepository;
     private final AdminAuditLogRepository auditLogRepository;
@@ -67,7 +73,9 @@ public class AdminInventoryControlService {
 
     /**
      * UC_MGR_08: Kiểm kê kho nguyên liệu thực tế vs lý thuyết BOM.
-     * Nếu |chênh lệch %| > 2% bắt buộc nhập biên bản điều tra nguyên nhân.
+     * - Nếu |chênh lệch %| <= 2%: COMPLETED và cập nhật tồn kho ngay.
+     * - Nếu |chênh lệch %| > 2%: bắt buộc biên bản, gắn cờ FLAGGED (approvedBy = null) và CHƯA điều chỉnh
+     *   current_stock cho tới khi quản lý khác ký duyệt qua approveRawAudit (Separation of Duties).
      */
     @Transactional
     public AdminInventoryControlDtos.RawAuditResponse createRawAudit(
@@ -114,7 +122,7 @@ public class AdminInventoryControlService {
         long costImpact = variance.multiply(BigDecimal.valueOf(costPerUnit)).setScale(0, RoundingMode.HALF_UP).longValue();
 
         Instant now = Instant.now();
-        String auditCode = "AUD-" + String.valueOf(now.toEpochMilli()).substring(5);
+        String auditCode = "AUD-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
 
         RawInventoryAuditEntity saved = rawAuditRepository.save(RawInventoryAuditEntity.builder()
                 .id(UUID.randomUUID())
@@ -128,41 +136,73 @@ public class AdminInventoryControlService {
                 .discrepancyReport(report.isEmpty() ? null : report)
                 .status(abnormal ? "FLAGGED" : "COMPLETED")
                 .auditedBy(auditorId)
-                .approvedBy(auditorId)
+                .approvedBy(abnormal ? null : auditorId)
                 .idempotencyKey(key)
                 .createdAt(now)
                 .build());
 
-        // Cập nhật số dư tồn kho thực tế + ghi sổ cái giao dịch
-        item.setCurrentStock(actual);
-        item.setUpdatedAt(now);
-        inventoryItemRepository.save(item);
-
-        if (variance.compareTo(BigDecimal.ZERO) != 0) {
-            inventoryTransactionRepository.save(InventoryTransactionEntity.builder()
-                    .id(UUID.randomUUID())
-                    .inventoryItemId(item.getId())
-                    .transactionType("STOCK_AUDIT_ADJUSTMENT")
-                    .quantityChange(variance)
-                    .balanceAfter(actual)
-                    .costPrice(costPerUnit)
-                    .referenceId(saved.getId())
-                    .notes("Kiểm kê " + auditCode + (report.isEmpty() ? "" : ": " + report))
-                    .idempotencyKey(key != null ? "TXN-" + key : null)
-                    .performedBy(auditorId)
-                    .createdAt(now)
-                    .build());
+        // Chỉ tự động điều chỉnh số dư sổ cái nếu trong ngưỡng chuẩn <= 2%;
+        // các phiên FLAGGED > 2% chờ phê duyệt từ người khác (approveRawAudit) mới cập nhật tồn kho.
+        if (!abnormal) {
+            applyAuditStockAdjustment(item, saved, actual, variance, costPerUnit, auditorId,
+                    key != null ? "TXN-" + key : null, report, now);
         }
 
-        SimpMessagingTemplate template = messagingTemplateProvider.getIfAvailable();
-        if (template != null) {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("eventType", "INVENTORY_AUDITED");
-            payload.put("inventoryItemId", item.getId());
-            payload.put("currentStock", actual);
-            payload.put("timestamp", now);
-            template.convertAndSend("/topic/inventory/stock", payload);
+        return mapRawAudits(List.of(saved)).get(0);
+    }
+
+    /**
+     * UC_MGR_08: Phê duyệt biên bản kiểm kê lệch >2% (FLAGGED -> COMPLETED) & cập nhật số dư kho.
+     * Chặn tự phê duyệt (Separation of Duties: approverId != auditedBy).
+     */
+    @Transactional
+    public AdminInventoryControlDtos.RawAuditResponse approveRawAudit(UUID auditId, UUID approverId) {
+        if (approverId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Chưa xác định người phê duyệt kiểm kê.");
         }
+        RawInventoryAuditEntity audit = rawAuditRepository.findById(auditId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy phiên kiểm kê: " + auditId));
+
+        if (!"FLAGGED".equalsIgnoreCase(audit.getStatus())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Chỉ có thể phê duyệt phiên kiểm kê đang ở trạng thái FLAGGED (hiện tại: " + audit.getStatus() + ").");
+        }
+        if (Objects.equals(approverId, audit.getAuditedBy())) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Không thể tự phê duyệt phiên kiểm kê vượt ngưỡng 2% do chính bạn lập (Separation of Duties).");
+        }
+
+        InventoryItemEntity item = inventoryItemRepository.findByIdForUpdate(audit.getInventoryItemId())
+                .or(() -> inventoryItemRepository.findById(audit.getInventoryItemId()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nguyên liệu trong kho."));
+
+        Instant now = Instant.now();
+        BigDecimal currentBefore = item.getCurrentStock() != null ? item.getCurrentStock() : BigDecimal.ZERO;
+        BigDecimal actual = audit.getActualQuantity();
+        BigDecimal adjustDelta = actual.subtract(currentBefore).setScale(3, RoundingMode.HALF_UP);
+        long costPerUnit = item.getCostPerUnit() != null ? item.getCostPerUnit() : 0L;
+
+        audit.setStatus("COMPLETED");
+        audit.setApprovedBy(approverId);
+        RawInventoryAuditEntity saved = rawAuditRepository.save(audit);
+
+        applyAuditStockAdjustment(item, saved, actual, adjustDelta, costPerUnit, approverId,
+                "TXN-APPROVE-" + audit.getId(),
+                audit.getDiscrepancyReport() != null ? audit.getDiscrepancyReport() : "",
+                now);
+
+        auditLogRepository.save(AdminAuditLogEntity.builder()
+                .id(UUID.randomUUID())
+                .actionType("INVENTORY_AUDIT_APPROVED")
+                .targetType("RAW_INVENTORY_AUDIT")
+                .targetId(saved.getId())
+                .actorId(audit.getAuditedBy())
+                .approverId(approverId)
+                .reason("Phê duyệt điều chỉnh tồn kho " + saved.getAuditCode() + " (lệch " + saved.getVariancePercent() + "%)")
+                .createdAt(now)
+                .build());
 
         return mapRawAudits(List.of(saved)).get(0);
     }
@@ -178,6 +218,8 @@ public class AdminInventoryControlService {
 
     /**
      * UC_MGR_07 (extend): Lập biên bản trả hàng lỗi/thiếu cân & cấn trừ công nợ Nhà cung cấp.
+     * Kiểm tra trạng thái PO, xác thực nguyên liệu thuộc PO & không vượt số lượng đã nhập/đặt,
+     * trừ tồn kho thực tế (nếu PO đã RECEIVED), ghi sổ cái inventory_transactions và cập nhật suppliers.debt_offset_vnd.
      */
     @Transactional
     public AdminInventoryControlDtos.PoReturnNoteResponse createPoReturnNote(
@@ -198,16 +240,80 @@ public class AdminInventoryControlService {
 
         PurchaseOrderEntity po = purchaseOrderRepository.findById(request.purchaseOrderId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy đơn mua hàng PO."));
-        InventoryItemEntity item = inventoryItemRepository.findById(request.inventoryItemId())
+
+        String poStatus = po.getStatus() != null ? po.getStatus().trim().toUpperCase(Locale.ROOT) : "";
+        if (!"RECEIVED".equals(poStatus) && !"ORDERED".equals(poStatus) && !"PARTIAL".equals(poStatus)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Chỉ có thể lập biên bản trả hàng cho đơn PO ở trạng thái ORDERED/PARTIAL/RECEIVED (hiện tại: " + po.getStatus() + ").");
+        }
+
+        List<PurchaseOrderItemEntity> poItems = purchaseOrderItemRepository.findByPoId(po.getId());
+        PurchaseOrderItemEntity matchedPoItem = poItems.stream()
+                .filter(pi -> Objects.equals(pi.getInventoryItemId(), request.inventoryItemId()))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Nguyên liệu yêu cầu trả hàng không nằm trong danh sách mặt hàng của đơn PO này."));
+
+        BigDecimal maxReturnable = "RECEIVED".equals(poStatus) || "PARTIAL".equals(poStatus)
+                ? (matchedPoItem.getQuantityReceived() != null ? matchedPoItem.getQuantityReceived() : BigDecimal.ZERO)
+                : (matchedPoItem.getQuantityOrdered() != null ? matchedPoItem.getQuantityOrdered() : BigDecimal.ZERO);
+
+        BigDecimal alreadyReturned = poReturnNoteRepository.findByPurchaseOrderIdOrderByCreatedAtDesc(po.getId()).stream()
+                .filter(r -> Objects.equals(r.getInventoryItemId(), request.inventoryItemId()))
+                .map(r -> r.getReturnedQuantity() != null ? r.getReturnedQuantity() : BigDecimal.ZERO)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal remainingReturnable = maxReturnable.subtract(alreadyReturned);
+        if (request.returnedQuantity().compareTo(remainingReturnable) > 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Số lượng trả (" + request.returnedQuantity() + ") vượt quá số lượng tối đa có thể trả còn lại của đơn PO ("
+                            + remainingReturnable.max(BigDecimal.ZERO) + ").");
+        }
+
+        InventoryItemEntity item = inventoryItemRepository.findByIdForUpdate(request.inventoryItemId())
+                .or(() -> inventoryItemRepository.findById(request.inventoryItemId()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nguyên liệu."));
+
+        Instant now = Instant.now();
+        String code = "RTN-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
+
+        // Nếu hàng đã nhập kho (RECEIVED/PARTIAL) -> xuất kho trả NCC & ghi sổ cái inventory_transactions
+        if ("RECEIVED".equals(poStatus) || "PARTIAL".equals(poStatus)) {
+            BigDecimal currentStock = item.getCurrentStock() != null ? item.getCurrentStock() : BigDecimal.ZERO;
+            if (currentStock.compareTo(request.returnedQuantity()) < 0) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Tồn kho hiện tại (" + currentStock + ") không đủ để xuất trả NCC (" + request.returnedQuantity() + ").");
+            }
+            BigDecimal newStock = currentStock.subtract(request.returnedQuantity()).setScale(3, RoundingMode.HALF_UP);
+            item.setCurrentStock(newStock);
+            item.setUpdatedAt(now);
+            inventoryItemRepository.save(item);
+
+            inventoryTransactionRepository.save(InventoryTransactionEntity.builder()
+                    .id(UUID.randomUUID())
+                    .inventoryItemId(item.getId())
+                    .transactionType("PO_RETURN")
+                    .quantityChange(request.returnedQuantity().negate())
+                    .balanceAfter(newStock)
+                    .costPrice(request.unitCostVnd())
+                    .referenceId(po.getId())
+                    .notes("Trả hàng NCC " + code + " (PO " + po.getPoCode() + "): " + request.reason().trim())
+                    .idempotencyKey(key != null ? "TXN-RTN-" + key : null)
+                    .performedBy(actorId)
+                    .createdAt(now)
+                    .build());
+
+            broadcastStockUpdateAfterCommit("PO_RETURNED", item.getId(), newStock, now);
+        }
 
         long debtOffsetVnd = request.returnedQuantity()
                 .multiply(BigDecimal.valueOf(request.unitCostVnd()))
                 .setScale(0, RoundingMode.HALF_UP)
                 .longValue();
-
-        Instant now = Instant.now();
-        String code = "RTN-" + String.valueOf(now.toEpochMilli()).substring(5);
 
         PoReturnNoteEntity saved = poReturnNoteRepository.save(PoReturnNoteEntity.builder()
                 .id(UUID.randomUUID())
@@ -226,6 +332,16 @@ public class AdminInventoryControlService {
                 .createdAt(now)
                 .build());
 
+        // Ghi nhận lũy kế cấn trừ công nợ trực tiếp trên hồ sơ Nhà cung cấp
+        if (po.getSupplierId() != null) {
+            supplierRepository.findById(po.getSupplierId()).ifPresent(supplier -> {
+                long prevOffset = supplier.getDebtOffsetVnd() != null ? supplier.getDebtOffsetVnd() : 0L;
+                supplier.setDebtOffsetVnd(prevOffset + debtOffsetVnd);
+                supplier.setUpdatedAt(now);
+                supplierRepository.save(supplier);
+            });
+        }
+
         auditLogRepository.save(AdminAuditLogEntity.builder()
                 .id(UUID.randomUUID())
                 .actionType("PO_GOODS_RETURNED")
@@ -237,6 +353,60 @@ public class AdminInventoryControlService {
                 .build());
 
         return mapReturnNotes(List.of(saved)).get(0);
+    }
+
+    private void applyAuditStockAdjustment(
+            InventoryItemEntity item,
+            RawInventoryAuditEntity audit,
+            BigDecimal actual,
+            BigDecimal variance,
+            long costPerUnit,
+            UUID performerId,
+            String txnIdempotencyKey,
+            String report,
+            Instant now
+    ) {
+        item.setCurrentStock(actual);
+        item.setUpdatedAt(now);
+        inventoryItemRepository.save(item);
+
+        if (variance.compareTo(BigDecimal.ZERO) != 0) {
+            inventoryTransactionRepository.save(InventoryTransactionEntity.builder()
+                    .id(UUID.randomUUID())
+                    .inventoryItemId(item.getId())
+                    .transactionType("STOCK_AUDIT_ADJUSTMENT")
+                    .quantityChange(variance)
+                    .balanceAfter(actual)
+                    .costPrice(costPerUnit)
+                    .referenceId(audit.getId())
+                    .notes("Kiểm kê " + audit.getAuditCode() + (report.isEmpty() ? "" : ": " + report))
+                    .idempotencyKey(txnIdempotencyKey)
+                    .performedBy(performerId)
+                    .createdAt(now)
+                    .build());
+        }
+
+        broadcastStockUpdateAfterCommit("INVENTORY_AUDITED", item.getId(), actual, now);
+    }
+
+    private void broadcastStockUpdateAfterCommit(String eventType, UUID itemId, BigDecimal currentStock, Instant now) {
+        SimpMessagingTemplate template = messagingTemplateProvider.getIfAvailable();
+        if (template == null) return;
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("eventType", eventType);
+        payload.put("inventoryItemId", itemId);
+        payload.put("currentStock", currentStock);
+        payload.put("timestamp", now);
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    template.convertAndSend("/topic/inventory/stock", payload);
+                }
+            });
+        } else {
+            template.convertAndSend("/topic/inventory/stock", payload);
+        }
     }
 
     private List<AdminInventoryControlDtos.RawAuditResponse> mapRawAudits(List<RawInventoryAuditEntity> list) {

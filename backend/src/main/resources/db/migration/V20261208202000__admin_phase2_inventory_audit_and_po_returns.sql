@@ -7,10 +7,54 @@
 --   2. Audit timestamps dùng TIMESTAMPTZ
 -- ============================================================================
 
--- 1. Mở rộng work_shifts hỗ trợ trạng thái ban hành lịch tuần (UC_MGR_09 / UC_OWN_09)
+-- 1. Mở rộng work_shifts hỗ trợ trạng thái ban hành lịch tuần & ràng buộc duy nhất (user_id, shift_date)
 ALTER TABLE work_shifts
     ADD COLUMN IF NOT EXISTS is_published BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ;
+
+-- Khử trùng lặp work_shifts theo (user_id, shift_date) trước khi tạo UNIQUE constraint
+DELETE FROM work_shifts w1
+USING work_shifts w2
+WHERE w1.user_id = w2.user_id
+  AND w1.shift_date = w2.shift_date
+  AND (w1.updated_at < w2.updated_at OR (w1.updated_at = w2.updated_at AND w1.id < w2.id));
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'uq_work_shifts_user_date'
+    ) THEN
+        ALTER TABLE work_shifts
+            ADD CONSTRAINT uq_work_shifts_user_date UNIQUE (user_id, shift_date);
+    END IF;
+END $$;
+
+-- 1b. Chống trùng bản ghi Quỹ Tip theo kỳ tháng & hỗ trợ idempotencyKey cho generate payroll
+ALTER TABLE payslips
+    ADD COLUMN IF NOT EXISTS generate_idempotency_key VARCHAR(100);
+
+CREATE INDEX IF NOT EXISTS idx_payslips_month_idem
+    ON payslips(month, generate_idempotency_key);
+
+DELETE FROM tip_records t1
+USING tip_records t2
+WHERE t1.staff_id = t2.staff_id
+  AND t1.month_key = t2.month_key
+  AND (t1.created_at < t2.created_at OR (t1.created_at = t2.created_at AND t1.id < t2.id));
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'uq_tip_records_staff_month'
+    ) THEN
+        ALTER TABLE tip_records
+            ADD CONSTRAINT uq_tip_records_staff_month UNIQUE (staff_id, month_key);
+    END IF;
+END $$;
+
+-- 1c. Theo dõi lũy kế cấn trừ công nợ Nhà cung cấp từ biên bản trả hàng PO
+ALTER TABLE suppliers
+    ADD COLUMN IF NOT EXISTS debt_offset_vnd BIGINT NOT NULL DEFAULT 0 CHECK (debt_offset_vnd >= 0);
 
 -- 2. Bảng Kiểm kê kho nguyên liệu định kỳ & Biên bản hao hụt vượt ngưỡng 2% (UC_MGR_08)
 CREATE TABLE IF NOT EXISTS raw_inventory_audits (

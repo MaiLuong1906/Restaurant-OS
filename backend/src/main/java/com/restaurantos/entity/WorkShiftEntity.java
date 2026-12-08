@@ -4,6 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -15,7 +16,10 @@ import java.time.LocalTime;
 import java.util.UUID;
 
 @Entity
-@Table(name = "work_shifts")
+@Table(
+        name = "work_shifts",
+        uniqueConstraints = @UniqueConstraint(name = "uq_work_shifts_user_date", columnNames = {"user_id", "shift_date"})
+)
 @Data
 @Builder
 @NoArgsConstructor

@@ -214,10 +214,15 @@ export const adminHrInventoryService = {
     return fetchApi<AdminPayrollSummaryDto>(`/admin/payroll${qs}`);
   },
 
-  generatePayroll(month: string, tipPoolVnd: number): Promise<AdminPayrollSummaryDto> {
+  generatePayroll(
+    month: string,
+    tipPoolVnd: number,
+    idempotencyKey = generateIdempotencyKey()
+  ): Promise<AdminPayrollSummaryDto> {
     return fetchApi<AdminPayrollSummaryDto>('/admin/payroll/generate', {
       method: 'POST',
-      body: JSON.stringify({ month, tipPoolVnd }),
+      headers: { 'X-Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ month, tipPoolVnd, idempotencyKey }),
     });
   },
 
@@ -229,6 +234,13 @@ export const adminHrInventoryService = {
     return fetchApi<AdminPayrollSummaryDto>('/admin/payroll/approve', {
       method: 'POST',
       body: JSON.stringify({ month, managerPin, note }),
+    });
+  },
+
+  markPayrollPaid(month: string, note?: string): Promise<AdminPayrollSummaryDto> {
+    return fetchApi<AdminPayrollSummaryDto>('/admin/payroll/mark-paid', {
+      method: 'POST',
+      body: JSON.stringify({ month, note }),
     });
   },
 
@@ -249,6 +261,12 @@ export const adminHrInventoryService = {
       method: 'POST',
       headers: { 'X-Idempotency-Key': idempotencyKey },
       body: JSON.stringify({ ...payload, idempotencyKey }),
+    });
+  },
+
+  approveRawAudit(auditId: string): Promise<RawAuditDto> {
+    return fetchApi<RawAuditDto>(`/admin/inventory/audits/${auditId}/approve`, {
+      method: 'PATCH',
     });
   },
 

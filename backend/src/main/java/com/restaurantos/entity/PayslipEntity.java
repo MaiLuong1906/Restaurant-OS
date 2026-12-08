@@ -81,9 +81,26 @@ public class PayslipEntity {
     @Column(name = "paid_at", columnDefinition = "TIMESTAMPTZ")
     private OffsetDateTime paidAt;
 
+    @Column(name = "generate_idempotency_key", length = 100)
+    private String generateIdempotencyKey;
+
     @Column(name = "created_at", nullable = false, columnDefinition = "TIMESTAMPTZ")
     private OffsetDateTime createdAt = OffsetDateTime.now();
 
     @Column(name = "updated_at", nullable = false, columnDefinition = "TIMESTAMPTZ")
     private OffsetDateTime updatedAt = OffsetDateTime.now();
+
+    public PayslipEntity(
+            UUID id, UUID staffId, String staffName, String month, String monthLabel,
+            String status, String paymentStatus, String periodLabel, String paymentDateLabel,
+            String paymentNote, Long baseSalary, Integer workedHours, Long hourlyRate,
+            Long allowance, Long bonus, Long tipAmount, Long deductions, Long bhxhAmount,
+            Long advanceAmount, Long netSalary, OffsetDateTime paidAt,
+            OffsetDateTime createdAt, OffsetDateTime updatedAt
+    ) {
+        this(id, staffId, staffName, month, monthLabel, status, paymentStatus, periodLabel,
+                paymentDateLabel, paymentNote, baseSalary, workedHours, hourlyRate, allowance,
+                bonus, tipAmount, deductions, bhxhAmount, advanceAmount, netSalary, paidAt,
+                null, createdAt, updatedAt);
+    }
 }

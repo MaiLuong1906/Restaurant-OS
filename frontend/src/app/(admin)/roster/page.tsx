@@ -15,6 +15,7 @@ import { formatVND } from '@/lib/utils';
 import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
 import {
   adminHrInventoryService,
+  AiRosterSuggestionDto,
   WeeklyRosterDto,
 } from '@/services/adminHrInventoryService';
 
@@ -49,6 +50,7 @@ export default function AdminRosterPage() {
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [aiPreview, setAiPreview] = React.useState<AiRosterSuggestionDto | null>(null);
   const { toastMsg, showToast } = useAdminToast(3500);
 
   const loadRoster = React.useCallback(async () => {
@@ -88,16 +90,29 @@ export default function AdminRosterPage() {
     }
   };
 
-  const handleAiOptimize = async () => {
+  const handleAiOptimizePreview = async () => {
+    setBusy(true);
+    try {
+      const res = await adminHrInventoryService.suggestAiRoster(weekStart, false);
+      setAiPreview(res);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể tạo gợi ý tối ưu lịch tuần.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmApplyAiRoster = async () => {
     setBusy(true);
     try {
       const res = await adminHrInventoryService.suggestAiRoster(weekStart, true);
+      setAiPreview(null);
       showToast(
-        `AI đã tối ưu ${res.suggestions.length} ca — ước tính tiết kiệm ${formatVND(res.estimatedLaborSavingsVnd)}!`
+        `Đã áp dụng ${res.suggestions.length} ca gợi ý (giữ nguyên ca đã ban hành) — ước tính tiết kiệm ${formatVND(res.estimatedLaborSavingsVnd)}!`
       );
       await loadRoster();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Không thể chạy tối ưu lịch AI.');
+      showToast(err instanceof Error ? err.message : 'Không thể áp dụng lịch gợi ý.');
     } finally {
       setBusy(false);
     }
@@ -172,11 +187,11 @@ export default function AdminRosterPage() {
           <button
             type="button"
             disabled={busy}
-            onClick={() => void handleAiOptimize()}
+            onClick={() => void handleAiOptimizePreview()}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold cursor-pointer"
           >
             <Zap className="h-3.5 w-3.5" />
-            AI Tối Ưu Lịch Tuần
+            Gợi Ý Tối Ưu Lịch Tuần
           </button>
           <button
             type="button"
@@ -386,7 +401,7 @@ export default function AdminRosterPage() {
                     {s.requesterShiftDate} ({s.requesterShiftType}) ⇄ {s.targetShiftDate} ({s.targetShiftType})
                     {s.reason ? ` · ${s.reason}` : ''}
                   </div>
-                  {(s.status === 'PENDING_MANAGER' || s.status === 'PENDING_PEER') && (
+                  {s.status === 'PENDING_MANAGER' ? (
                     <div className="flex justify-end gap-2">
                       <button
                         type="button"
@@ -407,13 +422,78 @@ export default function AdminRosterPage() {
                         Duyệt đổi ca
                       </button>
                     </div>
-                  )}
+                  ) : s.status === 'PENDING_PEER' ? (
+                    <div className="text-[11px] text-amber-700 font-medium text-right">
+                      Đang chờ đồng nghiệp xác nhận trước khi Quản lý duyệt
+                    </div>
+                  ) : null}
                 </div>
               ))}
             </div>
           )}
         </div>
       </div>
+
+      {/* Modal Preview Gợi Ý Lịch Tuần trước khi áp dụng */}
+      {aiPreview && (
+        <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-ops-border rounded-xl shadow-2xl w-full max-w-2xl p-6 space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-ops-border pb-3">
+              <div>
+                <h3 className="font-bold text-ops-ink">Xem Trước Gợi Ý Phân Ca Tuần ({aiPreview.weekStart})</h3>
+                <p className="text-xs text-ops-muted mt-0.5">{aiPreview.strategySummary}</p>
+              </div>
+              <button type="button" onClick={() => setAiPreview(null)} className="text-ops-muted cursor-pointer">
+                <XCircle className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-lg text-xs text-indigo-900 flex items-center justify-between">
+              <span>Tổng số ca dự kiến bổ sung/điều chỉnh (không ghi đè ca đã ban hành):</span>
+              <strong className="font-mono">
+                {aiPreview.suggestions.length} ca · Tiết kiệm dự kiến {formatVND(aiPreview.estimatedLaborSavingsVnd)}
+              </strong>
+            </div>
+            <div className="max-h-64 overflow-y-auto border border-ops-border rounded-lg divide-y divide-ops-border text-xs">
+              {aiPreview.suggestions.length === 0 ? (
+                <div className="p-4 text-center text-ops-muted">
+                  Không có ca nháp nào cần bổ sung cho tuần này (các ca tương lai đã được ban hành hoặc đã nghỉ phép).
+                </div>
+              ) : (
+                aiPreview.suggestions.map((sg, idx) => (
+                  <div key={`${sg.userId}-${sg.shiftDate}-${idx}`} className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div>
+                      <span className="font-semibold text-ops-ink">{sg.fullName}</span>
+                      <span className="text-ops-muted ml-1.5">({sg.roleCode})</span>
+                    </div>
+                    <div className="font-mono text-ops-ink">
+                      {sg.shiftDate} · <strong className="text-indigo-700">{sg.shiftType}</strong>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAiPreview(null)}
+                className="px-4 py-2 border border-ops-border rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                Đóng
+              </button>
+              {aiPreview.suggestions.length > 0 && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleConfirmApplyAiRoster()}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+                >
+                  {busy ? 'Đang áp dụng...' : `Xác Nhận Áp Dụng ${aiPreview.suggestions.length} Ca`}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <AdminToast message={toastMsg} />
     </div>

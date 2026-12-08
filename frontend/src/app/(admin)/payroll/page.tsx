@@ -75,7 +75,7 @@ export default function AdminPayrollPage() {
       setPayroll(data);
       setShowPinModal(false);
       setManagerPin('');
-      showToast(`Đã chốt & phát hành phiếu lương tháng ${month} tới Cổng nhân viên!`);
+      showToast(`Đã chốt & phát hành phiếu lương tháng ${month} (FINAL — chờ xác nhận chi trả)!`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Xác thực PIN hoặc chốt bảng lương thất bại.');
     } finally {
@@ -83,7 +83,22 @@ export default function AdminPayrollPage() {
     }
   };
 
+  const handleMarkPaid = async () => {
+    setBusy(true);
+    try {
+      const data = await adminHrInventoryService.markPayrollPaid(month, 'Đã hoàn tất chi trả lương & quỹ Tip');
+      setPayroll(data);
+      showToast(`Đã xác nhận chi trả bảng lương & quỹ Tip tháng ${month}!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể xác nhận chi trả bảng lương.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const entries = payroll?.entries ?? [];
+  const hasUnpaidFinalEntries =
+    Boolean(payroll?.isLocked) && entries.some((e) => e.paymentStatus !== 'PAID');
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
@@ -132,6 +147,17 @@ export default function AdminPayrollPage() {
                 </button>
               )}
             </>
+          )}
+          {hasUnpaidFinalEntries && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleMarkPaid()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Xác Nhận Đã Chi Trả
+            </button>
           )}
         </div>
       </div>
@@ -229,7 +255,11 @@ export default function AdminPayrollPage() {
                       }`}
                     >
                       {e.status === 'FINAL' && <CheckCircle2 className="h-3 w-3" />}
-                      {e.status === 'FINAL' ? 'Đã chốt' : 'Dự tính'}
+                      {e.status === 'FINAL'
+                        ? e.paymentStatus === 'PAID'
+                          ? 'Đã chốt · Đã chi trả'
+                          : 'Đã chốt · Chờ chi trả'
+                        : 'Dự tính'}
                     </span>
                   </td>
                 </tr>

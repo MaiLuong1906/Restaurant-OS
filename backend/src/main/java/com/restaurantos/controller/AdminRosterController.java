@@ -48,10 +48,11 @@ public class AdminRosterController {
     @PreAuthorize("hasAuthority('HR:ROSTER_SHIFT:CREATE_APPROVE')")
     @Operation(summary = "Gán hoặc cập nhật ca làm việc của nhân sự trong tuần")
     public ResponseEntity<ApiResponse<AdminRosterDtos.WorkShiftCellDto>> upsertWorkShift(
-            @Valid @RequestBody AdminRosterDtos.UpsertWorkShiftRequest request
+            @Valid @RequestBody AdminRosterDtos.UpsertWorkShiftRequest request,
+            @AuthenticationPrincipal UserEntity currentUser
     ) {
         return ResponseEntity.ok(ApiResponse.success(
-                adminRosterService.upsertWorkShift(request),
+                adminRosterService.upsertWorkShift(request, currentUser != null ? currentUser.getId() : null),
                 "Cập nhật ca làm việc thành công"));
     }
 

@@ -113,7 +113,7 @@ export default function AdminInventoryAuditsPage() {
     }
     setSubmitting(true);
     try {
-      await adminHrInventoryService.createRawAudit(
+      const created = await adminHrInventoryService.createRawAudit(
         {
           inventoryItemId: auditItemId,
           actualQuantity: actual,
@@ -123,10 +123,27 @@ export default function AdminInventoryAuditsPage() {
       );
       setAuditModalOpen(false);
       setDiscrepancyReport('');
-      showToast('Đã ghi nhận kiểm kê kho & điều chỉnh số dư sổ cái!');
+      showToast(
+        created.status === 'FLAGGED'
+          ? 'Phiên kiểm kê lệch >2% đã gắn cờ FLAGGED — chờ quản lý khác phê duyệt trước khi điều chỉnh kho!'
+          : 'Đã ghi nhận kiểm kê kho & điều chỉnh số dư sổ cái!'
+      );
       void loadAll();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể lưu phiên kiểm kê.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleApproveAudit = async (auditId: string) => {
+    setSubmitting(true);
+    try {
+      await adminHrInventoryService.approveRawAudit(auditId);
+      showToast('Đã phê duyệt biên bản kiểm kê & cập nhật tồn kho thực tế!');
+      void loadAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể phê duyệt phiên kiểm kê.');
     } finally {
       setSubmitting(false);
     }
@@ -294,15 +311,27 @@ export default function AdminInventoryAuditsPage() {
                     </td>
                     <td className="py-3 px-3 text-right font-mono">{formatVND(a.costImpactVnd)}</td>
                     <td className="py-3 px-3">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                          a.status === 'FLAGGED'
-                            ? 'bg-rose-50 text-rose-800 border-rose-200'
-                            : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        }`}
-                      >
-                        {a.status === 'FLAGGED' ? 'VƯỢT NGƯỠNG >2%' : 'ĐẠT CHUẨN'}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            a.status === 'FLAGGED'
+                              ? 'bg-rose-50 text-rose-800 border-rose-200'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          }`}
+                        >
+                          {a.status === 'FLAGGED' ? 'CHỜ DUYỆT (>2%)' : 'ĐÃ HOÀN TẤT'}
+                        </span>
+                        {a.status === 'FLAGGED' && (
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => void handleApproveAudit(a.id)}
+                            className="px-2 py-0.5 bg-ops-brand hover:bg-ops-brand-dark text-white rounded text-[10px] font-bold cursor-pointer"
+                          >
+                            Duyệt &amp; Điều Chỉnh Kho
+                          </button>
+                        )}
+                      </div>
                       {a.discrepancyReport && (
                         <div className="text-[11px] text-ops-muted mt-1">{a.discrepancyReport}</div>
                       )}

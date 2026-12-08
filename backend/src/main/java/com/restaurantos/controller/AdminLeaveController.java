@@ -12,6 +12,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -25,7 +26,7 @@ public class AdminLeaveController {
     @GetMapping
     @PreAuthorize("hasAuthority('HR:ROSTER_SHIFT:CREATE_APPROVE')")
     @Operation(summary = "Lấy danh sách tất cả đơn xin nghỉ phép của chi nhánh (lọc tùy chọn theo trạng thái)")
-    public ResponseEntity<ApiResponse<java.util.List<LeaveRequestDto>>> listAllLeaves(
+    public ResponseEntity<ApiResponse<List<LeaveRequestDto>>> listAllLeaves(
             @RequestParam(required = false) String status) {
         return ResponseEntity.ok(ApiResponse.success(
                 staffLeaveService.listAllLeaveRequests(status),

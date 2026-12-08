@@ -13,6 +13,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -51,6 +53,18 @@ public class AdminInventoryControlController {
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(
                 inventoryControlService.createRawAudit(request, idempotencyKey, currentUser != null ? currentUser.getId() : null),
                 "Đã ghi nhận kiểm kê kho thành công"));
+    }
+
+    @PatchMapping("/audits/{auditId}/approve")
+    @PreAuthorize("hasAuthority('INVENTORY:STOCK_AUDIT:APPROVE')")
+    @Operation(summary = "Phê duyệt biên bản kiểm kê lệch >2% (FLAGGED -> COMPLETED) và cập nhật số dư tồn kho")
+    public ResponseEntity<ApiResponse<AdminInventoryControlDtos.RawAuditResponse>> approveAudit(
+            @PathVariable UUID auditId,
+            @AuthenticationPrincipal UserEntity currentUser
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                inventoryControlService.approveRawAudit(auditId, currentUser != null ? currentUser.getId() : null),
+                "Đã phê duyệt biên bản kiểm kê & điều chỉnh tồn kho"));
     }
 
     @GetMapping("/po-returns")

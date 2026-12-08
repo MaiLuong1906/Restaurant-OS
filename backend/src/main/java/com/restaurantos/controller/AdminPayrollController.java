@@ -14,6 +14,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -41,22 +42,36 @@ public class AdminPayrollController {
     @PreAuthorize("hasAuthority('HR:PAYROLL_TIP_POOL:APPROVE')")
     @Operation(summary = "Tự động tính bảng lương và chia quỹ Tip theo giờ công")
     public ResponseEntity<ApiResponse<AdminPayrollDtos.AdminPayrollSummaryResponse>> generatePayroll(
-            @Valid @RequestBody AdminPayrollDtos.GeneratePayrollRequest request
+            @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody AdminPayrollDtos.GeneratePayrollRequest request,
+            @AuthenticationPrincipal UserEntity currentUser
     ) {
         return ResponseEntity.ok(ApiResponse.success(
-                adminPayrollService.generatePayroll(request),
+                adminPayrollService.generatePayroll(request, idempotencyKey, currentUser != null ? currentUser.getId() : null),
                 "Đã tính bảng lương & phân bổ quỹ Tip thành công"));
     }
 
     @PostMapping("/approve")
     @PreAuthorize("hasAuthority('HR:PAYROLL_TIP_POOL:APPROVE')")
-    @Operation(summary = "Chốt & phê duyệt phát hành bảng lương (yêu cầu mã PIN)")
+    @Operation(summary = "Chốt & phê duyệt phát hành bảng lương (yêu cầu mã PIN, chưa đánh dấu đã chi trả)")
     public ResponseEntity<ApiResponse<AdminPayrollDtos.AdminPayrollSummaryResponse>> approvePayroll(
             @Valid @RequestBody AdminPayrollDtos.ApprovePayrollRequest request,
             @AuthenticationPrincipal UserEntity currentUser
     ) {
         return ResponseEntity.ok(ApiResponse.success(
                 adminPayrollService.approveAndLockPayroll(request, currentUser != null ? currentUser.getId() : null),
-                "Đã chốt & phát hành phiếu lương tới cổng nhân viên"));
+                "Đã chốt & phát hành phiếu lương (FINAL) tới cổng nhân viên"));
+    }
+
+    @PostMapping("/mark-paid")
+    @PreAuthorize("hasAuthority('HR:PAYROLL_TIP_POOL:APPROVE')")
+    @Operation(summary = "Xác nhận đã giải ngân/chi trả tiền lương & quỹ Tip cho kỳ lương đã chốt (FINAL)")
+    public ResponseEntity<ApiResponse<AdminPayrollDtos.AdminPayrollSummaryResponse>> markPayrollPaid(
+            @Valid @RequestBody AdminPayrollDtos.MarkPayrollPaidRequest request,
+            @AuthenticationPrincipal UserEntity currentUser
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                adminPayrollService.markPayrollPaid(request, currentUser != null ? currentUser.getId() : null),
+                "Đã xác nhận chi trả bảng lương & quỹ Tip thành công"));
     }
 }
