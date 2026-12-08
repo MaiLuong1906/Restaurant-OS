@@ -163,7 +163,7 @@ export const dishService = {
         };
       }
       seen.add(item.dishId);
-      if (!Number.isFinite(item.quantity) || item.quantity <= 0) {
+      if (!Number.isInteger(item.quantity) || item.quantity <= 0) {
         return { valid: false, error: 'Số lượng mỗi món thành phần trong combo phải >= 1' };
       }
       totalQuantity += item.quantity;

@@ -739,9 +739,10 @@ class DishServiceTest {
 
         DishResponseDto result = dishService.updateDish(comboId, request);
 
-        verify(dishComboRepository, times(1)).deleteByComboDishId(comboId);
-        verify(dishComboRepository, times(1)).flush();
-        verify(dishComboRepository, times(1)).saveAll(any());
+        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(dishComboRepository);
+        inOrder.verify(dishComboRepository, times(1)).deleteByComboDishId(comboId);
+        inOrder.verify(dishComboRepository, times(1)).flush();
+        inOrder.verify(dishComboRepository, times(1)).saveAll(any());
         assertThat(result.comboItems()).hasSize(2);
     }
 
