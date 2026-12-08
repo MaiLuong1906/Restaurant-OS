@@ -127,6 +127,60 @@ class ChatEngine:
             return None
         return token_upper
 
+    def _is_forgot_booking_code_intent(self, msg: str) -> bool:
+        phrases = [
+            "quên mã", "quen ma", "mất mã", "mat ma",
+            "lấy lại mã", "lay lai ma", "không nhớ mã", "khong nho ma",
+        ]
+        return any(p in msg for p in phrases)
+
+    def _is_food_order_intent(self, msg: str) -> bool:
+        if any(kw in msg for kw in ["đặt bàn", "dat ban", "giữ bàn", "giu ban", "book a table", "book table"]):
+            return False
+        if any(q in msg for q in ["gì", "gi", "nào", "nao", "không", "khong", "?"]):
+            return False
+        return bool(re.search(
+            r'\b(?:đặt|dat|order)\s+(?:món|mon|phở|pho|bún|bun|nem|lẩu|lau|trà|tra|cà phê|ca phe|đồ ăn|do an)\b',
+            msg,
+        ))
+
+    def _resolve_table_id_by_name(self, message: str, available_tables: List[Dict[str, Any]]) -> Optional[str]:
+        """Đối chiếu tên bàn (vd 'Bàn 01', 'bàn 1') với danh sách bàn trống để lấy đúng table_id."""
+        if not available_tables:
+            return None
+        msg_norm = re.sub(r'\s+', ' ', unicodedata.normalize("NFC", message).lower()).strip()
+        num_match = re.search(r'\b(?:bàn|ban)\s*0*(\d{1,2})\b', msg_norm)
+        if not num_match:
+            return None
+        target_num = str(int(num_match.group(1)))
+        for t in available_tables:
+            t_name = re.sub(r'\s+', ' ', unicodedata.normalize("NFC", str(t.get("name", ""))).lower())
+            t_match = re.search(r'\b(?:bàn|ban)\s*0*(\d{1,2})\b', t_name)
+            if t_match and str(int(t_match.group(1))) == target_num:
+                return str(t.get("table_id") or "")
+        return None
+
+    def _validate_and_format_date(
+        self,
+        year: int,
+        month: int,
+        day: int,
+        has_explicit_year: bool,
+        raw_label: str,
+        today: datetime.date,
+    ) -> tuple[Optional[str], Optional[str]]:
+        """Kiểm tra ngày hợp lệ theo lịch; nếu DD/MM không kèm năm đã qua thì lăn sang năm sau."""
+        try:
+            d_obj = datetime.date(year, month, day)
+        except ValueError:
+            return None, raw_label
+        if not has_explicit_year and d_obj < today:
+            try:
+                d_obj = datetime.date(year + 1, month, day)
+            except ValueError:
+                return None, raw_label
+        return d_obj.strftime("%Y-%m-%d"), None
+
     def _is_complaint_intent(self, msg: str) -> bool:
         complaint_phrases = [
             "không hài lòng", "khong hai long", "phàn nàn", "phan nan",
@@ -156,7 +210,7 @@ class ChatEngine:
             if uuid_match:
                 slots["table_id"] = uuid_match.group(1)
 
-        # 2. Date (YYYY-MM-DD, DD/MM/YYYY, ngày DD/MM, hôm nay/tối nay, ngày mai, cuối tuần)
+        # 2. Date (YYYY-MM-DD, DD/MM/YYYY, ngày DD/MM, hôm nay/tối nay, ngày mai, thứ trong tuần)
         iso_date = re.search(r'\b(20\d{2})-(\d{1,2})-(\d{1,2})\b', msg)
         dmy_date = re.search(r'\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b', msg)
         dm_explicit = re.search(r'(?:ngày|ngay)\s*(\d{1,2})[/-](\d{1,2})(?:[/-](20\d{2}))?\b', msg)
@@ -168,26 +222,43 @@ class ChatEngine:
 
         if iso_date:
             y, m, d = int(iso_date.group(1)), int(iso_date.group(2)), int(iso_date.group(3))
-            if 1 <= m <= 12 and 1 <= d <= 31:
-                slots["date"] = f"{y:04d}-{m:02d}-{d:02d}"
+            valid_d, inv_d = self._validate_and_format_date(y, m, d, True, iso_date.group(0), today)
+            if valid_d:
+                slots["date"] = valid_d
+            elif inv_d:
+                slots["invalid_date"] = inv_d
         elif dmy_date:
             d, m, y = int(dmy_date.group(1)), int(dmy_date.group(2)), int(dmy_date.group(3))
-            if 1 <= m <= 12 and 1 <= d <= 31:
-                slots["date"] = f"{y:04d}-{m:02d}-{d:02d}"
+            valid_d, inv_d = self._validate_and_format_date(y, m, d, True, dmy_date.group(0), today)
+            if valid_d:
+                slots["date"] = valid_d
+            elif inv_d:
+                slots["invalid_date"] = inv_d
         elif dm_explicit:
             d, m = int(dm_explicit.group(1)), int(dm_explicit.group(2))
-            y = int(dm_explicit.group(3)) if dm_explicit.group(3) else today.year
-            if 1 <= m <= 12 and 1 <= d <= 31:
-                slots["date"] = f"{y:04d}-{m:02d}-{d:02d}"
+            has_y = bool(dm_explicit.group(3))
+            y = int(dm_explicit.group(3)) if has_y else today.year
+            valid_d, inv_d = self._validate_and_format_date(y, m, d, has_y, f"{d}/{m}", today)
+            if valid_d:
+                slots["date"] = valid_d
+            elif inv_d:
+                slots["invalid_date"] = inv_d
         elif dm_slash and dm_slash.group(0) != "24/7":
             d, m = int(dm_slash.group(1)), int(dm_slash.group(2))
-            if 1 <= m <= 12 and 1 <= d <= 31:
-                slots["date"] = f"{today.year:04d}-{m:02d}-{d:02d}"
+            valid_d, inv_d = self._validate_and_format_date(today.year, m, d, False, dm_slash.group(0), today)
+            if valid_d:
+                slots["date"] = valid_d
+            elif inv_d:
+                slots["invalid_date"] = inv_d
         elif dm_text:
             d, m = int(dm_text.group(1)), int(dm_text.group(2))
-            y = int(dm_text.group(3)) if dm_text.group(3) else today.year
-            if 1 <= m <= 12 and 1 <= d <= 31:
-                slots["date"] = f"{y:04d}-{m:02d}-{d:02d}"
+            has_y = bool(dm_text.group(3))
+            y = int(dm_text.group(3)) if has_y else today.year
+            valid_d, inv_d = self._validate_and_format_date(y, m, d, has_y, f"{d}/{m}", today)
+            if valid_d:
+                slots["date"] = valid_d
+            elif inv_d:
+                slots["invalid_date"] = inv_d
         elif any(kw in msg for kw in ["ngày kia", "ngay kia"]) or re.search(r'\b(?:mốt|mot)\b', msg):
             slots["date"] = (today + datetime.timedelta(days=2)).strftime("%Y-%m-%d")
         elif any(kw in msg for kw in ["ngày mai", "ngay mai", "tối mai", "toi mai", "trưa mai", "trua mai", "sáng mai", "sang mai", "tomorrow"]) or re.search(r'\bmai\b', msg):
@@ -196,11 +267,28 @@ class ChatEngine:
             slots["date"] = (today - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
         elif any(kw in msg for kw in ["hôm nay", "hom nay", "tối nay", "toi nay", "trưa nay", "trua nay", "chiều nay", "chieu nay", "today", "tonight"]):
             slots["date"] = today.strftime("%Y-%m-%d")
-        elif any(kw in msg for kw in ["thứ 7", "thu 7", "thứ bảy", "thu bay", "chủ nhật", "chu nhat"]):
-            days_ahead = (5 - today.weekday()) % 7
-            if "chủ nhật" in msg or "chu nhat" in msg:
-                days_ahead = (6 - today.weekday()) % 7
-            slots["date"] = (today + datetime.timedelta(days=days_ahead)).strftime("%Y-%m-%d")
+        else:
+            weekday_patterns = [
+                (["thứ 2", "thu 2", "thứ hai", "thu hai"], 0),
+                (["thứ 3", "thu 3", "thứ ba", "thu ba"], 1),
+                (["thứ 4", "thu 4", "thứ tư", "thu tu"], 2),
+                (["thứ 5", "thu 5", "thứ năm", "thu nam"], 3),
+                (["thứ 6", "thu 6", "thứ sáu", "thu sau"], 4),
+                (["thứ 7", "thu 7", "thứ bảy", "thu bay"], 5),
+                (["chủ nhật", "chu nhat"], 6),
+            ]
+            target_wd = None
+            for kws, wd in weekday_patterns:
+                if any(kw in msg for kw in kws):
+                    target_wd = wd
+                    break
+            if target_wd is not None:
+                if "tuần sau" in msg or "tuan sau" in msg:
+                    days_to_next_monday = 7 - today.weekday()
+                    slots["date"] = (today + datetime.timedelta(days=days_to_next_monday + target_wd)).strftime("%Y-%m-%d")
+                else:
+                    days_ahead = (target_wd - today.weekday()) % 7
+                    slots["date"] = (today + datetime.timedelta(days=days_ahead)).strftime("%Y-%m-%d")
 
         # 3. Time (vd: 19h, 7h tối, 18h30, 19:00, 7pm, 7:30 pm, trưa)
         time_match = re.search(r'\b(\d{1,2})\s*(?:h|giờ|gio)(?:\s*(\d{1,2}))?\b', msg)
@@ -285,31 +373,37 @@ class ChatEngine:
             slots["area_preference"] = "yên tĩnh"
 
         # 6. Phone & Name
-        # Chuẩn hóa SĐT: đổi +84 hoặc 84 ở đầu số thành 0 và bỏ khoảng trắng/dấu gạch/dấu chấm giữa các chữ số
-        phone_candidate_msg = re.sub(r'(?<!\w)\+84\s*(?=\d)', '0', msg)
+        # Chuẩn hóa SĐT: đổi +84, 0084 hoặc 84 ở đầu số thành 0 và bỏ khoảng trắng/dấu gạch/dấu chấm giữa các chữ số
+        phone_candidate_msg = re.sub(r'(?<!\w)(?:\+84|0084)\s*(?=\d)', '0', msg)
         phone_candidate_msg = re.sub(r'(?<=\d)[\s.\-]+(?=\d)', '', phone_candidate_msg)
-        phone_candidate_msg = re.sub(r'\b84(\d{9})\b', r'0\1', phone_candidate_msg)
+        phone_candidate_msg = re.sub(r'\b(?:0084|84)(\d{9})\b', r'0\1', phone_candidate_msg)
         phone_match = re.search(r'\b(0\d{8,10})\b', phone_candidate_msg)
         if phone_match:
             slots["phone"] = phone_match.group(1)
 
-        # Dùng \b\d trong lookahead để chỉ dừng trước chữ số đầu từ (SĐT/số người), không cắt chữ số giữa từ (vd: E2E)
-        # Bỏ cụm dẫn 'tôi là' / 'tôi tên là' / 'mình là' / 'mình tên là' trước tên thật
+        # Chỉ dừng tên trước chữ số khi mở đầu SĐT hoặc slot ngày/giờ/số người; giữ chữ số lẻ trong tên (vd: E2E, Test Voucher 2)
+        # Bỏ cụm dẫn 'tôi là' / 'tôi tên là' / 'mình là' / 'mình tên là' / 'đổi tên thành' trước tên thật
+        name_stop_lookahead = (
+            r'(?=\s*(?:,|$|\.|;|'
+            r'\b(?:\+?84|0084|0)\d{5,}|'
+            r'\b\d{1,2}\s*(?:[/-]\d|h\b|giờ|gio|:|\s*(?:người|nguoi|khách|khach|trẻ|tre|em\s*bé|em\s*be|tháng|thang))|'
+            r'\b(?:sđt|sdt|số|so|điện thoại|dien thoai|đt|dt|chọn|chon)\b))'
+        )
         name_match = re.search(
-            r'(?:(?:tôi|toi|mình|minh|em|anh|chị|chi)\s+)?(?:tên|ten)\s*(?:(?:tôi|toi|mình|minh|em|anh|chị|chi)\s+)?(?:là|la|:)?\s*([A-Za-zÀ-ỹ0-9\s]+?)(?=\s*(?:,|$|\b\d|\.|;|\b(?:sđt|sdt|số|so|điện thoại|dien thoai|đt|dt)\b))',
+            r'(?:(?:đổi|doi|tôi|toi|mình|minh|em|anh|chị|chi)\s+)?(?:tên|ten)\s*(?:(?:tôi|toi|mình|minh|em|anh|chị|chi)\s+)?(?:thành|thanh|là|la|:)?\s*([A-Za-zÀ-ỹ0-9\s]+?)' + name_stop_lookahead,
             message,
             re.IGNORECASE,
         )
         if not name_match:
             name_match = re.search(
-                r'\b(?:tôi|toi|mình|minh)\s+(?:là|la)\s+([A-Za-zÀ-ỹ0-9\s]+?)(?=\s*(?:,|$|\b\d|\.|;|\b(?:sđt|sdt|số|so|điện thoại|dien thoai|đt|dt)\b))',
+                r'\b(?:tôi|toi|mình|minh)\s+(?:là|la)\s+([A-Za-zÀ-ỹ0-9\s]+?)' + name_stop_lookahead,
                 message,
                 re.IGNORECASE,
             )
         if name_match:
             extracted_name = name_match.group(1).strip()
             extracted_name = re.sub(
-                r'^(?:(?:tôi|toi|mình|minh|em)\s+)?(?:(?:tên|ten)\s+)?(?:là|la)\s+',
+                r'^(?:(?:tôi|toi|mình|minh|em)\s+)?(?:(?:tên|ten)\s+)?(?:thành|thanh|là|la)\s+',
                 '',
                 extracted_name,
                 flags=re.IGNORECASE,
@@ -417,8 +511,19 @@ class ChatEngine:
         if self._is_complaint_intent(msg):
             return None
 
-        # Hỏi lại mã đặt bàn vừa tạo hoặc tra cứu booking -> không mở luồng đặt bàn mới
-        if self._is_booking_code_query(msg) or self._is_booking_lookup_intent(msg):
+        # Hỏi lại mã đặt bàn vừa tạo, quên mã, tra cứu booking hoặc đặt món qua chat -> không mở luồng đặt bàn mới
+        if (
+            self._is_booking_code_query(msg)
+            or self._is_forgot_booking_code_intent(msg)
+            or self._is_booking_lookup_intent(msg)
+            or self._is_food_order_intent(msg)
+        ):
+            return None
+
+        # Ngày không hợp lệ theo lịch (vd 30/2) -> báo lỗi ngày không tồn tại, không gọi tool
+        if current_slots.get("invalid_date"):
+            if session_id and update_state:
+                self._session_slots.setdefault(session_id, {})["invalid_date"] = current_slots["invalid_date"]
             return None
 
         has_booking_keyword = (
@@ -542,6 +647,15 @@ class ChatEngine:
             phone = merged_slots.get("phone")
             name = merged_slots.get("name")
             has_name_and_phone = bool(phone and (name or "tên" in msg or "ten" in msg))
+
+            # Map tên bàn (vd "chọn Bàn 01") sang table_id từ danh sách bàn trống gần nhất
+            if not current_slots.get("table_id") and merged_slots.get("last_available_tables"):
+                resolved_tid = self._resolve_table_id_by_name(message, merged_slots["last_available_tables"])
+                if resolved_tid:
+                    merged_slots["table_id"] = resolved_tid
+                    current_slots["table_id"] = resolved_tid
+                    if session_id and update_state:
+                        self._session_slots[session_id] = merged_slots
 
             # Xử lý "bàn nào cũng được" / "tùy quán": tự chọn bàn trống đầu tiên phù hợp
             if is_any_table and not merged_slots.get("table_id"):
@@ -706,6 +820,16 @@ class ChatEngine:
                         "Dữ liệu thực đơn KHÔNG có trường đánh giá/xếp hạng — tuyệt đối KHÔNG khẳng định món nào "
                         "'ngon nhất' hay 'được khách khen nhiều nhất'; chỉ liệt kê các món thật và nói rõ chưa có dữ liệu xếp hạng"
                     )
+                if any(t.get("tool") == "search_menu" for t in executed_tools) and any(
+                    kw in user_message.lower()
+                    for kw in ["trẻ em", "tre em", "em bé", "em be", "bé", "cay", "caffeine"]
+                ):
+                    guards.append(
+                        "CHỈ nêu đúng mô tả nguyên liệu có trong dữ liệu thực đơn; tuyệt đối KHÔNG bịa thuộc tính "
+                        "không có trong dữ liệu (như 'không có caffeine', 'không quá cay', 'dễ ăn cho trẻ', hay 'có ớt/tiêu đi kèm') "
+                        "và nói rõ hệ thống chưa có thông tin chi tiết về thuộc tính được hỏi"
+                    )
+                guards.append("tuyệt đối KHÔNG in code hay lời gọi hàm kỹ thuật (như create_booking(...)) ra tin nhắn")
                 booking_guard = f" ({'; '.join(guards)})"
                 messages.append({
                     "role": "user",
@@ -770,6 +894,7 @@ class ChatEngine:
                             else []
                         )
                         if matched:
+                            self._session_slots.setdefault(session_id, {})["pending_voucher_code"] = req_code
                             for v in matched:
                                 yield {"event": "voucher_card", "data": json.dumps(v, ensure_ascii=False)}
                         v_entry = {
@@ -804,6 +929,18 @@ class ChatEngine:
                         if args.get("phone"):
                             slot_entry["phone"] = args.get("phone")
                         yield {"event": "booking_card", "data": json.dumps(booking, ensure_ascii=False)}
+
+                        # Nếu khách đã yêu cầu dùng voucher hợp lệ trước khi tạo booking -> tự gọi redeem_voucher ngay
+                        pending_voucher = slot_entry.pop("pending_voucher_code", None)
+                        if pending_voucher and booking.get("booking_code"):
+                            redeem_args = {
+                                "voucher_code": pending_voucher,
+                                "booking_code": booking.get("booking_code"),
+                                "phone": args.get("phone"),
+                            }
+                            redeem_res = self.tool_executor.execute("redeem_voucher", redeem_args)
+                            executed_tools.append({"tool": "redeem_voucher", "args": redeem_args, "result": redeem_res})
+
                         live_reply = self._generate_live_reply(
                             full_system, user_message, executed_tools, history=history, session_slots=session_slots
                         )
@@ -948,6 +1085,20 @@ class ChatEngine:
                             "Dạ để mình hỗ trợ kiểm tra và hủy đặt bàn, bạn vui lòng cung cấp **mã đặt bàn** "
                             "(và **số điện thoại** đặt bàn nếu có) để mình xác nhận trước khi hủy giúp bạn nhé?"
                         )
+                    elif self._is_forgot_booking_code_intent(msg_lower):
+                        final_text = (
+                            "Dạ nếu bạn quên mã đặt bàn, bạn vui lòng liên hệ trực tiếp hotline nhà hàng **0979880454** "
+                            "và cung cấp **số điện thoại** cùng **tên/ngày giờ đã đặt** để nhân viên tra cứu và gửi lại mã đặt bàn cho bạn nhé!"
+                        )
+                    elif self._is_food_order_intent(msg_lower):
+                        final_text = (
+                            "Dạ hiện tại trợ lý chat chỉ hỗ trợ xem thực đơn và đặt bàn trước ạ. "
+                            "Việc **đặt món** sẽ được thực hiện trực tiếp **tại bàn qua mã QR** khi quý khách đến Nhà hàng Phố Cổ. "
+                            "Bạn có muốn mình gửi thực đơn tham khảo hoặc hỗ trợ đặt bàn trước không ạ?"
+                        )
+                    elif session_slots.get("invalid_date"):
+                        inv_d = session_slots.pop("invalid_date")
+                        final_text = f"Dạ ngày **{inv_d}** không tồn tại trong lịch ạ. Bạn vui lòng chọn một ngày hợp lệ khác để mình kiểm tra bàn trống giúp bạn nhé?"
                     elif self._is_booking_code_query(msg_lower):
                         last_code = session_slots.get("last_booking_code")
                         if last_code:

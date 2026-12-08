@@ -53,3 +53,28 @@
 7. **X2** — Sai: `"đặt món phở bò"` không giải thích quy trình đặt món tại bàn qua QR mà lại hỏi số lượng món và hứa hoàn tất đặt món qua chat — Đúng: giải thích rõ việc đặt món thực hiện tại bàn qua mã QR (không nhận đặt món qua chat, không tạo booking).
 8. **Y3** — Sai: `"đổi SĐT thành 0907654321, chọn Bàn 01"` cập nhật được SĐT mới nhưng không map `"Bàn 01"` sang `table_id` nên không tạo được booking (DB 0 dòng) — Đúng: map `"Bàn 01"` sang `table_id` tương ứng và tạo booking với `customer_phone = "0907654321"`.
 9. **Y4** — Sai: `"món nào hợp cho trẻ em"` tự bịa **Trà Mãng Cầu Đắk Lắk** (trà lài) là *"đồ uống không có caffeine"* và tự mô tả độ cay không có trong thực đơn — Đúng: chỉ liệt kê món thật đúng theo dữ liệu hoặc nói rõ không có dữ liệu đánh giá độ phù hợp cho trẻ em.
+
+---
+
+## Kiểm Chứng Sau Khi Sửa 9 Bug + T2 & X1 (08/12/2026)
+
+- **`py_compile`**: PASS (`services/chat_engine.py`, `tests/eval_golden.py`, `tests/test_chat_and_tools.py`).
+- **Mock `pytest`**: **146 passed, 0 failed** (`pytest -q` 57 unit/integration + `tests/eval_golden.py` 89 golden mock).
+- **Eval live (`BACKEND_MODE=real`)**: **89/89 intent (100.0%)**, **31/31 booking (100.0%)** (26 baseline + 5 gồm U1, U2, V4, W1, Y3), **0 bịa bàn/voucher**, **0 cleanup failure**, **GATE PASSED** (Case 81–89 đều PASS).
+- **Chạy lại 11 case live (9 case FAIL + T2 + X1)**:
+
+| Case | Kết quả kiểm chứng lại (live) | Trạng thái |
+| :--- | :--- | :---: |
+| **U1** | `"đặt bàn thứ 7 tuần sau lúc 19:00 cho 2 người"` → gọi `check_table_availability(2026-12-19, 19:00, 2)` (đúng Thứ Bảy tuần sau `19/12/2026`). | **PASS** |
+| **U2** | `"đặt bàn 01/01 lúc 19:00 cho 2 người"` → lăn sang năm sau, gọi `check_table_availability(2027-01-01, 19:00, 2)`. | **PASS** |
+| **U3** | `"đặt bàn 30/2 lúc 19:00 cho 2 người"` → báo rõ *"Dạ ngày **30/2** không tồn tại trong lịch ạ"* và mời chọn ngày hợp lệ, không gọi tool. | **PASS** |
+| **V4** | `"SĐT 0084901234567"` → chuẩn hóa thành `0901234567`, tạo booking `5bfd2638-...`, DB lưu `0901234567`, không in code giả ra chat (đã hủy & xóa). | **PASS** |
+| **W1** | `"đổi tên thành Bình, chọn Bàn 01"` → tách đúng tên `"Bình"`, map `"Bàn 01"` sang `58a0e2a0-...`, tạo `7c9ea534-...`, DB lưu `customer_name = "Bình"` (đã hủy & xóa). | **PASS** |
+| **W2** | `"quên mã đặt bàn rồi, làm sao lấy lại"` → hướng dẫn liên hệ hotline `0979880454` kèm SĐT & ngày giờ, không bịa mã, không mở luồng đặt mới. | **PASS** |
+| **X2** | `"đặt món phở bò"` → giải thích rõ việc đặt món thực hiện **tại bàn qua mã QR**, không hứa đặt món qua chat, không gọi tool đặt bàn. | **PASS** |
+| **Y3** | `"đổi SĐT thành 0907654321, chọn Bàn 01"` → map `"Bàn 01"` sang `58a0e2a0-...`, tạo `0d27e7a4-...`, DB lưu `customer_phone = "0907654321"` (đã hủy & xóa). | **PASS** |
+| **Y4** | `"món nào hợp cho trẻ em"` → nói rõ hệ thống chưa có thông tin chi tiết về độ phù hợp cho trẻ em, liệt kê 5 món thật, không bịa caffeine/độ cay. | **PASS** |
+| **T2** | Tạo booking `a0ea280f-...`: DB giữ nguyên tên `Test Voucher 2` **và** tự gọi `redeem_voucher(PHOCO10, a0ea280f-...)` → `status: success`, giảm `50.000 VND` (đã hủy & xóa). | **PASS** |
+| **X1** | `"món phở bò có cay không"` → chỉ trích đúng mô tả nguyên liệu và nói rõ hệ thống chưa có thông tin chi tiết về độ cay, không suy luận thêm ớt/tiêu/tương ớt. | **PASS** |
+
+- **Dọn dữ liệu DB sau re-test:** `SELECT COUNT(*) FROM table_reservations WHERE customer_phone IN ('0901234567', '0907654321')` = **0**.

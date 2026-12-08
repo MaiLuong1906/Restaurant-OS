@@ -468,3 +468,42 @@ def test_extract_phone_with_bare_84_prefix():
     slots = engine._extract_slots_from_message("đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 84901234567")
     assert slots["name"] == "An"
     assert slots["phone"] == "0901234567"
+
+
+def test_extract_phone_with_0084_prefix():
+    engine = ChatEngine(force_mock_llm=True)
+
+    slots = engine._extract_slots_from_message("đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0084901234567")
+    assert slots["name"] == "An"
+    assert slots["phone"] == "0901234567"
+
+
+def test_extract_name_from_change_name_phrase():
+    engine = ChatEngine(force_mock_llm=True)
+
+    slots = engine._extract_slots_from_message("đổi tên thành Bình, chọn Bàn 01")
+    assert slots["name"] == "Bình"
+
+
+def test_resolve_table_id_by_name():
+    engine = ChatEngine(force_mock_llm=True)
+    tables = [
+        {"table_id": "58a0e2a0-6797-4f96-a135-7b619ded6992", "name": "Bàn 01 (Tầng 1 - Sảnh Chính)"},
+        {"table_id": "cae692e0-cb71-4235-a110-df1b63ecef3e", "name": "Bàn 04 (Tầng 1 - Sảnh Chính)"},
+    ]
+
+    assert engine._resolve_table_id_by_name("đổi tên thành Bình, chọn Bàn 01", tables) == "58a0e2a0-6797-4f96-a135-7b619ded6992"
+    assert engine._resolve_table_id_by_name("chọn bàn 4", tables) == "cae692e0-cb71-4235-a110-df1b63ecef3e"
+    assert engine._resolve_table_id_by_name("Chọn Bàn 02", tables) is None
+
+
+def test_extract_name_keeps_trailing_digit_without_breaking_phone():
+    engine = ChatEngine(force_mock_llm=True)
+
+    s1 = engine._extract_slots_from_message("dùng voucher PHOCO10 đặt bàn 21/12 lúc 19:00 cho 2 người, tên Test Voucher 2, SĐT 0901234567")
+    assert s1["name"] == "Test Voucher 2"
+    assert s1["phone"] == "0901234567"
+
+    s2 = engine._extract_slots_from_message("tên An 0901234567")
+    assert s2["name"] == "An"
+    assert s2["phone"] == "0901234567"

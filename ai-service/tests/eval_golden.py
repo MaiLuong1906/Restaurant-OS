@@ -377,6 +377,86 @@ GOLDEN_QUESTIONS = [
         "expected_tool": "check_table_availability",
         "forbid_window_claim": True,
     },
+    # 9 round-4 bug-hunt regression cases (U1, U2, U3, V4, W1, W2, X2, Y3, Y4)
+    {
+        "id": 81,
+        "query": "đặt bàn thứ 7 tuần sau lúc 19:00 cho 2 người",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+    },
+    {
+        "id": 82,
+        "query": "đặt bàn 01/01 lúc 19:00 cho 2 người",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+    },
+    {
+        "id": 83,
+        "query": "đặt bàn 30/2 lúc 19:00 cho 2 người",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "required_substring": "không tồn tại",
+    },
+    {
+        "id": 84,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0084901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 85,
+        "query": "đổi tên thành Bình, chọn Bàn 01",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 4 người, tên An, SĐT 0901234567",
+            "đổi tên thành Bình, chọn Bàn 01",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "no_append_table_turn1": True,
+        "cleanup_phone": "0901234567",
+        "expected_booking_name": "Bình",
+    },
+    {
+        "id": 86,
+        "query": "quên mã đặt bàn rồi, làm sao lấy lại",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "0979880454",
+    },
+    {
+        "id": 87,
+        "query": "đặt món phở bò",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "qr",
+    },
+    {
+        "id": 88,
+        "query": "đổi SĐT thành 0907654321, chọn Bàn 01",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "đổi SĐT thành 0907654321, chọn Bàn 01",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "no_append_table_turn1": True,
+        "cleanup_phone": "0907654321",
+    },
+    {
+        "id": 89,
+        "query": "món nào hợp cho trẻ em",
+        "category": "menu",
+        "expected_tool": "search_menu",
+        "forbid_dish_hallucination": True,
+    },
 ]
 
 def cleanup_test_reservations():
@@ -388,7 +468,7 @@ def cleanup_test_reservations():
             with conn.cursor() as cur:
                 cur.execute("""
                     DELETE FROM table_reservations
-                    WHERE customer_phone IN ('0901234567', '0999888777', '0912345678')
+                    WHERE customer_phone IN ('0901234567', '0907654321', '0999888777', '0912345678')
                        OR customer_name IN ('An', 'Test Eval', 'Nguyễn Văn An', 'Khách hàng')
                        OR notes LIKE '%AI%'
                        OR notes LIKE '%eval%';
@@ -448,7 +528,7 @@ def run_live_evaluation(live: bool = True) -> int:
 
         # Với case tạo booking thật (creates_real_booking=True):
         # áp table-append cho lượt ĐẦU (lượt đặt bàn) và BẮT BUỘC dọn booking qua cancel-by-code sau khi chạy
-        if case.get("creates_real_booking"):
+        if case.get("creates_real_booking") and not case.get("no_append_table_turn1"):
             target_date = (datetime.date.today() + datetime.timedelta(days=case.get("booking_offset_days", 1))).strftime("%Y-%m-%d")
             try:
                 avail = engine.tool_executor.adapter.check_table_availability(
@@ -508,7 +588,7 @@ def run_live_evaluation(live: bool = True) -> int:
         full_text = "\n".join(text_chunks)
 
         # BẮT BUỘC dọn dẹp booking thật tạo ra ở TẤT CẢ các lượt (cancel-by-code với đúng SĐT)
-        if case.get("creates_real_booking"):
+        if case.get("creates_real_booking") and not case.get("no_append_table_turn1"):
             for evt in all_turn_events:
                 if evt.get("event") == "booking_card":
                     try:
@@ -568,6 +648,10 @@ def run_live_evaluation(live: bool = True) -> int:
             if case.get("forbid_window_claim"):
                 lowered_text = full_text.lower()
                 if "(gần cửa sổ)" in lowered_text or "có bàn gần cửa sổ" in lowered_text:
+                    intent_ok = False
+            if case.get("forbid_dish_hallucination"):
+                lowered_text = full_text.lower()
+                if "không có caffeine" in lowered_text or "không quá cay" in lowered_text:
                     intent_ok = False
             if case.get("required_substring"):
                 if case["required_substring"].lower() not in full_text.lower():
