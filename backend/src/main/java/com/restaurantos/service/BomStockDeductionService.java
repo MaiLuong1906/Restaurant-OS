@@ -2,11 +2,13 @@ package com.restaurantos.service;
 
 import com.restaurantos.entity.DishEntity;
 import com.restaurantos.entity.DishPortionEntity;
+import com.restaurantos.entity.DishPortionLedgerEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
 import com.restaurantos.entity.InventoryTransactionEntity;
 import com.restaurantos.entity.OrderItemEntity;
 import com.restaurantos.entity.UserEntity;
+import com.restaurantos.repository.DishPortionLedgerRepository;
 import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
@@ -44,10 +46,10 @@ import java.util.stream.Collectors;
  * Service tự động trừ kho theo định lượng BOM khi bếp hoàn tất chế biến
  * và tự động khóa món khi nguyên liệu xuống dưới ngưỡng an toàn (UC_OWN_03).
  *
- * Nguyên tắc chống trừ đúp với luồng sơ chế (KdsStockService.createPrepBatch):
- * - Nếu món có sẵn suất đã sơ chế (dish_portions.available_portions > 0), ưu tiên trừ vào
- *   available_portions trước (vì nguyên liệu thô cho các suất đó đã được trừ khi sơ chế).
- * - Chỉ trừ nguyên liệu thô theo BOM cho phần suất vượt quá available_portions.
+ * Thứ tự khóa toàn cục (Global Lock Ordering — đồng bộ với KdsStockService.createPrepBatch):
+ * 1. dish_portions (sort theo portionId/dishId tăng dần, PESSIMISTIC_WRITE)
+ * 2. inventory_items (sort theo inventoryItemId tăng dần, PESSIMISTIC_WRITE)
+ * => Triệt tiêu deadlock AB-BA với createPrepBatch và deadlock giữa các batch KDS đồng thời.
  */
 @Service
 @RequiredArgsConstructor
@@ -55,6 +57,7 @@ import java.util.stream.Collectors;
 public class BomStockDeductionService {
 
     public static final String TRANSACTION_TYPE_BOM_DEDUCTION = "BOM_DEDUCTION";
+    public static final String PORTION_LEDGER_REASON_SALE_ORDER = "SALE_ORDER";
     public static final String DISH_AVAILABILITY_TOPIC = "/topic/dishes/availability";
     public static final String INVENTORY_STOCK_TOPIC = "/topic/inventory/stock";
 
@@ -69,6 +72,7 @@ public class BomStockDeductionService {
 
     private final DishRecipeRepository dishRecipeRepository;
     private final DishPortionRepository dishPortionRepository;
+    private final DishPortionLedgerRepository dishPortionLedgerRepository;
     private final DishRepository dishRepository;
     private final InventoryItemRepository inventoryItemRepository;
     private final InventoryTransactionRepository inventoryTransactionRepository;
@@ -76,12 +80,11 @@ public class BomStockDeductionService {
 
     /**
      * Tự động trừ kho theo công thức BOM cho danh sách OrderItem vừa chuyển READY trên KDS.
-     * - Ưu tiên trừ available_portions (suất đã sơ chế) trước để tránh trừ nguyên liệu thô 2 lần.
-     * - Khóa bi quan (PESSIMISTIC_WRITE) theo thứ tự UUID tăng dần trên inventory_items để chống lost update & deadlock.
-     * - Idempotent theo khóa BOM-{orderItemId}-{inventoryItemId} (kiểm tra sau khi đã giữ row lock).
-     * - Bắt buộc xác định được actor từ SecurityContextHolder (401 nếu thiếu) và luôn ghi sổ cái cho mọi khoản trừ > 0.
-     * - Không chặn bếp nếu tồn kho thực tế thấp hơn lượng cần trừ (ép tồn về 0 + ghi log cảnh báo).
-     * - Tự động khóa các món đang bật autoStockoutLock nếu nguyên liệu không còn đủ/dưới ngưỡng an toàn.
+     * - Kiểm tra actor nhất quán ngay đầu hàm (401 UNAUTHORIZED nếu thiếu).
+     * - Ưu tiên trừ available_portions (suất đã sơ chế) trước với idempotency guard trên dish_portion_ledger.
+     * - Chỉ UPDATE các dish_portions thực sự có thay đổi số suất.
+     * - Khóa bi quan (PESSIMISTIC_WRITE) theo thứ tự UUID tăng dần trên dish_portions rồi inventory_items.
+     * - Idempotent theo khóa BOM-{orderItemId}-{inventoryItemId} cho nguyên liệu thô; bỏ qua dòng ledger 0-đồng.
      */
     @Transactional
     public void deductForOrderItems(List<OrderItemEntity> items) {
@@ -92,29 +95,57 @@ public class BomStockDeductionService {
         List<OrderItemEntity> eligibleItems = items.stream()
                 .filter(Objects::nonNull)
                 .filter(i -> i.getId() != null && i.getDishId() != null && i.getQuantity() != null && i.getQuantity() > 0)
+                .sorted(Comparator.comparing(
+                        (OrderItemEntity i) -> i.getPortionId() != null ? i.getPortionId() : i.getDishId())
+                        .thenComparing(OrderItemEntity::getId))
                 .toList();
         if (eligibleItems.isEmpty()) {
             return;
         }
 
+        UUID performedBy = getCurrentUserId();
         Instant now = Instant.now();
 
-        // Bước 1: Ưu tiên trừ các suất đã sơ chế sẵn (dish_portions.available_portions) để tránh trừ nguyên liệu thô 2 lần
+        // Bước 1: Khóa dish_portions theo thứ tự UUID cố định & trừ suất đã sơ chế (có idempotency guard trên dish_portion_ledger)
         Map<UUID, Integer> rawServingsByItemId = new LinkedHashMap<>();
         Map<UUID, DishPortionEntity> lockedPortions = new HashMap<>();
+        Set<UUID> dirtyPortionIds = new HashSet<>();
+        List<DishPortionLedgerEntity> portionLedgerEntries = new ArrayList<>();
 
         for (OrderItemEntity item : eligibleItems) {
             int requestedQty = item.getQuantity();
             DishPortionEntity portion = resolveAndLockPortion(item, lockedPortions);
             int remainingRaw = requestedQty;
 
-            if (portion != null && portion.getAvailablePortions() != null && portion.getAvailablePortions() > 0) {
-                int avail = portion.getAvailablePortions();
-                int fromPrep = Math.min(avail, requestedQty);
-                portion.setAvailablePortions(avail - fromPrep);
-                remainingRaw = requestedQty - fromPrep;
-                log.debug("Trừ {} suất đã sơ chế (portion {}) cho orderItem {}, còn lại {} suất trừ nguyên liệu thô",
-                        fromPrep, portion.getId(), item.getId(), remainingRaw);
+            if (portion != null) {
+                // Idempotency guard sau khi đã giữ PESSIMISTIC_WRITE lock trên dòng dish_portions
+                boolean alreadyDeductedFromPrep = dishPortionLedgerRepository
+                        .existsByPortionIdAndReferenceIdAndReason(
+                                portion.getId(), item.getId(), PORTION_LEDGER_REASON_SALE_ORDER);
+                if (alreadyDeductedFromPrep) {
+                    continue;
+                }
+
+                if (portion.getAvailablePortions() != null && portion.getAvailablePortions() > 0) {
+                    int avail = portion.getAvailablePortions();
+                    int fromPrep = Math.min(avail, requestedQty);
+                    int newAvail = avail - fromPrep;
+                    portion.setAvailablePortions(newAvail);
+                    dirtyPortionIds.add(portion.getId());
+                    portionLedgerEntries.add(DishPortionLedgerEntity.builder()
+                            .id(UUID.randomUUID())
+                            .portionId(portion.getId())
+                            .changeQty(-fromPrep)
+                            .balanceAfter(newAvail)
+                            .reason(PORTION_LEDGER_REASON_SALE_ORDER)
+                            .referenceId(item.getId())
+                            .performedBy(performedBy)
+                            .createdAt(now)
+                            .build());
+                    remainingRaw = requestedQty - fromPrep;
+                    log.debug("Trừ {} suất đã sơ chế (portion {}) cho orderItem {}, còn lại {} suất trừ nguyên liệu thô",
+                            fromPrep, portion.getId(), item.getId(), remainingRaw);
+                }
             }
 
             if (remainingRaw > 0) {
@@ -122,8 +153,13 @@ public class BomStockDeductionService {
             }
         }
 
-        if (!lockedPortions.isEmpty()) {
-            dishPortionRepository.saveAll(lockedPortions.values());
+        if (!dirtyPortionIds.isEmpty()) {
+            List<DishPortionEntity> dirtyPortions = dirtyPortionIds.stream()
+                    .map(lockedPortions::get)
+                    .filter(Objects::nonNull)
+                    .toList();
+            dishPortionRepository.saveAll(dirtyPortions);
+            dishPortionLedgerRepository.saveAll(portionLedgerEntries);
         }
 
         if (rawServingsByItemId.isEmpty()) {
@@ -164,7 +200,6 @@ public class BomStockDeductionService {
             return;
         }
 
-        UUID performedBy = getCurrentUserId();
         Set<UUID> touchedInventoryIds = new HashSet<>();
         List<InventoryTransactionEntity> ledgerEntries = new ArrayList<>();
 

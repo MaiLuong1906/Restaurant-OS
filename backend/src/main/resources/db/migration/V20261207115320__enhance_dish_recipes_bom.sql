@@ -44,4 +44,9 @@ ALTER TABLE dishes
 CREATE INDEX IF NOT EXISTS idx_dish_recipes_dish_id ON dish_recipes(dish_id);
 CREATE INDEX IF NOT EXISTS idx_dish_recipes_inventory_item_id ON dish_recipes(inventory_item_id);
 
+-- 4. Partial unique index bảo vệ idempotency khi trừ available_portions cho cùng một order_item (reason = 'SALE_ORDER')
+CREATE UNIQUE INDEX IF NOT EXISTS uq_portion_ledger_sale_order_ref
+    ON dish_portion_ledger(portion_id, reference_id)
+    WHERE reason = 'SALE_ORDER' AND reference_id IS NOT NULL;
+
 

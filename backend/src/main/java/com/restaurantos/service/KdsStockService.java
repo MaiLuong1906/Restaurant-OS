@@ -174,11 +174,14 @@ public class KdsStockService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "Không tìm thấy món ăn: " + req.getDishId()));
 
-        DishPortionEntity portion = dishPortionRepository.findByDishIdAndIsDefaultTrue(req.getDishId())
+        // Tuân thủ Global Lock Ordering: khóa dish_portions TRƯỚC inventory_items (khớp BomStockDeductionService)
+        DishPortionEntity portion = dishPortionRepository.findDefaultByDishIdForUpdate(req.getDishId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "Không tìm thấy portion mặc định của món: " + req.getDishId()));
 
-        List<DishRecipeEntity> recipes = dishRecipeRepository.findByDishId(req.getDishId());
+        List<DishRecipeEntity> recipes = dishRecipeRepository.findByDishId(req.getDishId()).stream()
+                .sorted(java.util.Comparator.comparing(DishRecipeEntity::getInventoryItemId))
+                .toList();
         if (recipes.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Món ăn chưa có công thức định lượng (BOM)");
         }

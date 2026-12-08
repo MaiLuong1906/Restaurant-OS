@@ -2,11 +2,13 @@ package com.restaurantos.service;
 
 import com.restaurantos.entity.DishEntity;
 import com.restaurantos.entity.DishPortionEntity;
+import com.restaurantos.entity.DishPortionLedgerEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
 import com.restaurantos.entity.InventoryTransactionEntity;
 import com.restaurantos.entity.OrderItemEntity;
 import com.restaurantos.entity.UserEntity;
+import com.restaurantos.repository.DishPortionLedgerRepository;
 import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
@@ -49,6 +51,9 @@ class BomStockDeductionServiceTest {
 
     @Mock
     private DishPortionRepository dishPortionRepository;
+
+    @Mock
+    private DishPortionLedgerRepository dishPortionLedgerRepository;
 
     @Mock
     private DishRepository dishRepository;
@@ -150,11 +155,13 @@ class BomStockDeductionServiceTest {
     }
 
     @Test
-    @DisplayName("Chống trừ đúp với prep-batch: khi available_portions đủ thì chỉ trừ suất đã sơ chế, không trừ nguyên liệu thô")
+    @DisplayName("Chống trừ đúp với prep-batch: khi available_portions đủ thì chỉ trừ suất đã sơ chế + ghi dish_portion_ledger, không trừ nguyên liệu thô")
     void deductForOrderItems_usesPreppedPortionsFirstAndSkipsRawDeduction() {
+        UUID userId = UUID.randomUUID();
         UUID dishId = UUID.randomUUID();
         UUID portionId = UUID.randomUUID();
         UUID orderItemId = UUID.randomUUID();
+        mockAuthenticatedUser(userId);
 
         DishPortionEntity portion = DishPortionEntity.builder()
                 .id(portionId)
@@ -171,12 +178,52 @@ class BomStockDeductionServiceTest {
                 .build();
 
         when(dishPortionRepository.findByIdForUpdate(portionId)).thenReturn(Optional.of(portion));
+        when(dishPortionLedgerRepository.existsByPortionIdAndReferenceIdAndReason(
+                portionId, orderItemId, BomStockDeductionService.PORTION_LEDGER_REASON_SALE_ORDER))
+                .thenReturn(false);
 
         service.deductForOrderItems(List.of(orderItem));
 
         assertThat(portion.getAvailablePortions()).isEqualTo(3);
         verify(dishPortionRepository).saveAll(any());
+        verify(dishPortionLedgerRepository).saveAll(anyList());
         verify(dishRecipeRepository, never()).findByDishIdIn(any());
+        verify(inventoryItemRepository, never()).findByIdForUpdate(any());
+    }
+
+    @Test
+    @DisplayName("Idempotency nhánh available_portions: nếu orderItem đã có dòng SALE_ORDER trong dish_portion_ledger thì bỏ qua không trừ lại")
+    void deductForOrderItems_skipsDuplicatePortionDeduction() {
+        UUID userId = UUID.randomUUID();
+        UUID dishId = UUID.randomUUID();
+        UUID portionId = UUID.randomUUID();
+        UUID orderItemId = UUID.randomUUID();
+        mockAuthenticatedUser(userId);
+
+        DishPortionEntity portion = DishPortionEntity.builder()
+                .id(portionId)
+                .dishId(dishId)
+                .availablePortions(5)
+                .isDefault(true)
+                .build();
+
+        OrderItemEntity orderItem = OrderItemEntity.builder()
+                .id(orderItemId)
+                .dishId(dishId)
+                .portionId(portionId)
+                .quantity(2)
+                .build();
+
+        when(dishPortionRepository.findByIdForUpdate(portionId)).thenReturn(Optional.of(portion));
+        when(dishPortionLedgerRepository.existsByPortionIdAndReferenceIdAndReason(
+                portionId, orderItemId, BomStockDeductionService.PORTION_LEDGER_REASON_SALE_ORDER))
+                .thenReturn(true);
+
+        service.deductForOrderItems(List.of(orderItem));
+
+        assertThat(portion.getAvailablePortions()).isEqualTo(5);
+        verify(dishPortionRepository, never()).saveAll(any());
+        verify(dishPortionLedgerRepository, never()).saveAll(anyList());
         verify(inventoryItemRepository, never()).findByIdForUpdate(any());
     }
 
@@ -281,10 +328,9 @@ class BomStockDeductionServiceTest {
     }
 
     @Test
-    @DisplayName("Throw 401 UNAUTHORIZED nếu không xác định được actor trong SecurityContext (không bỏ qua ledger)")
+    @DisplayName("Throw 401 UNAUTHORIZED ngay đầu hàm nếu không xác định được actor trong SecurityContext")
     void deductForOrderItems_throwsUnauthorizedWhenNoActor() {
         UUID dishId = UUID.randomUUID();
-        UUID invId = UUID.randomUUID();
         UUID orderItemId = UUID.randomUUID();
 
         OrderItemEntity orderItem = OrderItemEntity.builder()
@@ -293,28 +339,11 @@ class BomStockDeductionServiceTest {
                 .quantity(1)
                 .build();
 
-        DishRecipeEntity recipe = DishRecipeEntity.builder()
-                .id(UUID.randomUUID())
-                .dishId(dishId)
-                .inventoryItemId(invId)
-                .quantityRequired(new BigDecimal("0.200"))
-                .wastageRate(BigDecimal.ZERO)
-                .build();
-
-        InventoryItemEntity inv = InventoryItemEntity.builder()
-                .id(invId)
-                .name("Thịt bò")
-                .currentStock(new BigDecimal("3.000"))
-                .build();
-
-        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.empty());
-        when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of(recipe));
-        when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
-
         assertThatThrownBy(() -> service.deductForOrderItems(List.of(orderItem)))
                 .isInstanceOf(ResponseStatusException.class)
                 .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED));
 
+        verify(dishPortionRepository, never()).findByIdForUpdate(any());
         verify(inventoryItemRepository, never()).saveAll(anyList());
     }
 
@@ -477,7 +506,9 @@ class BomStockDeductionServiceTest {
     @Test
     @DisplayName("Bỏ qua an toàn nếu món ăn chưa có công thức BOM")
     void deductForOrderItems_noOpWhenDishHasNoBom() {
+        UUID userId = UUID.randomUUID();
         UUID dishId = UUID.randomUUID();
+        mockAuthenticatedUser(userId);
         OrderItemEntity orderItem = OrderItemEntity.builder()
                 .id(UUID.randomUUID())
                 .dishId(dishId)
