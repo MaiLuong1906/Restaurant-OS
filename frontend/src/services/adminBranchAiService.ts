@@ -1,4 +1,5 @@
 import { fetchApi } from '@/lib/api-client';
+import { generateIdempotencyKey } from '@/lib/utils';
 
 // ─── Branches & LAN Devices (UC_OWN_01) ─────────────────────────────────────
 
@@ -60,6 +61,7 @@ export interface DemandForecastDto {
   multiplier: number;
   horizonDays: number;
   itemsNeedingReorder: number;
+  unassignedSupplierCount?: number;
   totalEstimatedPoVnd: number;
   items: IngredientForecastRowDto[];
 }
@@ -153,20 +155,24 @@ export const adminBranchAiService = {
     return fetchApi<PosDeviceDto>(`/admin/devices/${id}/test-print`, { method: 'POST' });
   },
 
-  // AI Demand Forecast & Auto-PO
-  getDemandForecast(factor: 'normal' | 'rain' | 'weekend' = 'normal'): Promise<DemandForecastDto> {
+  // Rule-Based Demand Forecast & Auto-PO
+  getDemandForecast(factor: 'normal' | 'rain' | 'weekend' | 'holiday' = 'normal'): Promise<DemandForecastDto> {
     return fetchApi<DemandForecastDto>(`/admin/ai/demand-forecast?factor=${factor}`);
   },
 
-  generateAutoPos(factor: 'normal' | 'rain' | 'weekend' = 'normal'): Promise<AutoPoGenerationDto> {
+  generateAutoPos(
+    factor: 'normal' | 'rain' | 'weekend' | 'holiday' = 'normal',
+    idempotencyKey = generateIdempotencyKey()
+  ): Promise<AutoPoGenerationDto> {
     return fetchApi<AutoPoGenerationDto>(`/admin/ai/demand-forecast/generate-pos?factor=${factor}`, {
       method: 'POST',
+      headers: { 'X-Idempotency-Key': idempotencyKey },
     });
   },
 
-  // AI Sentiment & Red Alert
-  getSentimentDashboard(): Promise<SentimentDashboardDto> {
-    return fetchApi<SentimentDashboardDto>('/admin/ai/sentiment');
+  // Rule-Based Sentiment & Red Alert (read-only + paginated)
+  getSentimentDashboard(page = 0, size = 30): Promise<SentimentDashboardDto> {
+    return fetchApi<SentimentDashboardDto>(`/admin/ai/sentiment?page=${page}&size=${size}`);
   },
 
   respondToReview(reviewId: string, managerResponse: string): Promise<ReviewSentimentItemDto> {

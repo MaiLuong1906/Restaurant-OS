@@ -31,10 +31,11 @@ public final class AdminAiHubDtos {
     ) {}
 
     public record DemandForecastResponse(
-            String factor, // normal, rain, weekend
+            String factor, // normal, rain, weekend, holiday
             Double multiplier,
             Integer horizonDays,
             Integer itemsNeedingReorder,
+            Integer unassignedSupplierCount,
             Long totalEstimatedPoVnd,
             List<IngredientForecastRow> items
     ) {}

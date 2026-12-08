@@ -2,6 +2,7 @@ package com.restaurantos.controller;
 
 import com.restaurantos.common.dto.ApiResponse;
 import com.restaurantos.dto.admin.AdminBranchDeviceDtos;
+import com.restaurantos.entity.UserEntity;
 import com.restaurantos.service.AdminBranchDeviceService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -10,6 +11,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -42,10 +44,12 @@ public class AdminBranchDeviceController {
     @PreAuthorize("hasAuthority('SYS:STORE_PROFILE_LAN:UPDATE')")
     @Operation(summary = "Khởi tạo chi nhánh mới trong mạng lưới")
     public ResponseEntity<ApiResponse<AdminBranchDeviceDtos.BranchResponse>> createBranch(
-            @Valid @RequestBody AdminBranchDeviceDtos.UpsertBranchRequest request
+            @Valid @RequestBody AdminBranchDeviceDtos.UpsertBranchRequest request,
+            @AuthenticationPrincipal UserEntity currentUser
     ) {
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(
-                branchDeviceService.createBranch(request), "Tạo chi nhánh mới thành công"));
+                branchDeviceService.createBranch(request, currentUser != null ? currentUser.getId() : null),
+                "Tạo chi nhánh mới thành công"));
     }
 
     @PutMapping("/branches/{id}")
@@ -53,10 +57,12 @@ public class AdminBranchDeviceController {
     @Operation(summary = "Cập nhật thông tin chi nhánh, VietQR, VAT & GPS Geofencing")
     public ResponseEntity<ApiResponse<AdminBranchDeviceDtos.BranchResponse>> updateBranch(
             @PathVariable UUID id,
-            @Valid @RequestBody AdminBranchDeviceDtos.UpsertBranchRequest request
+            @Valid @RequestBody AdminBranchDeviceDtos.UpsertBranchRequest request,
+            @AuthenticationPrincipal UserEntity currentUser
     ) {
         return ResponseEntity.ok(ApiResponse.success(
-                branchDeviceService.updateBranch(id, request), "Cập nhật chi nhánh thành công"));
+                branchDeviceService.updateBranch(id, request, currentUser != null ? currentUser.getId() : null),
+                "Cập nhật chi nhánh thành công"));
     }
 
     @GetMapping("/devices")
@@ -81,16 +87,19 @@ public class AdminBranchDeviceController {
     @DeleteMapping("/devices/{id}")
     @PreAuthorize("hasAuthority('SYS:STORE_PROFILE_LAN:UPDATE')")
     @Operation(summary = "Xóa thiết bị LAN")
-    public ResponseEntity<ApiResponse<Void>> deleteDevice(@PathVariable UUID id) {
-        branchDeviceService.deleteDevice(id);
+    public ResponseEntity<ApiResponse<Void>> deleteDevice(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserEntity currentUser
+    ) {
+        branchDeviceService.deleteDevice(id, currentUser != null ? currentUser.getId() : null);
         return ResponseEntity.ok(ApiResponse.success(null, "Đã xóa thiết bị"));
     }
 
     @PostMapping("/devices/{id}/test-print")
     @PreAuthorize("hasAuthority('SYS:STORE_PROFILE_LAN:UPDATE')")
-    @Operation(summary = "Kiểm tra kết nối & gửi lệnh in thử tới máy in ESC/POS LAN")
+    @Operation(summary = "Kiểm tra kết nối TCP thực tế tới máy in ESC/POS LAN")
     public ResponseEntity<ApiResponse<AdminBranchDeviceDtos.DeviceResponse>> testPrint(@PathVariable UUID id) {
         return ResponseEntity.ok(ApiResponse.success(
-                branchDeviceService.testPrintDevice(id), "Đã gửi lệnh in test thành công"));
+                branchDeviceService.testPrintDevice(id), "Kết nối TCP tới thiết bị LAN thành công"));
     }
 }

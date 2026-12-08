@@ -11,11 +11,6 @@ import json
 import uuid
 
 from config import get_settings
-from services.admin_analytics import (
-    analyze_review_sentiment,
-    forecast_ingredient_demand,
-    optimize_weekly_schedule,
-)
 from services.chat_engine import ChatEngine
 from services.logger import ChatLogger
 
@@ -181,38 +176,6 @@ async def chat_feedback(fb: FeedbackRequest):
         raise HTTPException(status_code=400, detail="Rating must be between 1 and 5")
     chat_logger.log_feedback(fb.session_id, fb.rating, fb.message_id, fb.note)
     return {"status": "success", "message": "Feedback recorded successfully"}
-
-class SentimentAnalyzeRequest(BaseModel):
-    rating_stars: int
-    comment: Optional[str] = ""
-
-
-class DemandForecastRequest(BaseModel):
-    factor: str = "normal"
-    horizon_days: int = 7
-    items: List[Dict[str, Any]] = []
-
-
-class ScheduleOptimizeRequest(BaseModel):
-    staff_list: List[Dict[str, Any]] = []
-    approved_leave_pairs: List[List[str]] = []
-    dates: List[str] = []
-
-
-@app.post("/api/v1/admin/sentiment-analyze")
-async def admin_sentiment_analyze(req: SentimentAnalyzeRequest):
-    return analyze_review_sentiment(req.rating_stars, req.comment)
-
-
-@app.post("/api/v1/admin/demand-forecast")
-async def admin_demand_forecast(req: DemandForecastRequest):
-    return forecast_ingredient_demand(req.items, req.factor, req.horizon_days)
-
-
-@app.post("/api/v1/admin/schedule-optimize")
-async def admin_schedule_optimize(req: ScheduleOptimizeRequest):
-    leave_pairs = [(p[0], p[1]) for p in req.approved_leave_pairs if len(p) == 2]
-    return optimize_weekly_schedule(req.staff_list, leave_pairs, req.dates)
 
 
 if __name__ == "__main__":

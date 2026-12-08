@@ -15,7 +15,7 @@ import {
   CheckCircle2,
   X,
 } from 'lucide-react';
-import { formatVND } from '@/lib/utils';
+import { formatVND, generateIdempotencyKey } from '@/lib/utils';
 import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
 import {
   adminBranchAiService,
@@ -27,7 +27,7 @@ import {
 
 export default function AdminAiHubPage() {
   const [activeTab, setActiveTab] = React.useState<'forecast' | 'sentiment' | 'branches' | 'devices'>('forecast');
-  const [factor, setFactor] = React.useState<'normal' | 'rain' | 'weekend'>('weekend');
+  const [factor, setFactor] = React.useState<'normal' | 'rain' | 'weekend' | 'holiday'>('weekend');
   const [forecast, setForecast] = React.useState<DemandForecastDto | null>(null);
   const [sentiment, setSentiment] = React.useState<SentimentDashboardDto | null>(null);
   const [branches, setBranches] = React.useState<BranchDto[]>([]);
@@ -52,6 +52,7 @@ export default function AdminAiHubPage() {
 
   // Device Modal
   const [deviceModal, setDeviceModal] = React.useState(false);
+  const [devBranchId, setDevBranchId] = React.useState('');
   const [devName, setDevName] = React.useState('');
   const [devType, setDevType] = React.useState('CASHIER_PRINTER');
   const [devModel, setDevModel] = React.useState('Epson TM-T88VI');
@@ -73,19 +74,29 @@ export default function AdminAiHubPage() {
       if (sentRes.status === 'fulfilled') setSentiment(sentRes.value);
       if (brRes.status === 'fulfilled') setBranches(brRes.value);
       if (devRes.status === 'fulfilled') setDevices(devRes.value);
+      const failedCount = [fcRes, sentRes, brRes, devRes].filter((r) => r.status === 'rejected').length;
+      if (failedCount > 0) {
+        showToast(`Có ${failedCount} phân hệ không thể tải dữ liệu. Vui lòng thử Đồng bộ lại.`);
+      }
     } finally {
       setLoading(false);
     }
-  }, [factor]);
+  }, [factor, showToast]);
 
   React.useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
   const handleGeneratePos = async () => {
+    const count = forecast?.itemsNeedingReorder ?? 0;
+    const total = forecast?.totalEstimatedPoVnd ?? 0;
+    const confirmed = window.confirm(
+      `Xác nhận tự động tạo đơn đặt hàng nháp (DRAFT PO) cho ${count} mặt hàng đã gán NCC với tổng dự toán ${formatVND(total)}?`
+    );
+    if (!confirmed) return;
     setBusy(true);
     try {
-      const res = await adminBranchAiService.generateAutoPos(factor);
+      const res = await adminBranchAiService.generateAutoPos(factor, generateIdempotencyKey());
       showToast(
         `Đã tự động tạo ${res.createdPoCount} đơn mua hàng PO tổng trị giá ${formatVND(res.totalAmountVnd)}!`
       );
@@ -176,7 +187,7 @@ export default function AdminAiHubPage() {
     setBusy(true);
     try {
       await adminBranchAiService.createDevice({
-        branchId: branches[0]?.id ?? null,
+        branchId: devBranchId || branches[0]?.id || null,
         name: devName.trim(),
         deviceType: devType,
         model: devModel.trim() || undefined,
@@ -197,10 +208,10 @@ export default function AdminAiHubPage() {
   const handleTestPrint = async (id: string, name: string) => {
     try {
       await adminBranchAiService.testPrintDevice(id);
-      showToast(`Đã gửi lệnh in test & xác nhận kết nối tới "${name}"!`);
+      showToast(`Kết nối TCP thành công tới thiết bị "${name}"!`);
       void loadAll();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'In thử thất bại.');
+      showToast(err instanceof Error ? err.message : 'Không thể kết nối TCP tới thiết bị.');
     }
   };
 
@@ -218,9 +229,9 @@ export default function AdminAiHubPage() {
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-ops-ink tracking-tight">AI Hub, Mạng Lưới Chi Nhánh &amp; Thiết Bị LAN</h1>
+          <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Trung Tâm Tự Động Hóa, Chi Nhánh &amp; Thiết Bị LAN</h1>
           <p className="text-sm text-ops-muted mt-0.5">
-            Dự báo nguyên liệu &amp; Auto-PO (UC_OWN_10), Phân tích cảm xúc &amp; Cảnh báo đỏ (UC_OWN_11), Cấu hình Chi nhánh/VietQR/ESC-POS (UC_OWN_01)
+            Dự báo định mức BOM &amp; Auto-PO (UC_OWN_10), Phân loại phản hồi theo quy tắc &amp; Cảnh báo đỏ (UC_OWN_11), Cấu hình Chi nhánh/VietQR/ESC-POS (UC_OWN_01)
           </p>
         </div>
         <button
@@ -237,7 +248,7 @@ export default function AdminAiHubPage() {
       <div className="flex flex-wrap gap-2 border-b border-ops-border">
         {(
           [
-            { id: 'forecast', label: 'AI Dự Báo & Auto-PO', icon: ShoppingCart },
+            { id: 'forecast', label: 'Dự Báo BOM & Auto-PO', icon: ShoppingCart },
             {
               id: 'sentiment',
               label: `Cảm Xúc & Cảnh Báo Đỏ (${sentiment?.unresolvedRedAlertsCount ?? 0})`,
@@ -285,11 +296,12 @@ export default function AdminAiHubPage() {
                 <span className="font-semibold text-ops-muted">Hệ số thời tiết / sự kiện:</span>
                 <select
                   value={factor}
-                  onChange={(e) => setFactor(e.target.value as 'normal' | 'rain' | 'weekend')}
+                  onChange={(e) => setFactor(e.target.value as 'normal' | 'rain' | 'weekend' | 'holiday')}
                   className="px-2 py-1 bg-ops-bg border border-ops-border rounded text-xs font-bold"
                 >
                   <option value="normal">Ngày thường (×1.0)</option>
-                  <option value="weekend">Cuối tuần / Lễ (×1.35)</option>
+                  <option value="weekend">Cuối tuần (×1.35)</option>
+                  <option value="holiday">Ngày lễ / Cao điểm (×1.5)</option>
                   <option value="rain">Trời mưa (×0.85)</option>
                 </select>
               </div>
@@ -705,6 +717,22 @@ export default function AdminAiHubPage() {
               </button>
             </div>
             <form onSubmit={handleAddDevice} className="space-y-3">
+              {branches.length > 0 && (
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Chi nhánh lắp đặt</label>
+                  <select
+                    value={devBranchId || branches[0]?.id || ''}
+                    onChange={(e) => setDevBranchId(e.target.value)}
+                    className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg text-xs"
+                  >
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name} {b.branchCode ? `(${b.branchCode})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold mb-1">Tên thiết bị</label>
                 <input

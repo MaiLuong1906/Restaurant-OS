@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -24,7 +25,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/admin/ai")
 @RequiredArgsConstructor
-@Tag(name = "Admin AI Hub", description = "AI Dự báo nguyên liệu & Auto-PO (UC_OWN_10) và Phân tích cảm xúc & Cảnh báo đỏ (UC_OWN_11)")
+@Tag(name = "Admin Operations Intelligence Hub", description = "Dự báo nguyên liệu & Auto-PO (UC_OWN_10) và Phân loại cảm xúc & Cảnh báo đỏ (UC_OWN_11)")
 public class AdminAiHubController {
 
     private final AdminAiHubService aiHubService;
@@ -42,22 +43,32 @@ public class AdminAiHubController {
 
     @PostMapping("/demand-forecast/generate-pos")
     @PreAuthorize("hasAuthority('INVENTORY:PO:CREATE_APPROVE')")
-    @Operation(summary = "Tự động gom đơn theo Nhà cung cấp và tạo phiếu PO dự trù từ dự báo AI")
+    @Operation(summary = "Tự động gom đơn theo Nhà cung cấp và tạo phiếu PO dự trù (bắt buộc X-Idempotency-Key)")
     public ResponseEntity<ApiResponse<AdminAiHubDtos.AutoPoGenerationResponse>> generateAutoPos(
-            @RequestParam(defaultValue = "normal") String factor
+            @RequestParam(defaultValue = "normal") String factor,
+            @RequestParam(required = false) Long maxTotalVnd,
+            @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey,
+            @AuthenticationPrincipal UserEntity currentUser
     ) {
         return ResponseEntity.ok(ApiResponse.success(
-                aiHubService.generateAutoPurchaseOrders(factor),
+                aiHubService.generateAutoPurchaseOrders(
+                        factor,
+                        idempotencyKey,
+                        maxTotalVnd,
+                        currentUser != null ? currentUser.getId() : null),
                 "Đã tự động khởi tạo các đơn đặt hàng nhà cung cấp (PO)"));
     }
 
     @GetMapping("/sentiment")
     @PreAuthorize("hasAuthority('AI:VOICE_FORECAST_SENTIMENT:EXECUTE')")
-    @Operation(summary = "Phân tích cảm xúc đánh giá khách hàng NLP tiếng Việt & Trung tâm cảnh báo đỏ")
-    public ResponseEntity<ApiResponse<AdminAiHubDtos.SentimentDashboardResponse>> getSentimentDashboard() {
+    @Operation(summary = "Phân loại cảm xúc đánh giá khách hàng (chỉ đọc, có phân trang) & Trung tâm cảnh báo đỏ")
+    public ResponseEntity<ApiResponse<AdminAiHubDtos.SentimentDashboardResponse>> getSentimentDashboard(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "30") int size
+    ) {
         return ResponseEntity.ok(ApiResponse.success(
-                aiHubService.getSentimentDashboard(),
-                "Phân tích cảm xúc đánh giá khách hàng thành công"));
+                aiHubService.getSentimentDashboard(page, size),
+                "Lấy dữ liệu phân loại cảm xúc đánh giá khách hàng thành công"));
     }
 
     @PostMapping("/sentiment/{reviewId}/respond")
