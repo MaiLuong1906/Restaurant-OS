@@ -111,11 +111,15 @@ describe('Guest Menu Showcase (/menu) — Isolation & Rendering', () => {
     expect(qrPageSource).not.toContain("router.push('/menu')");
   });
 
-  it('implements horizontal snap carousel with GPU-only center-card emphasis and reduced-motion support', () => {
+  it('implements single horizontal snap carousel without category tabs/headers and hover/tap/focus overlay', () => {
+    expect(pageSource).not.toContain('role="tablist"');
     expect(carouselSource).toContain('snap-x snap-mandatory');
     expect(carouselSource).toContain('snap-center');
     expect(carouselSource).toContain('ArrowLeft');
     expect(carouselSource).toContain('ArrowRight');
+    expect(cardSource).toContain('opacity-0');
+    expect(cardSource).toContain('group-hover:opacity-100');
+    expect(cardSource).toContain('group-focus-within:opacity-100');
     expect(cardSource).toContain('transition-[transform,opacity]');
     expect(cardSource).toContain('scale-[1.06]');
     expect(cardSource).toContain('scale-[0.96]');

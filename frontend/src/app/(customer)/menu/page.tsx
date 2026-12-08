@@ -9,24 +9,18 @@ import { GuestFooter } from '@/components/guest/GuestFooter';
 import { ShowcaseHeader } from './ShowcaseHeader';
 import { ShowcaseCategoryCarousel } from './ShowcaseCategoryCarousel';
 
-type ShowcaseCategoryKey = 'ALL' | 'APPETIZER' | 'MAIN' | 'SOUP' | 'DESSERT' | 'DRINK';
-
-const SHOWCASE_CATEGORIES: {
-  key: Exclude<ShowcaseCategoryKey, 'ALL'>;
-  label: string;
-}[] = [
-  { key: 'APPETIZER', label: 'Khai vị' },
-  { key: 'MAIN', label: 'Món chính' },
-  { key: 'SOUP', label: 'Món nước & Lẩu' },
-  { key: 'DESSERT', label: 'Tráng miệng' },
-  { key: 'DRINK', label: 'Đồ uống' },
-];
+const CATEGORY_ORDER: Record<string, number> = {
+  APPETIZER: 0,
+  MAIN: 1,
+  SOUP: 2,
+  DESSERT: 3,
+  DRINK: 4,
+};
 
 export default function GuestMenuShowcasePage() {
   const [dishes, setDishes] = React.useState<CustomerDish[]>([]);
   const [loading, setLoading] = React.useState<boolean>(true);
   const [error, setError] = React.useState<string | null>(null);
-  const [activeCategory, setActiveCategory] = React.useState<ShowcaseCategoryKey>('ALL');
   const [searchQuery, setSearchQuery] = React.useState<string>('');
 
   const loadDishes = React.useCallback(async () => {
@@ -50,48 +44,22 @@ export default function GuestMenuShowcasePage() {
     loadDishes();
   }, [loadDishes]);
 
-  const filteredDishes = React.useMemo(() => {
+  const orderedDishes = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return dishes.filter((dish) => {
-      if (activeCategory !== 'ALL' && (dish.subCategory || 'MAIN') !== activeCategory) {
-        return false;
-      }
-      if (!q) return true;
-      const nameMatch = dish.name.toLowerCase().includes(q);
-      const descMatch = (dish.description || '').toLowerCase().includes(q);
-      return nameMatch || descMatch;
+    const filtered = q
+      ? dishes.filter((dish) => {
+          const nameMatch = dish.name.toLowerCase().includes(q);
+          const descMatch = (dish.description || '').toLowerCase().includes(q);
+          return nameMatch || descMatch;
+        })
+      : dishes;
+
+    return [...filtered].sort((a, b) => {
+      const orderA = CATEGORY_ORDER[a.subCategory || 'MAIN'] ?? 99;
+      const orderB = CATEGORY_ORDER[b.subCategory || 'MAIN'] ?? 99;
+      return orderA - orderB;
     });
-  }, [dishes, activeCategory, searchQuery]);
-
-  const groupedSections = React.useMemo(() => {
-    const targetCategories =
-      activeCategory === 'ALL'
-        ? SHOWCASE_CATEGORIES
-        : SHOWCASE_CATEGORIES.filter((c) => c.key === activeCategory);
-
-    return targetCategories
-      .map((cat) => ({
-        ...cat,
-        items: filteredDishes.filter((d) => (d.subCategory || 'MAIN') === cat.key),
-      }))
-      .filter((section) => section.items.length > 0);
-  }, [activeCategory, filteredDishes]);
-
-  const categoryCounts = React.useMemo(() => {
-    const counts: Record<ShowcaseCategoryKey, number> = {
-      ALL: dishes.length,
-      APPETIZER: 0,
-      MAIN: 0,
-      SOUP: 0,
-      DESSERT: 0,
-      DRINK: 0,
-    };
-    for (const d of dishes) {
-      const key = d.subCategory || 'MAIN';
-      counts[key] += 1;
-    }
-    return counts;
-  }, [dishes]);
+  }, [dishes, searchQuery]);
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-[#F5F2EA] text-[#141210] font-sans antialiased selection:bg-[#8C1D2C] selection:text-white flex flex-col">
@@ -99,7 +67,7 @@ export default function GuestMenuShowcasePage() {
 
       <main className="flex-1 pt-24 pb-16 px-4 sm:px-6 lg:px-8 max-w-7xl w-full mx-auto">
         {/* Page Intro Banner */}
-        <section className="text-center max-w-2xl mx-auto mb-10">
+        <section className="text-center max-w-2xl mx-auto mb-8">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E9E4DC]/70 text-xs font-semibold text-[#8C1D2C] mb-3">
             Tinh Hoa Ẩm Thực Hà Thành
           </div>
@@ -111,11 +79,8 @@ export default function GuestMenuShowcasePage() {
           </p>
         </section>
 
-        {/* Search & Category Filters */}
-        <section
-          aria-label="Tìm kiếm và lọc thực đơn"
-          className="mb-10 space-y-4"
-        >
+        {/* Search Bar Only (no category filter tabs) */}
+        <section aria-label="Tìm kiếm món ăn" className="mb-6">
           <div className="relative max-w-md mx-auto">
             <Search
               className="w-4 h-4 text-[#7A6A58] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -140,42 +105,6 @@ export default function GuestMenuShowcasePage() {
               </button>
             )}
           </div>
-
-          <div
-            role="tablist"
-            aria-label="Danh mục món ăn"
-            className="flex flex-wrap items-center justify-center gap-2"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeCategory === 'ALL'}
-              onClick={() => setActiveCategory('ALL')}
-              className={`min-h-[44px] px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
-                activeCategory === 'ALL'
-                  ? 'bg-[#8C1D2C] text-white shadow-xs'
-                  : 'bg-white border border-[#E9E4DC] text-[#141210] hover:bg-[#E9E4DC]/50'
-              }`}
-            >
-              Tất cả ({categoryCounts.ALL})
-            </button>
-            {SHOWCASE_CATEGORIES.map((cat) => (
-              <button
-                key={cat.key}
-                type="button"
-                role="tab"
-                aria-selected={activeCategory === cat.key}
-                onClick={() => setActiveCategory(cat.key)}
-                className={`min-h-[44px] px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
-                  activeCategory === cat.key
-                    ? 'bg-[#8C1D2C] text-white shadow-xs'
-                    : 'bg-white border border-[#E9E4DC] text-[#141210] hover:bg-[#E9E4DC]/50'
-                }`}
-              >
-                {cat.label} ({categoryCounts[cat.key]})
-              </button>
-            ))}
-          </div>
         </section>
 
         {/* Loading State */}
@@ -183,20 +112,13 @@ export default function GuestMenuShowcasePage() {
           <div
             aria-busy="true"
             aria-label="Đang tải thực đơn"
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
+            className="flex gap-5 overflow-hidden py-6 px-4"
           >
-            {Array.from({ length: 8 }).map((_, idx) => (
+            {Array.from({ length: 4 }).map((_, idx) => (
               <div
                 key={idx}
-                className="bg-white border border-[#E9E4DC] rounded-lg overflow-hidden animate-pulse"
-              >
-                <div className="aspect-4/3 w-full bg-[#E9E4DC]/60" />
-                <div className="p-4 space-y-3">
-                  <div className="h-4 w-3/4 rounded bg-[#E9E4DC]/70" />
-                  <div className="h-3 w-full rounded bg-[#E9E4DC]/50" />
-                  <div className="h-4 w-1/3 rounded bg-[#E9E4DC]/70 pt-2" />
-                </div>
-              </div>
+                className="flex-none w-[80vw] sm:w-[300px] aspect-[4/3] bg-white border border-[#E9E4DC] rounded-xl animate-pulse"
+              />
             ))}
           </div>
         )}
@@ -223,7 +145,7 @@ export default function GuestMenuShowcasePage() {
         )}
 
         {/* Empty State */}
-        {!loading && !error && groupedSections.length === 0 && (
+        {!loading && !error && orderedDishes.length === 0 && (
           <div className="max-w-md mx-auto bg-white border border-[#E9E4DC] rounded-lg p-8 text-center space-y-4 shadow-xs">
             <div className="w-12 h-12 mx-auto rounded-full bg-[#F5F2EA] text-[#8C1D2C] flex items-center justify-center">
               <UtensilsCrossed className="w-6 h-6" />
@@ -232,15 +154,12 @@ export default function GuestMenuShowcasePage() {
               Chưa tìm thấy món phù hợp
             </p>
             <p className="text-sm text-[#7A6A58]">
-              Hiện không có món ăn nào khớp với bộ lọc hoặc từ khóa bạn đã chọn.
+              Hiện không có món ăn nào khớp với từ khóa bạn đã nhập.
             </p>
-            {(activeCategory !== 'ALL' || searchQuery.trim().length > 0) && (
+            {searchQuery.trim().length > 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  setActiveCategory('ALL');
-                  setSearchQuery('');
-                }}
+                onClick={() => setSearchQuery('')}
                 className="inline-flex items-center justify-center min-h-[48px] px-6 py-2.5 rounded-lg border border-[#E9E4DC] bg-[#F5F2EA] hover:bg-[#E9E4DC] text-[#141210] text-sm font-semibold transition-colors"
               >
                 Xem toàn bộ thực đơn
@@ -249,22 +168,13 @@ export default function GuestMenuShowcasePage() {
           </div>
         )}
 
-        {/* Dish Sections by Category (Horizontal Snap Carousel) */}
-        {!loading && !error && groupedSections.length > 0 && (
-          <div className="space-y-12">
-            {groupedSections.map((section) => (
-              <ShowcaseCategoryCarousel
-                key={section.key}
-                categoryKey={section.key}
-                label={section.label}
-                dishes={section.items}
-              />
-            ))}
-          </div>
+        {/* Single Horizontal Dish Row */}
+        {!loading && !error && orderedDishes.length > 0 && (
+          <ShowcaseCategoryCarousel dishes={orderedDishes} />
         )}
 
         {/* Single Reservation CTA Banner */}
-        <section className="mt-16 bg-white border border-[#E9E4DC] rounded-lg p-8 text-center space-y-4 shadow-xs">
+        <section className="mt-12 bg-white border border-[#E9E4DC] rounded-lg p-8 text-center space-y-4 shadow-xs">
           <h2 className="text-xl sm:text-2xl font-bold text-[#141210]">
             Sẵn sàng thưởng thức hương vị Phố Cổ?
           </h2>

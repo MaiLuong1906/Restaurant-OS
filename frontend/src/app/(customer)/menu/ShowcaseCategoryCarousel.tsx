@@ -6,20 +6,22 @@ import type { CustomerDish } from '../../../lib/customer-menu-data';
 import { ShowcaseDishCard } from './ShowcaseDishCard';
 
 interface ShowcaseCategoryCarouselProps {
-  categoryKey: string;
-  label: string;
   dishes: CustomerDish[];
 }
 
 export function ShowcaseCategoryCarousel({
-  categoryKey,
-  label,
   dishes,
 }: ShowcaseCategoryCarouselProps) {
   const trackRef = React.useRef<HTMLDivElement | null>(null);
   const cardRefs = React.useRef<(HTMLDivElement | null)[]>([]);
   const [activeIndex, setActiveIndex] = React.useState(0);
-  const dragState = React.useRef({ isDown: false, startX: 0, scrollLeft: 0 });
+  const [openDishId, setOpenDishId] = React.useState<string | null>(null);
+  const dragState = React.useRef({
+    isDown: false,
+    startX: 0,
+    scrollLeft: 0,
+    movedPx: 0,
+  });
 
   const updateCenterCard = React.useCallback(() => {
     const track = trackRef.current;
@@ -89,6 +91,7 @@ export function ShowcaseCategoryCarousel({
       isDown: true,
       startX: e.pageX - track.offsetLeft,
       scrollLeft: track.scrollLeft,
+      movedPx: 0,
     };
   };
 
@@ -97,6 +100,10 @@ export function ShowcaseCategoryCarousel({
     if (!track || !dragState.current.isDown) return;
     e.preventDefault();
     const x = e.pageX - track.offsetLeft;
+    dragState.current.movedPx = Math.max(
+      dragState.current.movedPx,
+      Math.abs(x - dragState.current.startX),
+    );
     const walk = (x - dragState.current.startX) * 1.2;
     track.scrollLeft = dragState.current.scrollLeft - walk;
   };
@@ -105,59 +112,54 @@ export function ShowcaseCategoryCarousel({
     dragState.current.isDown = false;
   };
 
+  const handleToggleCard = (dishId: string) => {
+    // Ignore click if user was swiping/dragging horizontally
+    if (dragState.current.movedPx > 8) {
+      dragState.current.movedPx = 0;
+      return;
+    }
+    setOpenDishId((prev) => (prev === dishId ? null : dishId));
+  };
+
   const isSingle = dishes.length <= 1;
 
   return (
-    <section aria-labelledby={`cat-${categoryKey}`}>
-      <div className="flex items-center justify-between border-b border-[#E9E4DC] pb-3 mb-4 gap-3">
-        <div className="flex items-baseline gap-3">
-          <h2
-            id={`cat-${categoryKey}`}
-            className="text-xl sm:text-2xl font-bold text-[#141210] tracking-tight"
+    <section aria-label="Danh sách món thực đơn">
+      {!isSingle && (
+        <div className="flex items-center justify-end gap-2 mb-3">
+          <button
+            type="button"
+            onClick={() => scrollToIndex(activeIndex - 1)}
+            disabled={activeIndex === 0}
+            aria-label="Lướt sang trái"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border border-[#E9E4DC] bg-white text-[#141210] hover:bg-[#E9E4DC]/60 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           >
-            {label}
-          </h2>
-          <span className="text-xs font-semibold text-[#7A6A58]">
-            {dishes.length} món
-          </span>
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollToIndex(activeIndex + 1)}
+            disabled={activeIndex >= dishes.length - 1}
+            aria-label="Lướt sang phải"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border border-[#E9E4DC] bg-white text-[#141210] hover:bg-[#E9E4DC]/60 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
         </div>
-
-        {!isSingle && (
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => scrollToIndex(activeIndex - 1)}
-              disabled={activeIndex === 0}
-              aria-label={`Lướt sang trái trong ${label}`}
-              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border border-[#E9E4DC] bg-white text-[#141210] hover:bg-[#E9E4DC]/60 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToIndex(activeIndex + 1)}
-              disabled={activeIndex >= dishes.length - 1}
-              aria-label={`Lướt sang phải trong ${label}`}
-              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border border-[#E9E4DC] bg-white text-[#141210] hover:bg-[#E9E4DC]/60 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              <ChevronRight className="w-5 h-5" />
-            </button>
-          </div>
-        )}
-      </div>
+      )}
 
       <div
         ref={trackRef}
         tabIndex={0}
         role="region"
-        aria-label={`Danh sách món ${label}`}
+        aria-label="Hàng lướt thực đơn"
         onScroll={handleScroll}
         onKeyDown={handleKeyDown}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={stopDragging}
         onMouseLeave={stopDragging}
-        className={`flex gap-5 overflow-x-auto snap-x snap-mandatory scroll-smooth py-5 px-[10vw] sm:px-6 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8C1D2C] rounded-lg select-none cursor-grab active:cursor-grabbing [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden ${
+        className={`flex gap-5 overflow-x-auto snap-x snap-mandatory scroll-smooth py-6 px-[10vw] sm:px-6 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8C1D2C] rounded-lg select-none cursor-grab active:cursor-grabbing [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden ${
           isSingle ? 'justify-center' : ''
         }`}
       >
@@ -169,7 +171,12 @@ export function ShowcaseCategoryCarousel({
             }}
             className="flex-none w-[80vw] sm:w-[300px] snap-center"
           >
-            <ShowcaseDishCard dish={dish} isCentered={idx === activeIndex} />
+            <ShowcaseDishCard
+              dish={dish}
+              isCentered={idx === activeIndex}
+              isOpen={openDishId === dish.id}
+              onToggleOpen={() => handleToggleCard(dish.id)}
+            />
           </div>
         ))}
       </div>
