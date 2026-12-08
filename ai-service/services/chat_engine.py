@@ -286,7 +286,11 @@ class ChatEngine:
             "bàn nào cũng đc", "ban nao cung dc",
             "bàn nào cũng", "ban nao cung",
             "tùy quán", "tuy quan", "tuỳ quán",
+            "tùy bạn", "tuy ban", "tuỳ bạn",
+            "tùy em", "tuy em", "tuỳ em",
+            "tùy nhà hàng", "tuy nha hang", "tuỳ nhà hàng",
             "quán chọn giúp", "quan chon giup",
+            "bạn chọn giúp", "ban chon giup",
             "chọn giúp", "chon giup",
             "bàn nào trống", "ban nao trong",
             "bàn nào còn trống", "ban nao con trong",
@@ -471,36 +475,65 @@ class ChatEngine:
                 slots["date"] = valid_d
             elif inv_d:
                 slots["invalid_date"] = inv_d
-        elif any(kw in msg for kw in ["ngày kia", "ngay kia"]) or re.search(r'\b(?:mốt|mot)\b', msg):
-            slots["date"] = (today + datetime.timedelta(days=2)).strftime("%Y-%m-%d")
-        elif any(kw in msg for kw in ["ngày mai", "ngay mai", "tối mai", "toi mai", "trưa mai", "trua mai", "sáng mai", "sang mai", "tomorrow"]) or re.search(r'\bmai\b', msg):
-            slots["date"] = (today + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-        elif any(kw in msg for kw in ["hôm qua", "hom qua", "yesterday"]):
-            slots["date"] = (today - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-        elif any(kw in msg for kw in ["hôm nay", "hom nay", "tối nay", "toi nay", "trưa nay", "trua nay", "chiều nay", "chieu nay", "today", "tonight"]):
-            slots["date"] = today.strftime("%Y-%m-%d")
         else:
-            weekday_patterns = [
-                (["thứ 2", "thu 2", "thứ hai", "thu hai"], 0),
-                (["thứ 3", "thu 3", "thứ ba", "thu ba"], 1),
-                (["thứ 4", "thu 4", "thứ tư", "thu tu"], 2),
-                (["thứ 5", "thu 5", "thứ năm", "thu nam"], 3),
-                (["thứ 6", "thu 6", "thứ sáu", "thu sau"], 4),
-                (["thứ 7", "thu 7", "thứ bảy", "thu bay"], 5),
-                (["chủ nhật", "chu nhat"], 6),
-            ]
-            target_wd = None
-            for kws, wd in weekday_patterns:
-                if any(kw in msg for kw in kws):
-                    target_wd = wd
-                    break
-            if target_wd is not None:
-                if "tuần sau" in msg or "tuan sau" in msg:
-                    days_to_next_monday = 7 - today.weekday()
-                    slots["date"] = (today + datetime.timedelta(days=days_to_next_monday + target_wd)).strftime("%Y-%m-%d")
-                else:
-                    days_ahead = (target_wd - today.weekday()) % 7
-                    slots["date"] = (today + datetime.timedelta(days=days_ahead)).strftime("%Y-%m-%d")
+            en_months = {
+                "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+                "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+                "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+                "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+            }
+            en_md = re.search(r'\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?\b', msg)
+            en_dm = re.search(r'\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?:,?\s*(\d{4}))?\b', msg)
+            if en_md:
+                m = en_months[en_md.group(1)]
+                d = int(en_md.group(2))
+                has_y = bool(en_md.group(3))
+                y = int(en_md.group(3)) if has_y else today.year
+                valid_d, inv_d = self._validate_and_format_date(y, m, d, has_y, f"{d}/{m}", today)
+                if valid_d:
+                    slots["date"] = valid_d
+                elif inv_d:
+                    slots["invalid_date"] = inv_d
+            elif en_dm:
+                d = int(en_dm.group(1))
+                m = en_months[en_dm.group(2)]
+                has_y = bool(en_dm.group(3))
+                y = int(en_dm.group(3)) if has_y else today.year
+                valid_d, inv_d = self._validate_and_format_date(y, m, d, has_y, f"{d}/{m}", today)
+                if valid_d:
+                    slots["date"] = valid_d
+                elif inv_d:
+                    slots["invalid_date"] = inv_d
+            elif any(kw in msg for kw in ["ngày kia", "ngay kia"]) or re.search(r'\b(?:mốt|mot)\b', msg):
+                slots["date"] = (today + datetime.timedelta(days=2)).strftime("%Y-%m-%d")
+            elif any(kw in msg for kw in ["ngày mai", "ngay mai", "tối mai", "toi mai", "trưa mai", "trua mai", "sáng mai", "sang mai", "tomorrow"]) or re.search(r'\bmai\b', msg):
+                slots["date"] = (today + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+            elif any(kw in msg for kw in ["hôm qua", "hom qua", "yesterday"]):
+                slots["date"] = (today - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+            elif any(kw in msg for kw in ["hôm nay", "hom nay", "tối nay", "toi nay", "trưa nay", "trua nay", "chiều nay", "chieu nay", "today", "tonight"]):
+                slots["date"] = today.strftime("%Y-%m-%d")
+            else:
+                weekday_patterns = [
+                    (["thứ 2", "thu 2", "thứ hai", "thu hai"], 0),
+                    (["thứ 3", "thu 3", "thứ ba", "thu ba"], 1),
+                    (["thứ 4", "thu 4", "thứ tư", "thu tu"], 2),
+                    (["thứ 5", "thu 5", "thứ năm", "thu nam"], 3),
+                    (["thứ 6", "thu 6", "thứ sáu", "thu sau"], 4),
+                    (["thứ 7", "thu 7", "thứ bảy", "thu bay"], 5),
+                    (["chủ nhật", "chu nhat"], 6),
+                ]
+                target_wd = None
+                for kws, wd in weekday_patterns:
+                    if any(kw in msg for kw in kws):
+                        target_wd = wd
+                        break
+                if target_wd is not None:
+                    if "tuần sau" in msg or "tuan sau" in msg:
+                        days_to_next_monday = 7 - today.weekday()
+                        slots["date"] = (today + datetime.timedelta(days=days_to_next_monday + target_wd)).strftime("%Y-%m-%d")
+                    else:
+                        days_ahead = (target_wd - today.weekday()) % 7
+                        slots["date"] = (today + datetime.timedelta(days=days_ahead)).strftime("%Y-%m-%d")
 
         # 3. Time (kiểm tra lựa chọn mơ hồ "A hoặc B" và giờ đích sau "sang/thành" trước khi parse 1 giờ)
         time_alt = re.search(
@@ -1322,7 +1355,10 @@ class ChatEngine:
             extra_price_under = re.search(r'(?:món|mon).{0,25}(?:dưới|duoi|<)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b', msg)
             extra_price_over = re.search(r'(?:món|mon).{0,25}(?:trên|tren|>)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b', msg)
             is_menu_price_in_booking = bool(extra_price_under or extra_price_over)
-            if (extra_policy_topics or is_explicit_menu_browse or is_menu_superlative_in_booking or is_menu_price_in_booking) and not current_slots.get("table_id"):
+            is_en_or_vn_dish_price_in_booking = any(kw in msg for kw in [
+                "how much", "price of", "beef pho", "giá bao nhiêu", "gia bao nhieu", "bao nhiêu tiền", "bao nhieu tien",
+            ])
+            if (extra_policy_topics or is_explicit_menu_browse or is_menu_superlative_in_booking or is_menu_price_in_booking or is_en_or_vn_dish_price_in_booking) and not current_slots.get("table_id"):
                 decision = {
                     "name": "check_table_availability",
                     "arguments": {
@@ -1334,7 +1370,7 @@ class ChatEngine:
                 }
                 if extra_policy_topics:
                     decision["extra_policy_topics"] = extra_policy_topics
-                if is_explicit_menu_browse or is_menu_superlative_in_booking or is_menu_price_in_booking:
+                if is_explicit_menu_browse or is_menu_superlative_in_booking or is_menu_price_in_booking or is_en_or_vn_dish_price_in_booking:
                     b_max_extra = None
                     b_min_extra = None
                     if extra_price_under:
@@ -1343,10 +1379,11 @@ class ChatEngine:
                     if extra_price_over:
                         raw_o = extra_price_over.group(1).strip().lower()
                         b_min_extra = int(re.sub(r'[.,k\s]', '', raw_o)) * (1000 if raw_o.endswith("k") else 1)
+                    menu_q = "phở bò" if ("beef pho" in msg or "pho" in msg) else ("thực đơn" if not is_en_or_vn_dish_price_in_booking else message)
                     decision["extra_menu_tool"] = {
                         "name": "search_menu",
                         "arguments": {
-                            "query": "thực đơn",
+                            "query": menu_q,
                             "diet_preference": None,
                             "budget_max": b_max_extra,
                         },
@@ -2287,10 +2324,19 @@ class ChatEngine:
                                 "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận giúp bạn nhé!"
                             )
                         elif unmatched_topic == "outdoor_seating":
-                            final_text = (
-                                "Dạ hiện tại hệ thống chưa có thông tin về khu vực chỗ ngồi ngoài trời tại Nhà hàng Phố Cổ ạ. "
-                                "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận giúp bạn nhé!"
+                            is_en_msg = bool(re.search(r'\b(?:do\s+you|have|outdoor|seating|patio|outside)\b', msg_lower)) and not any(
+                                kw in msg_lower for kw in ["quán", "không", "bàn", "ngoài"]
                             )
+                            if is_en_msg:
+                                final_text = (
+                                    "Sorry, our system currently does not have information about outdoor seating at Pho Co Restaurant. "
+                                    "Please contact our hotline at **0979880454** for direct confirmation!"
+                                )
+                            else:
+                                final_text = (
+                                    "Dạ hiện tại hệ thống chưa có thông tin về khu vực chỗ ngồi ngoài trời tại Nhà hàng Phố Cổ ạ. "
+                                    "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận giúp bạn nhé!"
+                                )
                         elif unmatched_topic == "vip_table":
                             final_text = (
                                 "Dạ hiện tại hệ thống chưa có thông tin chi tiết về bàn VIP / phòng VIP tại Nhà hàng Phố Cổ ạ. "

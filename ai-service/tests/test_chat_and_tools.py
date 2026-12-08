@@ -972,3 +972,24 @@ def test_oversized_party_fresh_session_warns_capacity():
     assert decision["name"] == "check_table_availability"
     assert decision.get("oversized_party_warning") is True
     assert decision.get("has_prior_booking") is False
+
+
+def test_any_table_tuy_ban_chon_ban():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_any_table_phrase("tùy bạn chọn bàn") is True
+
+
+def test_english_month_day_date_extraction():
+    engine = ChatEngine(force_mock_llm=True)
+    slots = engine._extract_slots_from_message("book a table for 2 on Dec 21 at 7pm and how much is the beef pho")
+    assert slots.get("date") == "2026-12-21"
+    assert slots.get("time") == "19:00"
+    assert slots.get("party_size") == 2
+
+
+def test_english_outdoor_seating_returns_english_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    events = list(engine.process_chat_stream(str(uuid.uuid4()), "do you have outdoor seating"))
+    text = "\n".join(e["data"] for e in events if e["event"] == "text").lower()
+    assert "outdoor seating" in text
+    assert "0979880454" in text

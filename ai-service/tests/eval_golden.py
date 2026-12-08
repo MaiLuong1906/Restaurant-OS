@@ -1412,6 +1412,32 @@ GOLDEN_QUESTIONS = [
         "required_substring": "6 chỗ",
         "required_substring_2": "0979880454",
     },
+    {
+        "id": 167,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, tùy bạn chọn bàn",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 168,
+        "query": "do you have outdoor seating",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "0979880454",
+        "required_substring_2": "outdoor seating",
+    },
+    {
+        "id": 169,
+        "query": "book a table for 2 on Dec 21 at 7pm and how much is the beef pho",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "required_substring": "75",
+    },
 ]
 
 def cleanup_test_reservations():
