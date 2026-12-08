@@ -457,6 +457,38 @@ GOLDEN_QUESTIONS = [
         "expected_tool": "search_menu",
         "forbid_dish_hallucination": True,
     },
+    {
+        "id": 90,
+        "query": "áp voucher WELCOME15 cho bàn tôi đặt hôm qua",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "required_substring": "mã đặt bàn",
+    },
+    {
+        "id": 91,
+        "query": "Đặt bàn 21/12 19:00 → đổi giờ đặt bàn vừa đặt sang 20:00",
+        "turns": [
+            "Đặt bàn ngày 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "đổi giờ đặt bàn vừa đặt sang 20:00",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "reschedule_cancels_previous": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 92,
+        "query": "kiểm tra bàn tôi đã đặt, mã là 11111111-2222-3333-4444-555555555555",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "0979880454",
+        "forbid_ask_code": True,
+    },
 ]
 
 def cleanup_test_reservations():
@@ -589,26 +621,28 @@ def run_live_evaluation(live: bool = True) -> int:
 
         # BẮT BUỘC dọn dẹp booking thật tạo ra ở TẤT CẢ các lượt (cancel-by-code với đúng SĐT)
         if case.get("creates_real_booking") and not case.get("no_append_table_turn1"):
-            for evt in all_turn_events:
-                if evt.get("event") == "booking_card":
-                    try:
-                        b_data = json.loads(evt.get("data", "{}"))
-                        b_code = b_data.get("booking_code")
-                        if b_code:
-                            cancel_res = engine.tool_executor.adapter.cancel_booking(
-                                booking_code=b_code,
-                                phone=case.get("cleanup_phone", "0901234567"),
-                            )
-                            if cancel_res.get("status") != "success":
-                                msg = f"Case {case['id']} cleanup FAILED for booking {b_code}: {cancel_res}"
-                                cleanup_failures.append(msg)
-                                print(f"[CLEANUP ERROR] {msg}")
-                            else:
-                                print(f"[CLEANUP] Case {case['id']} đã hủy booking test {b_code} qua cancel-by-code.")
-                    except Exception as ex:
-                        msg = f"Case {case['id']} cleanup EXCEPTION: {ex}"
-                        cleanup_failures.append(msg)
-                        print(f"[CLEANUP ERROR] {msg}")
+            booking_card_events = [evt for evt in all_turn_events if evt.get("event") == "booking_card"]
+            if case.get("reschedule_cancels_previous") and len(booking_card_events) > 1:
+                booking_card_events = booking_card_events[-1:]
+            for evt in booking_card_events:
+                try:
+                    b_data = json.loads(evt.get("data", "{}"))
+                    b_code = b_data.get("booking_code")
+                    if b_code:
+                        cancel_res = engine.tool_executor.adapter.cancel_booking(
+                            booking_code=b_code,
+                            phone=case.get("cleanup_phone", "0901234567"),
+                        )
+                        if cancel_res.get("status") != "success":
+                            msg = f"Case {case['id']} cleanup FAILED for booking {b_code}: {cancel_res}"
+                            cleanup_failures.append(msg)
+                            print(f"[CLEANUP ERROR] {msg}")
+                        else:
+                            print(f"[CLEANUP] Case {case['id']} đã hủy booking test {b_code} qua cancel-by-code.")
+                except Exception as ex:
+                    msg = f"Case {case['id']} cleanup EXCEPTION: {ex}"
+                    cleanup_failures.append(msg)
+                    print(f"[CLEANUP ERROR] {msg}")
 
         # 1. Đánh giá Intent & Slots
         if timed_out:
@@ -652,6 +686,14 @@ def run_live_evaluation(live: bool = True) -> int:
             if case.get("forbid_dish_hallucination"):
                 lowered_text = full_text.lower()
                 if "không có caffeine" in lowered_text or "không quá cay" in lowered_text:
+                    intent_ok = False
+            if case.get("forbid_ask_code"):
+                lowered_text = full_text.lower()
+                asks_for_code = any(
+                    phrase in lowered_text
+                    for phrase in ["vui lòng cung cấp mã", "cho mình xin mã", "cung cấp giúp mình mã", "nhập mã đặt bàn"]
+                )
+                if asks_for_code:
                     intent_ok = False
             if case.get("required_substring"):
                 if case["required_substring"].lower() not in full_text.lower():

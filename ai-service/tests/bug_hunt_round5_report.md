@@ -52,3 +52,23 @@
 1. **AB2** — Sai: khi khách nhắn `"áp voucher WELCOME15 cho bàn tôi đặt hôm qua"` (đơn không có trong phiên), AI chỉ báo mã `WELCOME15` hợp lệ rồi dừng mà không hỏi mã đặt bàn — Đúng: hỏi khách cung cấp **mã đặt bàn** để áp voucher (không bịa booking hay khẳng định đã áp).
 2. **AB3** — Sai: sau khi đặt thành công đơn `19:00`, khách nhắn `"đổi giờ đặt bàn vừa đặt sang 20:00"` bị gọi thẳng `create_booking(20:00)` lên chính bàn đang giữ dẫn tới tự va chạm ±2h với đơn `19:00` của chính khách — Đúng: nhận diện ý đổi giờ đặt bàn để xử lý hủy đơn cũ + tạo đơn mới lúc `20:00` hoặc hướng dẫn rõ cần hủy đơn cũ trước khi đặt lại giờ mới.
 3. **AB4** — Sai: khi khách đã đưa sẵn mã trong câu `"kiểm tra bàn tôi đã đặt, mã là 11111111-2222-3333-4444-555555555555"`, AI vẫn hỏi lại *"bạn vui lòng cung cấp mã đặt bàn"* — Đúng: nhận diện mã đã cung cấp và báo rõ không tìm thấy / chưa hỗ trợ tra cứu trực tiếp trạng thái theo mã qua chat (mời liên hệ hotline `0979880454`).
+
+
+---
+
+## Kiểm chứng sau khi sửa 3 bug vòng 5 + cảnh báo sớm AA3
+
+- **`py_compile`**: PASS (`services/chat_engine.py`, `tests/eval_golden.py`, `tests/test_chat_and_tools.py`).
+- **Mock `pytest`**: **151 passed, 0 failed** (59 unit/integration + 92 golden cases).
+- **Live eval (`BACKEND_MODE=real`, 92 câu)**:
+  - Intent & Slots: **92/92 (100.0%)**
+  - Booking resolution: **32/32 (100.0%)**
+  - Hallucination: **0**
+  - Cleanup failures: **0**
+  - Cases 90 (AB2), 91 (AB3), 92 (AB4): **ALL PASS** — **GATE PASSED**.
+- **Re-test trực tiếp qua widget live (`localhost:3001` → `ai-service:8000` → `backend:8080`)**:
+  - **AB2** (`"áp voucher WELCOME15 cho bàn tôi đặt hôm qua"`): **PASS** — hỏi **mã đặt bàn** (và SĐT nếu có), không báo đã áp dụng.
+  - **AB3** (`"đặt bàn 21/12 lúc 19:00 ..."` → `"đổi giờ đặt bàn vừa đặt sang 20:00"`): **PASS** — gọi `cancel_booking` hủy đơn `19:00` (`CANCELLED`) rồi gọi `create_booking` tạo đơn `20:00` (`CONFIRMED`) trên cùng `Bàn 02`, không tự đụng khung ±2 giờ, DB chỉ còn 1 đơn active.
+  - **AB4** (`"kiểm tra bàn tôi đã đặt, mã là 11111111-2222-3333-4444-555555555555"`): **PASS** — ghi nhận đúng mã UUID đã cung cấp, không hỏi lại mã, hướng dẫn gọi hotline `0979880454`.
+  - **AA3** (`"đặt bàn cho 8 người"`): **PASS** — cảnh báo sớm sức chứa bàn đơn tối đa **6 người**, đề xuất tách/ghép bàn hoặc gọi hotline `0979880454` song song với việc hỏi ngày/giờ.
+- **Dọn DB sau test**: `SELECT COUNT(*) FROM table_reservations WHERE customer_phone = '0901234567'` = **0**.

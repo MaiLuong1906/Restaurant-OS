@@ -507,3 +507,46 @@ def test_extract_name_keeps_trailing_digit_without_breaking_phone():
     s2 = engine._extract_slots_from_message("tên An 0901234567")
     assert s2["name"] == "An"
     assert s2["phone"] == "0901234567"
+
+
+def test_reschedule_booking_intent_triggers_cancel_and_rebook():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+        "last_booking_snapshot": {
+            "booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "table_id": "Bàn 02 (Tầng 1 - Sảnh Chính)",
+            "phone": "0901234567",
+        },
+        "last_booking_cancelled": False,
+        "date": "2026-12-21",
+        "time": "19:00",
+        "party_size": 2,
+        "name": "An",
+        "phone": "0901234567",
+        "table_id": "f9807f70-fb48-4e6a-86ad-6d5f5f2fc2d8",
+    }
+
+    assert engine._is_reschedule_booking_intent("đổi giờ đặt bàn vừa đặt sang 20:00") is True
+    decision = engine._simulate_tool_decision("đổi giờ đặt bàn vừa đặt sang 20:00", session_id=sid, update_state=False)
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["time"] == "20:00"
+    assert decision.get("reschedule_cancel_code") == "6e61a8d6-576f-4d56-9aac-bc1021438ab2"
+
+
+def test_extract_booking_code_from_lookup_message():
+    engine = ChatEngine(force_mock_llm=True)
+
+    msg = "kiểm tra bàn tôi đã đặt, mã là 11111111-2222-3333-4444-555555555555"
+    assert engine._extract_booking_code_from_message(msg) == "11111111-2222-3333-4444-555555555555"
+    sid = str(uuid.uuid4())
+    events = list(engine.process_chat_stream(sid, msg))
+    text = "\n".join(e["data"] for e in events if e["event"] == "text")
+    assert "11111111-2222-3333-4444-555555555555" in text
+    assert "0979880454" in text
+    assert "vui lòng cung cấp **mã đặt bàn**" not in text.lower()
