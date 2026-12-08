@@ -3,12 +3,55 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 from typing import Optional, List, Dict, Any
+import asyncio
+import logging
+import threading
 import time
 import json
 import uuid
 
+from config import get_settings
 from services.chat_engine import ChatEngine
 from services.logger import ChatLogger
+
+logger = logging.getLogger(__name__)
+
+RATE_LIMIT_ERROR_MESSAGE = "Quý khách nhắn hơi nhanh, vui lòng chờ giây lát ạ!"
+ENDPOINT_TIMEOUT_ERROR_MESSAGE = "Dạ hệ thống đang xử lý hơi lâu, quý khách vui lòng thử lại sau giây lát ạ!"
+GENERIC_ERROR_MESSAGE = "Rất tiếc, hệ thống tạm thời gặp trục trặc khi kết nối. Quý khách vui lòng thử lại sau giây lát ạ!"
+
+
+class SessionRateLimiter:
+    """In-memory sliding-window rate limiter per session_id (no external DB)."""
+
+    def __init__(self, max_messages: int = 10, window_seconds: float = 60.0):
+        self.max_messages = max_messages
+        self.window_seconds = window_seconds
+        self._timestamps: Dict[str, List[float]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, session_id: str, now: Optional[float] = None) -> bool:
+        current = time.monotonic() if now is None else now
+        cutoff = current - self.window_seconds
+        with self._lock:
+            history = [ts for ts in self._timestamps.get(session_id, []) if ts > cutoff]
+            if len(history) >= self.max_messages:
+                self._timestamps[session_id] = history
+                return False
+            history.append(current)
+            self._timestamps[session_id] = history
+            return True
+
+    def reset(self) -> None:
+        with self._lock:
+            self._timestamps.clear()
+
+
+_settings = get_settings()
+session_rate_limiter = SessionRateLimiter(
+    max_messages=_settings.rate_limit_max_messages,
+    window_seconds=_settings.rate_limit_window_seconds,
+)
 
 app = FastAPI(
     title="Restaurant OS — AI Microservice",
@@ -81,17 +124,48 @@ async def chat_stream(req: ChatRequest):
     except ValueError:
         raise HTTPException(status_code=400, detail="session_id must be a valid UUID")
 
-    async def event_generator():
-        try:
-            for item in chat_engine.process_chat_stream(str(uuid_obj), req.message):
-                yield {
-                    "event": item["event"],
-                    "data": item["data"]
-                }
-        except Exception as e:
+    session_key = str(uuid_obj)
+
+    if not session_rate_limiter.allow(session_key):
+        async def rate_limited_generator():
             yield {
                 "event": "error",
-                "data": "Rất tiếc, hệ thống tạm thời gặp trục trặc khi kết nối. Quý khách vui lòng thử lại sau giây lát ạ!"
+                "data": RATE_LIMIT_ERROR_MESSAGE,
+            }
+        return EventSourceResponse(rate_limited_generator())
+
+    async def event_generator():
+        endpoint_timeout = get_settings().chat_endpoint_timeout_seconds
+        deadline = time.monotonic() + endpoint_timeout
+        stream_iter = chat_engine.process_chat_stream(session_key, req.message)
+        sentinel = object()
+
+        def _next_item():
+            return next(stream_iter, sentinel)
+
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise asyncio.TimeoutError()
+                item = await asyncio.wait_for(asyncio.to_thread(_next_item), timeout=remaining)
+                if item is sentinel:
+                    break
+                yield {
+                    "event": item["event"],
+                    "data": item["data"],
+                }
+        except asyncio.TimeoutError:
+            logger.warning("Chat endpoint timed out after %.1fs", endpoint_timeout)
+            yield {
+                "event": "error",
+                "data": ENDPOINT_TIMEOUT_ERROR_MESSAGE,
+            }
+        except Exception as e:
+            logger.error("Chat endpoint error: %s", type(e).__name__)
+            yield {
+                "event": "error",
+                "data": GENERIC_ERROR_MESSAGE,
             }
 
     return EventSourceResponse(event_generator())

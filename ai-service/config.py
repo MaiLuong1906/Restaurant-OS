@@ -20,6 +20,12 @@ class Settings(BaseSettings):
     llm_fallback_model: str = "qwen/qwen3.8-27b"
     embedding_model: str = "BAAI/bge-m3"
 
+    # Production hardening settings (timeouts & per-session rate limit)
+    llm_timeout_seconds: float = 30.0
+    chat_endpoint_timeout_seconds: float = 35.0
+    rate_limit_max_messages: int = 10
+    rate_limit_window_seconds: float = 60.0
+
     # Backend API integration
     backend_api_url: str = "http://localhost:8080/api/v1"
     backend_mode: str = "mock"

@@ -112,6 +112,76 @@ export interface CallStaffResponse {
   message: string;
 }
 
+export type BackendPaymentMethod = 'VIETQR' | 'CASH' | 'POS_CARD';
+
+export interface RequestPaymentRequest {
+  paymentMethod: BackendPaymentMethod;
+  idempotencyKey?: string;
+}
+
+export interface RequestPaymentResponse {
+  orderId: string;
+  orderCode: string;
+  tableId: string;
+  tableNumber: string;
+  tableStatus: string;
+  paymentMethod: BackendPaymentMethod;
+  subtotal: number;
+  discountAmount: number;
+  taxAmount: number;
+  serviceCharge: number;
+  finalAmount: number;
+  vietQrUrl?: string | null;
+  bankId: string;
+  accountNo: string;
+  accountName: string;
+  transferContent: string;
+  message: string;
+}
+
+export interface CreateCustomerReviewRequest {
+  orderId: string;
+  ratingStars: number;
+  foodQualityScore?: number | null;
+  serviceScore?: number | null;
+  comment?: string | null;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  idempotencyKey?: string;
+}
+
+export interface CustomerReviewResponse {
+  id: string;
+  orderId: string;
+  ratingStars: number;
+  foodQualityScore?: number | null;
+  serviceScore?: number | null;
+  comment?: string | null;
+  customerName?: string | null;
+  sentimentLabel?: string | null;
+  alertTriggered: boolean;
+  createdAt: string;
+  message: string;
+}
+
+export interface PublicReviewItemDto {
+  id: string;
+  ratingStars: number;
+  foodQualityScore?: number | null;
+  serviceScore?: number | null;
+  comment?: string | null;
+  customerName: string;
+  sentimentLabel?: string | null;
+  managerResponse?: string | null;
+  createdAt: string;
+}
+
+export interface PublicReviewsSummaryResponse {
+  averageRating: number;
+  totalReviews: number;
+  reviews: PublicReviewItemDto[];
+}
+
 export function extractCooldownSecondsFromError(
   err: unknown,
   fallbackSeconds = 60
@@ -544,5 +614,59 @@ export const customerMenuService = {
         }),
       }
     );
+  },
+
+  /**
+   * Slice 3 (UC05): Khách hàng yêu cầu thanh toán & lấy VietQR động chuẩn NAPAS
+   * Endpoint: POST /api/v1/customer/orders/{orderId}/request-payment
+   */
+  async requestPayment(
+    orderId: string,
+    req: RequestPaymentRequest,
+    idempotencyKey: string = generateIdempotencyKey()
+  ): Promise<RequestPaymentResponse> {
+    if (!isUuid(orderId)) {
+      throw new ApiError('INVALID_ORDER_ID', 'Mã đơn hàng không hợp lệ', 400);
+    }
+    return await fetchApi<RequestPaymentResponse>(
+      `/customer/orders/${orderId}/request-payment`,
+      {
+        method: 'POST',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({
+          paymentMethod: req.paymentMethod,
+          idempotencyKey,
+        }),
+      }
+    );
+  },
+
+  /**
+   * Slice 4 (UC06): Khách hàng gửi đánh giá sao & nhận xét sau khi thanh toán
+   * Endpoint: POST /api/v1/customer/reviews
+   */
+  async submitReview(
+    req: CreateCustomerReviewRequest,
+    idempotencyKey: string = generateIdempotencyKey()
+  ): Promise<CustomerReviewResponse> {
+    if (!req.orderId || !isUuid(req.orderId)) {
+      throw new ApiError('INVALID_ORDER_ID', 'Mã đơn hàng không hợp lệ', 400);
+    }
+    return await fetchApi<CustomerReviewResponse>('/customer/reviews', {
+      method: 'POST',
+      headers: { 'X-Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({
+        ...req,
+        idempotencyKey,
+      }),
+    });
+  },
+
+  /**
+   * Slice 4 (UC06): Lấy điểm trung bình & danh sách cảm nhận thực khách gần đây (công khai)
+   * Endpoint: GET /api/v1/reviews/public
+   */
+  async getPublicReviews(): Promise<PublicReviewsSummaryResponse> {
+    return await fetchApi<PublicReviewsSummaryResponse>('/reviews/public');
   },
 };

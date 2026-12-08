@@ -787,6 +787,37 @@ export const INITIAL_ALLERGY_ALERTS: AllergyAlert[] = [
   },
 ];
 
+export interface WaiterRealtimeAlertItem {
+  id: string;
+  eventType: string;
+  message: string;
+  receivedAt: string;
+  read: boolean;
+}
+
+const WAITER_ALERTS_STORAGE_KEY = 'restaurant-os-waiter-alerts';
+
+function loadSavedWaiterAlerts(): WaiterRealtimeAlertItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = sessionStorage.getItem(WAITER_ALERTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 20) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistWaiterAlerts(alerts: WaiterRealtimeAlertItem[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.setItem(WAITER_ALERTS_STORAGE_KEY, JSON.stringify(alerts.slice(0, 20)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 interface WaiterState {
   selectedTableId: string;
   activeTab: WaiterTab;
@@ -795,6 +826,7 @@ interface WaiterState {
   tables: Record<string, WaiterTable>;
   menuItems: WaiterMenuItem[];
   allergyAlerts: AllergyAlert[];
+  realtimeAlerts: WaiterRealtimeAlertItem[];
   isSendKitchenModalOpen: boolean;
   isTransferModalOpen: boolean;
   isSoundAlertEnabled: boolean;
@@ -835,6 +867,10 @@ interface WaiterState {
   toggleSoundAlert: () => boolean;
   showToast: (msg: string) => void;
   clearToast: () => void;
+  pushRealtimeAlert: (eventType: string, message: string) => void;
+  markAllRealtimeAlertsRead: () => void;
+  dismissRealtimeAlert: (id: string) => void;
+  clearAllRealtimeAlerts: () => void;
 }
 
 export const useWaiterStore = create<WaiterState>((set, get) => {
@@ -857,6 +893,7 @@ export const useWaiterStore = create<WaiterState>((set, get) => {
     tables: {},
     menuItems: [],
     allergyAlerts: [],
+    realtimeAlerts: loadSavedWaiterAlerts(),
     isSendKitchenModalOpen: false,
     isTransferModalOpen: false,
     isSoundAlertEnabled: true,
@@ -1465,11 +1502,48 @@ export const useWaiterStore = create<WaiterState>((set, get) => {
         if (get().toastMessage === msg) {
           set({ toastMessage: null });
         }
-      }, 3000);
+      }, 6500);
     },
 
     clearToast: () => {
       set({ toastMessage: null });
+    },
+
+    pushRealtimeAlert: (eventType: string, message: string) => {
+      const now = new Date();
+      const receivedAt = now.toLocaleTimeString('vi-VN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      });
+      const item: WaiterRealtimeAlertItem = {
+        id: `alert_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        eventType,
+        message,
+        receivedAt,
+        read: false,
+      };
+      const next = [item, ...get().realtimeAlerts].slice(0, 20);
+      persistWaiterAlerts(next);
+      set({ realtimeAlerts: next });
+    },
+
+    markAllRealtimeAlertsRead: () => {
+      const next = get().realtimeAlerts.map((a) => ({ ...a, read: true }));
+      persistWaiterAlerts(next);
+      set({ realtimeAlerts: next });
+    },
+
+    dismissRealtimeAlert: (id: string) => {
+      const next = get().realtimeAlerts.filter((a) => a.id !== id);
+      persistWaiterAlerts(next);
+      set({ realtimeAlerts: next });
+    },
+
+    clearAllRealtimeAlerts: () => {
+      persistWaiterAlerts([]);
+      set({ realtimeAlerts: [] });
     },
   };
 });

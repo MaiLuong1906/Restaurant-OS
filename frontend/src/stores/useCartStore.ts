@@ -24,6 +24,25 @@ import {
 
 export type CustomerPaymentMethod = 'vietqr' | 'cash' | 'pos';
 
+export interface PaidReceiptSummary {
+  orderId: string;
+  orderCode: string;
+  billCode?: string | null;
+  tableNumber: string;
+  finalAmount: number; // VND integer
+  paymentMethod: CustomerPaymentMethod;
+  paidAt: string;
+}
+
+export function normalizeCustomerPaymentMethod(
+  raw?: string | null
+): CustomerPaymentMethod {
+  const upper = (raw || '').trim().toUpperCase();
+  if (upper === 'CASH') return 'cash';
+  if (upper === 'POS' || upper === 'POS_CARD' || upper === 'CARD') return 'pos';
+  return 'vietqr';
+}
+
 export function getCartLineId(
   dishId: string,
   selectedModifiers: { name: string; selected: string; extraPrice: number }[] = []
@@ -170,6 +189,7 @@ interface CartState {
   hasMemberPromo: boolean;
   lastPaymentMethod: CustomerPaymentMethod;
   lastPaidTotal: number;
+  lastPaidReceipt: PaidReceiptSummary | null;
   dishImageMap: Record<string, string>;
 
   // Giai đoạn 2: Table Host & Room PIN Session
@@ -221,6 +241,14 @@ interface CartState {
   getOrGenerateIdempotencyKey: () => string;
   setHasMemberPromo: (enabled: boolean) => void;
   recordPayment: (method: CustomerPaymentMethod, total: number) => void;
+  completeOrderPayment: (payload: {
+    orderId: string;
+    orderCode?: string | null;
+    billCode?: string | null;
+    finalAmount: number;
+    paymentMethod?: string | null;
+    paidAt?: string | null;
+  }) => void;
   clearCart: () => void;
   clearPlacedBatches: () => void;
   submitOrderToKitchen: (idempotencyKey?: string) => Promise<CustomerOrderResponse | null>;
@@ -381,6 +409,7 @@ export const useCartStore = create<CartState>()(
       hasMemberPromo: false,
       lastPaymentMethod: 'vietqr',
       lastPaidTotal: 0,
+      lastPaidReceipt: null,
       dishImageMap: {},
 
       deviceId: getOrCreatePersistentDeviceId(),
@@ -878,6 +907,45 @@ export const useCartStore = create<CartState>()(
 
       recordPayment: (method, total) =>
         set({ lastPaymentMethod: method, lastPaidTotal: total }),
+
+      completeOrderPayment: ({
+        orderId,
+        orderCode,
+        billCode,
+        finalAmount,
+        paymentMethod,
+        paidAt,
+      }) => {
+        const state = get();
+        const normalizedMethod = normalizeCustomerPaymentMethod(paymentMethod);
+        const safeAmount = Math.max(0, Math.round(finalAmount || 0));
+        set({
+          lastPaymentMethod: normalizedMethod,
+          lastPaidTotal: safeAmount,
+          lastPaidReceipt: {
+            orderId,
+            orderCode: orderCode || state.activeOrderCode || orderId.slice(0, 8).toUpperCase(),
+            billCode: billCode ?? null,
+            tableNumber: state.tableNumber || 'Bàn ăn',
+            finalAmount: safeAmount,
+            paymentMethod: normalizedMethod,
+            paidAt: paidAt || new Date().toISOString(),
+          },
+          // Dọn sạch giỏ/đơn đang mở, giữ nguyên tableId/tableToken để gửi đánh giá UC06
+          items: [],
+          placedBatches: [],
+          activeOrderId: null,
+          activeOrderCode: null,
+          activeOrderTotal: null,
+          customerNotes: '',
+          tableAllergyNote: '',
+          currentIdempotencyKey: null,
+          hasMemberPromo: false,
+          isSubmitLocked: false,
+          submitLockedBy: null,
+          submitLockExpiresAt: null,
+        });
+      },
 
       clearCart: () => {
         const prevState = get();
@@ -1379,6 +1447,7 @@ export const useCartStore = create<CartState>()(
         hasMemberPromo: state.hasMemberPromo,
         lastPaymentMethod: state.lastPaymentMethod,
         lastPaidTotal: state.lastPaidTotal,
+        lastPaidReceipt: state.lastPaidReceipt,
         dishImageMap: state.dishImageMap,
         deviceId: state.deviceId,
         actorName: state.actorName,
