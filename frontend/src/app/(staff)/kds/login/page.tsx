@@ -1,18 +1,26 @@
 'use client';
 
 import * as React from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { authService } from '@/lib/auth-service';
+import { ApiError } from '@/lib/api-client';
 import { useAuthStore } from '@/stores/useAuthStore';
-import { Wifi, Delete, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { resolveKdsRedirect } from '@/app/login/login-helpers';
+import { Wifi, Delete, CheckCircle2, AlertTriangle, Loader2 } from 'lucide-react';
 
-export default function KdsPinLoginPage() {
+const MIN_PIN_LENGTH = 4;
+const MAX_PIN_LENGTH = 6;
+
+function KdsPinLoginContent() {
   const router = useRouter();
-  const kdsSession = useAuthStore((s) => s.kdsSession);
+  const searchParams = useSearchParams();
+  const fromParam = searchParams.get('from');
+
+  const hasHydrated = useAuthStore((s) => s.hasHydrated);
+  const isKdsSessionValid = useAuthStore((s) => s.isKdsSessionValid);
 
   const [pin, setPin] = React.useState<string>('');
   const [error, setError] = React.useState<string | null>(null);
-  const [failedCount, setFailedCount] = React.useState<number>(0);
   const [lockedSecondsLeft, setLockedSecondsLeft] = React.useState<number>(0);
   const [isSubmitting, setIsSubmitting] = React.useState<boolean>(false);
   const [isSuccess, setIsSuccess] = React.useState<boolean>(false);
@@ -31,13 +39,12 @@ export default function KdsPinLoginPage() {
     return () => clearInterval(timer);
   }, []);
 
-  // Countdown khi bị khóa do nhập sai 3 lần
+  // Countdown khi bị khóa do nhập sai nhiều lần (429 từ Backend)
   React.useEffect(() => {
     if (lockedSecondsLeft <= 0) return;
     const interval = setInterval(() => {
       setLockedSecondsLeft((prev) => {
         if (prev <= 1) {
-          setFailedCount(0);
           setError(null);
           return 0;
         }
@@ -47,27 +54,72 @@ export default function KdsPinLoginPage() {
     return () => clearInterval(interval);
   }, [lockedSecondsLeft]);
 
-  // Điều hướng nếu đã có phiên KDS hợp lệ
+  // Điều hướng nếu đã có phiên KDS còn hạn
   React.useEffect(() => {
-    if (kdsSession && kdsSession.token && !isSuccess) {
-      router.push('/kds');
+    if (!hasHydrated || isSuccess) return;
+    if (isKdsSessionValid()) {
+      router.replace(resolveKdsRedirect(fromParam));
     }
-  }, [kdsSession, router, isSuccess]);
+  }, [hasHydrated, isKdsSessionValid, router, fromParam, isSuccess]);
+
+  const verifyPin = React.useCallback(
+    async (inputPin: string) => {
+      if (submittingRef.current) return;
+      if (inputPin.length < MIN_PIN_LENGTH || inputPin.length > MAX_PIN_LENGTH) {
+        setError('Mã PIN phải gồm từ 4 đến 6 chữ số.');
+        return;
+      }
+
+      submittingRef.current = true;
+      setIsSubmitting(true);
+      setError(null);
+
+      try {
+        await authService.authKdsPin({ pin: inputPin });
+        setIsSuccess(true);
+        setTimeout(() => {
+          router.replace(resolveKdsRedirect(fromParam));
+        }, 500);
+      } catch (err: unknown) {
+        const apiErr = err instanceof ApiError ? err : null;
+        setIsShaking(true);
+        setPin('');
+        setTimeout(() => {
+          setIsShaking(false);
+        }, 450);
+
+        if (apiErr?.status === 429) {
+          const match = apiErr.message.match(/(\d+)\s*giây/);
+          const seconds = match ? Number(match[1]) : 60;
+          setLockedSecondsLeft(Math.max(1, seconds));
+          setError(apiErr.message || 'Nhập sai mã PIN quá nhiều lần. Vui lòng thử lại sau.');
+        } else if (
+          !apiErr ||
+          apiErr.status === 0 ||
+          apiErr.code === 'NETWORK_ERROR' ||
+          apiErr.status >= 500
+        ) {
+          setError('Không thể kết nối máy chủ KDS. Vui lòng kiểm tra mạng và thử lại.');
+        } else {
+          setError(apiErr.message || 'Mã PIN không đúng. Vui lòng thử lại.');
+        }
+      } finally {
+        setIsSubmitting(false);
+        submittingRef.current = false;
+      }
+    },
+    [fromParam, router],
+  );
 
   const handleAppendDigit = React.useCallback(
     (digit: string) => {
       if (isSubmitting || lockedSecondsLeft > 0 || isSuccess) return;
-      if (pin.length >= 4) return;
+      if (pin.length >= MAX_PIN_LENGTH) return;
 
       setError(null);
-      const nextPin = pin + digit;
-      setPin(nextPin);
-
-      if (nextPin.length === 4) {
-        verifyPin(nextPin);
-      }
+      setPin((prev) => (prev.length < MAX_PIN_LENGTH ? prev + digit : prev));
     },
-    [pin, isSubmitting, lockedSecondsLeft, isSuccess]
+    [pin.length, isSubmitting, lockedSecondsLeft, isSuccess],
   );
 
   const handleClear = React.useCallback(() => {
@@ -82,7 +134,7 @@ export default function KdsPinLoginPage() {
     setError(null);
   }, [isSubmitting, lockedSecondsLeft, isSuccess]);
 
-  // Hỗ trợ bàn phím vật lý
+  // Hỗ trợ bàn phím vật lý (0-9, Backspace, Enter, Escape/C)
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isSubmitting || lockedSecondsLeft > 0 || isSuccess) return;
@@ -96,48 +148,26 @@ export default function KdsPinLoginPage() {
       } else if (e.key === 'Escape' || e.key.toLowerCase() === 'c') {
         e.preventDefault();
         handleClear();
+      } else if (e.key === 'Enter' && pin.length >= MIN_PIN_LENGTH) {
+        e.preventDefault();
+        verifyPin(pin);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleAppendDigit, handleBackspace, handleClear, isSubmitting, lockedSecondsLeft, isSuccess]);
+  }, [
+    handleAppendDigit,
+    handleBackspace,
+    handleClear,
+    verifyPin,
+    pin,
+    isSubmitting,
+    lockedSecondsLeft,
+    isSuccess,
+  ]);
 
-  const verifyPin = async (inputPin: string) => {
-    if (submittingRef.current) return;
-    submittingRef.current = true;
-    setIsSubmitting(true);
-
-    try {
-      await authService.authKdsPin({ pin: inputPin });
-      setIsSuccess(true);
-      setError(null);
-      setFailedCount(0);
-      setTimeout(() => {
-        router.push('/kds');
-      }, 600);
-    } catch (err: unknown) {
-      const nextFailed = failedCount + 1;
-      setFailedCount(nextFailed);
-      setIsShaking(true);
-      setPin('');
-
-      setTimeout(() => {
-        setIsShaking(false);
-      }, 500);
-
-      if (nextFailed >= 3) {
-        setLockedSecondsLeft(30);
-        setError('Nhập sai 3 lần liên tiếp. Bàn phím tạm khóa 30 giây.');
-      } else {
-        const errMsg = (err as Error).message || 'Mã PIN không đúng. Vui lòng thử lại.';
-        setError(`${errMsg} (Còn ${3 - nextFailed} lần thử)`);
-      }
-    } finally {
-      setIsSubmitting(false);
-      submittingRef.current = false;
-    }
-  };
+  const canSubmit = pin.length >= MIN_PIN_LENGTH && !isSubmitting && lockedSecondsLeft === 0;
 
   return (
     <div className="min-h-screen bg-[var(--color-ops-bg,#F6F4F0)] text-ops-ink flex flex-col font-sans">
@@ -158,7 +188,7 @@ export default function KdsPinLoginPage() {
         <div className="w-full max-w-[480px] bg-white border border-ops-border rounded-lg shadow-warm p-8 text-center">
           <h2 className="text-2xl font-black text-ops-ink mb-1">Nhập PIN để vào bếp</h2>
           <p className="text-sm text-ops-muted mb-6">
-            PIN xác định đầu bếp đang làm việc trên tablet này
+            Nhập mã PIN từ 4 đến 6 chữ số rồi bấm &ldquo;Vào bếp&rdquo;
           </p>
 
           {isSuccess ? (
@@ -169,22 +199,25 @@ export default function KdsPinLoginPage() {
             </div>
           ) : (
             <div>
-              {/* 4 Chấm PIN tròn */}
+              {/* 6 Chấm PIN tròn (hỗ trợ 4-6 chữ số) */}
               <div
-                className={`flex justify-center gap-4 mb-4 ${
+                className={`flex justify-center gap-3 mb-4 ${
                   isShaking ? 'animate-[shake_0.4s_ease-in-out]' : ''
                 }`}
-                aria-label={`PIN đã nhập ${pin.length} trên 4 số`}
+                aria-label={`PIN đã nhập ${pin.length} trên 4 đến 6 số`}
               >
-                {[0, 1, 2, 3].map((idx) => {
+                {[0, 1, 2, 3, 4, 5].map((idx) => {
                   const isFilled = idx < pin.length;
+                  const isOptionalSlot = idx >= MIN_PIN_LENGTH;
                   return (
                     <span
                       key={idx}
                       className={`w-5 h-5 rounded-full border-2 transition-all ${
                         isFilled
                           ? 'bg-[#141210] border-[#141210] scale-110'
-                          : 'bg-white border-ops-border'
+                          : isOptionalSlot
+                            ? 'bg-neutral-50 border-dashed border-ops-border'
+                            : 'bg-white border-ops-border'
                       }`}
                     />
                   );
@@ -207,7 +240,7 @@ export default function KdsPinLoginPage() {
               </div>
 
               {/* Bàn phím số 64px Touch Target (Ngoại lệ tablet bếp tay ướt) */}
-              <div className="grid grid-cols-3 gap-3 mb-6">
+              <div className="grid grid-cols-3 gap-3 mb-4">
                 {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
                   <button
                     key={digit}
@@ -255,13 +288,44 @@ export default function KdsPinLoginPage() {
                 </button>
               </div>
 
+              {/* Nút xác nhận lớn >= 56px cho tay ướt trên tablet bếp */}
+              <button
+                type="button"
+                disabled={!canSubmit}
+                onClick={() => verifyPin(pin)}
+                className="w-full h-14 mb-4 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold text-base flex items-center justify-center gap-2 transition-colors shadow-xs"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                    <span>Đang xác thực…</span>
+                  </>
+                ) : (
+                  <span>Vào bếp ({pin.length}/{MAX_PIN_LENGTH})</span>
+                )}
+              </button>
+
               <p className="text-xs text-ops-muted">
-                PIN do quản lý cấp. Quên PIN? Liên hệ Bếp trưởng hoặc Quản lý.
+                PIN do quản lý cấp (4–6 chữ số). Quên PIN? Liên hệ Bếp trưởng hoặc Quản lý.
               </p>
             </div>
           )}
         </div>
       </main>
     </div>
+  );
+}
+
+export default function KdsPinLoginPage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-[#F6F4F0] text-[#2B2118] text-sm">
+          Đang tải trạm KDS…
+        </div>
+      }
+    >
+      <KdsPinLoginContent />
+    </React.Suspense>
   );
 }

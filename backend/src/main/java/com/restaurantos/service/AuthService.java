@@ -23,9 +23,17 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
+/**
+ * Dịch vụ xác thực nhân sự (JWT), trạm bếp KDS (PIN 4-6 số) và Step-Up PIN Quản lý.
+ * Lưu ý kiến trúc: Các bộ đếm chống brute-force (staffAttemptTrackers, kdsAttemptTrackers, managerPinAttemptTrackers)
+ * được lưu trong bộ nhớ của tiến trình hiện tại (single-instance); trạng thái khóa tạm sẽ reset khi khởi động lại
+ * Backend và không chia sẻ giữa nhiều instance. Ngưỡng khóa đồng bộ theo thiết kế A1 & TableSessionService (3 lần sai).
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -34,31 +42,92 @@ public class AuthService {
     private static final List<String> KDS_PIN_ROLES = List.of("CHEF", "MANAGER", "OWNER");
     private static final List<String> MANAGER_PIN_ROLES = List.of("MANAGER", "OWNER");
 
+    // Ngưỡng khóa đồng bộ thiết kế A1 (3 lần sai):
+    // - Staff Login: 3 lần sai trong 15 phút -> khóa tạm 5 phút (300s)
+    // - KDS PIN:     3 lần sai trong 5 phút  -> khóa tạm 30 giây (khớp TableSessionService)
+    // - Manager PIN: 3 lần sai trong 5 phút  -> khóa tạm 60 giây
+    private static final int STAFF_MAX_FAILED_ATTEMPTS = 3;
+    private static final long STAFF_ATTEMPT_WINDOW_SECONDS = 900;
+    private static final long STAFF_LOCKOUT_SECONDS = 300;
+
+    private static final int KDS_MAX_FAILED_ATTEMPTS = 3;
+    private static final long KDS_ATTEMPT_WINDOW_SECONDS = 300;
+    private static final long KDS_LOCKOUT_SECONDS = 30;
+
+    private static final int MANAGER_PIN_MAX_FAILED_ATTEMPTS = 3;
+    private static final long MANAGER_PIN_ATTEMPT_WINDOW_SECONDS = 300;
+    private static final long MANAGER_PIN_LOCKOUT_SECONDS = 60;
+
+    private static final String DEFAULT_CLIENT_IP = "unknown";
+
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
 
+    private final ConcurrentHashMap<String, AttemptTracker> staffAttemptTrackers = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, AttemptTracker> kdsAttemptTrackers = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, AttemptTracker> managerPinAttemptTrackers = new ConcurrentHashMap<>();
+
+    private record AttemptTracker(int failedCount, Instant windowStart, Instant lockedUntil) {}
+
     /**
-     * Đăng nhập tài khoản nhân sự bằng Số điện thoại / Username / Mã nhân viên + Mật khẩu.
+     * Overload nội bộ (dùng cho unit test hoặc gọi nội bộ không có HttpServletRequest).
      */
     @Transactional(readOnly = true)
     public LoginResponse loginStaff(LoginRequest request) {
+        return loginStaff(request, DEFAULT_CLIENT_IP);
+    }
+
+    /**
+     * Đăng nhập tài khoản nhân sự bằng Số điện thoại / Username / Mã nhân viên + Mật khẩu.
+     * - Khi user không tồn tại: chỉ đếm lỗi theo IP nguồn (không khóa SĐT bất kỳ, tránh Lockout DoS).
+     * - Khi user tồn tại nhưng sai mật khẩu: đếm lỗi theo cặp (IP nguồn + định danh) để tránh IP lạ khóa tài khoản nhân viên ở máy khác.
+     */
+    @Transactional(readOnly = true)
+    public LoginResponse loginStaff(LoginRequest request, String clientIp) {
+        if (request == null || request.identifier() == null || request.identifier().isBlank() || request.password() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED, "Thông tin đăng nhập không chính xác");
+        }
+
         String identifier = request.identifier().trim();
-        UserEntity user = userRepository.findByPhoneAndDeletedAtIsNull(identifier)
+        String phoneLookup = normalizePhoneCandidate(identifier);
+        String normalizedIp = normalizeClientIp(clientIp);
+        String ipRateLimitKey = "STAFF_IP:" + normalizedIp;
+        String accountRateLimitKey = "STAFF_ACC:" + normalizedIp + ":" + phoneLookup.toLowerCase(Locale.ROOT);
+
+        ensureNotLocked(staffAttemptTrackers, ipRateLimitKey,
+                "Thiết bị tạm khóa do đăng nhập sai quá nhiều lần. Vui lòng thử lại sau ");
+        ensureNotLocked(staffAttemptTrackers, accountRateLimitKey,
+                "Tài khoản tạm khóa do đăng nhập sai quá nhiều lần. Vui lòng thử lại sau ");
+
+        UserEntity user = userRepository.findByPhoneAndDeletedAtIsNull(phoneLookup)
                 .or(() -> userRepository.findByUsernameAndDeletedAtIsNull(identifier))
                 .or(() -> userRepository.findByEmployeeCodeIgnoreCaseAndDeletedAtIsNull(identifier))
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.UNAUTHORIZED, "Thông tin đăng nhập không chính xác"));
+                .orElse(null);
+
+        if (user == null) {
+            // Không ghi nhận thất bại theo SĐT để tránh lockout DoS lên tài khoản không tồn tại/người khác
+            recordFailure(staffAttemptTrackers, ipRateLimitKey,
+                    STAFF_MAX_FAILED_ATTEMPTS, STAFF_ATTEMPT_WINDOW_SECONDS, STAFF_LOCKOUT_SECONDS);
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED, "Thông tin đăng nhập không chính xác");
+        }
 
         if (!Boolean.TRUE.equals(user.getIsActive())) {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN, "Tài khoản đang bị tạm khóa. Vui lòng liên hệ Quản lý.");
         }
 
-        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+        if (user.getPasswordHash() == null || !passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+            recordFailure(staffAttemptTrackers, accountRateLimitKey,
+                    STAFF_MAX_FAILED_ATTEMPTS, STAFF_ATTEMPT_WINDOW_SECONDS, STAFF_LOCKOUT_SECONDS);
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED, "Thông tin đăng nhập không chính xác");
         }
+
+        staffAttemptTrackers.remove(accountRateLimitKey);
+        staffAttemptTrackers.remove(ipRateLimitKey);
 
         UserRole role = resolveUserRole(user);
         String token = jwtTokenProvider.generateStaffToken(user, role);
@@ -77,23 +146,45 @@ public class AuthService {
     }
 
     /**
-     * Đăng nhập trạm KDS bằng mã PIN cá nhân (lọc sẵn tại DB chỉ lấy user active có PIN và thuộc nhóm role KDS).
+     * Overload nội bộ (dùng cho unit test hoặc gọi nội bộ không có HttpServletRequest).
      */
     @Transactional(readOnly = true)
     public KdsSessionResponse loginKdsPin(KdsPinLoginRequest request) {
+        return loginKdsPin(request, DEFAULT_CLIENT_IP);
+    }
+
+    /**
+     * Đăng nhập trạm KDS bằng mã PIN cá nhân (lọc sẵn tại DB chỉ lấy user active có PIN và thuộc nhóm role KDS).
+     * Chống brute-force keyed theo IP nguồn từ server (không tin tabletId do client gửi để tránh bypass/DoS trạm khác).
+     */
+    @Transactional(readOnly = true)
+    public KdsSessionResponse loginKdsPin(KdsPinLoginRequest request, String clientIp) {
+        String tabletId = (request.tabletId() != null && !request.tabletId().isBlank())
+                ? request.tabletId().trim()
+                : "tablet-main-kitchen";
+        String rateLimitKey = "KDS_IP:" + normalizeClientIp(clientIp);
+
+        ensureNotLocked(kdsAttemptTrackers, rateLimitKey,
+                "Trạm KDS tạm khóa do nhập sai mã PIN quá nhiều lần. Vui lòng thử lại sau ");
+
         List<UserEntity> candidates = userRepository.findActiveUsersWithPinByRoleCodes(KDS_PIN_ROLES);
 
         UserEntity matchedUser = candidates.stream()
                 .filter(u -> resolveUserRole(u).hasPermission(Permission.AUTH_KDS_PIN_EXECUTE))
                 .filter(u -> matchesPin(request.pin(), u.getPinCodeHash()))
                 .findFirst()
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.UNAUTHORIZED, "Mã PIN KDS không đúng hoặc tài khoản không có quyền vào bếp"));
+                .orElse(null);
+
+        if (matchedUser == null) {
+            recordFailure(kdsAttemptTrackers, rateLimitKey,
+                    KDS_MAX_FAILED_ATTEMPTS, KDS_ATTEMPT_WINDOW_SECONDS, KDS_LOCKOUT_SECONDS);
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED, "Mã PIN KDS không đúng hoặc tài khoản không có quyền vào bếp");
+        }
+
+        kdsAttemptTrackers.remove(rateLimitKey);
 
         UserRole role = resolveUserRole(matchedUser);
-        String tabletId = (request.tabletId() != null && !request.tabletId().isBlank())
-                ? request.tabletId().trim()
-                : "tablet-main-kitchen";
 
         String token = jwtTokenProvider.generateKdsToken(matchedUser, role, tabletId);
         Instant now = Instant.now();
@@ -118,10 +209,23 @@ public class AuthService {
     }
 
     /**
-     * Xác thực mã PIN Quản lý / Chủ quán để phê duyệt ngoại lệ (hủy món, hoàn bill, chiết khấu vượt trần).
+     * Overload nội bộ (dùng cho unit test hoặc gọi nội bộ không có HttpServletRequest).
      */
     @Transactional(readOnly = true)
     public VerifyManagerPinResponse verifyManagerPin(VerifyManagerPinRequest request) {
+        return verifyManagerPin(request, DEFAULT_CLIENT_IP);
+    }
+
+    /**
+     * Xác thực mã PIN Quản lý / Chủ quán để phê duyệt ngoại lệ (hủy món, hoàn bill, chiết khấu vượt trần).
+     * Chống brute-force keyed theo IP nguồn từ server (sai 3 lần khóa tạm 60 giây, trả 429).
+     */
+    @Transactional(readOnly = true)
+    public VerifyManagerPinResponse verifyManagerPin(VerifyManagerPinRequest request, String clientIp) {
+        String rateLimitKey = "MGR_PIN_IP:" + normalizeClientIp(clientIp);
+        ensureNotLocked(managerPinAttemptTrackers, rateLimitKey,
+                "Xác thực PIN Quản lý tạm khóa do nhập sai quá nhiều lần. Vui lòng thử lại sau ");
+
         Permission requiredPerm;
         if (request.requiredPermission() == null || request.requiredPermission().isBlank()) {
             requiredPerm = Permission.AUTH_MANAGER_PIN_APPROVE;
@@ -138,8 +242,16 @@ public class AuthService {
                 .filter(u -> resolveUserRole(u).hasPermission(Permission.AUTH_MANAGER_PIN_APPROVE))
                 .filter(u -> matchesPin(request.pin(), u.getPinCodeHash()))
                 .findFirst()
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.UNAUTHORIZED, "Mã PIN Quản lý không đúng hoặc không có thẩm quyền phê duyệt"));
+                .orElse(null);
+
+        if (approver == null) {
+            recordFailure(managerPinAttemptTrackers, rateLimitKey,
+                    MANAGER_PIN_MAX_FAILED_ATTEMPTS, MANAGER_PIN_ATTEMPT_WINDOW_SECONDS, MANAGER_PIN_LOCKOUT_SECONDS);
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED, "Mã PIN Quản lý không đúng hoặc không có thẩm quyền phê duyệt");
+        }
+
+        managerPinAttemptTrackers.remove(rateLimitKey);
 
         UserRole approverRole = resolveUserRole(approver);
 
@@ -209,10 +321,67 @@ public class AuthService {
         return UserRole.fromCode(code).orElse(UserRole.STAFF);
     }
 
+    private String normalizeClientIp(String clientIp) {
+        if (clientIp == null || clientIp.isBlank()) {
+            return DEFAULT_CLIENT_IP;
+        }
+        return clientIp.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Chuẩn hóa chuỗi SĐT nếu người dùng nhập kèm khoảng trắng hoặc dấu gạch (VD: "0912 345 678" -> "0912345678").
+     */
+    private String normalizePhoneCandidate(String identifier) {
+        if (identifier.matches("^[0-9\\s\\-.]+$")) {
+            return identifier.replaceAll("[\\s\\-.]", "");
+        }
+        return identifier;
+    }
+
+    private void ensureNotLocked(
+            ConcurrentHashMap<String, AttemptTracker> trackers,
+            String key,
+            String messagePrefix
+    ) {
+        AttemptTracker tracker = trackers.get(key);
+        if (tracker == null || tracker.lockedUntil() == null) {
+            return;
+        }
+        Instant now = Instant.now();
+        if (tracker.lockedUntil().isAfter(now)) {
+            long secondsLeft = Math.max(1, tracker.lockedUntil().getEpochSecond() - now.getEpochSecond());
+            throw new ResponseStatusException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    messagePrefix + secondsLeft + " giây.");
+        }
+        trackers.remove(key);
+    }
+
+    private void recordFailure(
+            ConcurrentHashMap<String, AttemptTracker> trackers,
+            String key,
+            int maxAttempts,
+            long windowSeconds,
+            long lockoutSeconds
+    ) {
+        Instant now = Instant.now();
+        trackers.compute(key, (k, existing) -> {
+            if (existing == null || existing.windowStart().plusSeconds(windowSeconds).isBefore(now)) {
+                return new AttemptTracker(1, now, null);
+            }
+            int nextCount = existing.failedCount() + 1;
+            Instant lockedUntil = nextCount >= maxAttempts ? now.plusSeconds(lockoutSeconds) : null;
+            return new AttemptTracker(nextCount, existing.windowStart(), lockedUntil);
+        });
+    }
+
     /**
      * Hỗ trợ so khớp cả BCrypt (mã PIN tạo qua AdminUserController) và SHA-256 hex (seed data V2).
      */
     private boolean matchesPin(String rawPin, String storedHash) {
+        if (rawPin == null || storedHash == null || storedHash.isBlank()) {
+            return false;
+        }
         if (storedHash.startsWith("$2a$") || storedHash.startsWith("$2b$") || storedHash.startsWith("$2y$")) {
             return passwordEncoder.matches(rawPin, storedHash);
         }

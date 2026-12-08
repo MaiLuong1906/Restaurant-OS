@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { authService } from '@/lib/auth-service';
 import { ApiError } from '@/lib/api-client';
 import { useAuthStore } from '@/stores/useAuthStore';
@@ -16,10 +16,15 @@ import {
   Lock,
   Loader2,
 } from 'lucide-react';
-import { homeHrefForRole } from './login-helpers';
+import { normalizeLoginIdentifier, resolveSafeRedirect } from './login-helpers';
 
-export default function StaffLoginPage() {
+function StaffLoginContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const fromParam = searchParams.get('from');
+
+  const hasHydrated = useAuthStore((s) => s.hasHydrated);
+  const isStaffAuthenticated = useAuthStore((s) => s.isStaffAuthenticated);
   const staffUser = useAuthStore((s) => s.staffUser);
 
   const [identifier, setIdentifier] = React.useState<string>('');
@@ -29,7 +34,7 @@ export default function StaffLoginPage() {
 
   // States: 'FORM' | 'LOCKED' | 'SUCCESS'
   const [authState, setAuthState] = React.useState<'FORM' | 'LOCKED' | 'SUCCESS'>('FORM');
-  const [failedAttempts, setFailedAttempts] = React.useState<number>(0);
+  const [lockedMessage, setLockedMessage] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState<boolean>(false);
   const [identifierError, setIdentifierError] = React.useState<string | null>(null);
   const [passwordError, setPasswordError] = React.useState<string | null>(null);
@@ -37,15 +42,23 @@ export default function StaffLoginPage() {
   const [showForgotHint, setShowForgotHint] = React.useState<boolean>(false);
   const [loggedInUser, setLoggedInUser] = React.useState<StaffUser | null>(null);
 
-  // Auto redirect sau khi đăng nhập thành công ~1.5s
+  // Nếu đã đăng nhập hợp lệ rồi thì tự động chuyển hướng sang trang đích
+  React.useEffect(() => {
+    if (!hasHydrated || authState !== 'FORM') return;
+    if (isStaffAuthenticated && staffUser) {
+      router.replace(resolveSafeRedirect(fromParam, staffUser.role));
+    }
+  }, [hasHydrated, isStaffAuthenticated, staffUser, authState, fromParam, router]);
+
+  // Auto redirect sau khi đăng nhập thành công ~1.2s
   React.useEffect(() => {
     if (authState !== 'SUCCESS') return;
     const timer = setTimeout(() => {
-      const destination = homeHrefForRole(loggedInUser?.role || staffUser?.role);
-      router.push(destination);
-    }, 1500);
+      const destination = resolveSafeRedirect(fromParam, loggedInUser?.role || staffUser?.role);
+      router.replace(destination);
+    }, 1200);
     return () => clearTimeout(timer);
-  }, [authState, router, loggedInUser, staffUser]);
+  }, [authState, router, fromParam, loggedInUser, staffUser]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -56,7 +69,7 @@ export default function StaffLoginPage() {
     setPasswordError(null);
     setGeneralError(null);
 
-    const cleanIdentifier = identifier.trim();
+    const cleanIdentifier = normalizeLoginIdentifier(identifier);
     if (!cleanIdentifier) {
       setIdentifierError('Vui lòng nhập số điện thoại hoặc tên đăng nhập');
       return;
@@ -88,35 +101,46 @@ export default function StaffLoginPage() {
       const res = await authService.loginStaff({
         identifier: cleanIdentifier,
         password,
+        rememberMe,
       });
       setLoggedInUser(res.user);
-      setFailedAttempts(0);
+      setLockedMessage(null);
       setAuthState('SUCCESS');
     } catch (err: unknown) {
       const apiErr = err instanceof ApiError ? err : null;
 
-      // Xử lý tài khoản bị tạm khóa (HTTP 403 Forbidden hoặc mã lỗi ACCOUNT_LOCKED)
-      if (
-        apiErr?.status === 403 ||
-        apiErr?.code === 'ACCOUNT_LOCKED' ||
-        apiErr?.code === 'USER_SUSPENDED' ||
-        apiErr?.message?.toLowerCase().includes('khóa')
-      ) {
-        setGeneralError('Tài khoản đang bị tạm khóa. Vui lòng liên hệ Quản lý.');
+      // 1. Quá số lần thử (HTTP 429 Too Many Requests từ Backend rate limiter)
+      if (apiErr?.status === 429) {
+        setLockedMessage(
+          apiErr.message ||
+            'Tài khoản tạm khóa do đăng nhập sai quá nhiều lần. Vui lòng thử lại sau ít phút.',
+        );
+        setAuthState('LOCKED');
         return;
       }
 
-      const nextFailed = failedAttempts + 1;
-      setFailedAttempts(nextFailed);
-
-      if (nextFailed >= 3) {
-        setAuthState('LOCKED');
-      } else {
-        const remaining = 3 - nextFailed;
+      // 2. Tài khoản bị quản lý tạm khóa (HTTP 403 Forbidden) hoặc lỗi cấu hình auth mode
+      if (
+        apiErr?.status === 403 ||
+        apiErr?.code === 'ACCOUNT_LOCKED' ||
+        apiErr?.code === 'USER_SUSPENDED'
+      ) {
         setGeneralError(
-          `Thông tin đăng nhập không chính xác. Còn ${remaining} lần thử trước khi tài khoản bị khóa tạm thời.`
+          apiErr?.message || 'Tài khoản đang bị tạm khóa. Vui lòng liên hệ Quản lý.',
         );
+        return;
       }
+
+      // 3. Lỗi kết nối mạng hoặc lỗi máy chủ 5xx — tuyệt đối không báo nhầm là sai mật khẩu
+      if (!apiErr || apiErr.status === 0 || apiErr.code === 'NETWORK_ERROR' || apiErr.status >= 500) {
+        setGeneralError(
+          'Không thể kết nối đến máy chủ xác thực. Vui lòng kiểm tra kết nối mạng và thử lại.',
+        );
+        return;
+      }
+
+      // 4. Sai thông tin đăng nhập (HTTP 401) hoặc validation error (HTTP 400)
+      setGeneralError(apiErr.message || 'Thông tin đăng nhập không chính xác. Vui lòng thử lại.');
     } finally {
       setLoading(false);
     }
@@ -124,7 +148,7 @@ export default function StaffLoginPage() {
 
   const handleResetLockout = () => {
     setAuthState('FORM');
-    setFailedAttempts(0);
+    setLockedMessage(null);
     setPassword('');
     setGeneralError(null);
   };
@@ -324,7 +348,8 @@ export default function StaffLoginPage() {
                   Tài khoản đã bị khóa tạm thời
                 </h2>
                 <p className="text-xs text-[#7A6A58]">
-                  Tài khoản của bạn đã bị khóa sau 3 lần đăng nhập sai. Liên hệ quản lý để mở khóa.
+                  {lockedMessage ||
+                    'Tài khoản của bạn đã bị khóa tạm thời do đăng nhập sai quá nhiều lần. Vui lòng thử lại sau hoặc liên hệ quản lý.'}
                 </p>
               </div>
 
@@ -353,8 +378,11 @@ export default function StaffLoginPage() {
               <button
                 type="button"
                 onClick={() => {
-                  const destination = homeHrefForRole(loggedInUser?.role || staffUser?.role);
-                  router.push(destination);
+                  const destination = resolveSafeRedirect(
+                    fromParam,
+                    loggedInUser?.role || staffUser?.role,
+                  );
+                  router.replace(destination);
                 }}
                 className="w-full py-3 bg-[#8C1D2C] hover:bg-[#6F1623] text-white font-bold rounded-lg min-h-[48px] flex items-center justify-center transition-colors"
               >
@@ -376,5 +404,19 @@ export default function StaffLoginPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function StaffLoginPage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-[#141210] text-white text-sm">
+          Đang tải trang đăng nhập…
+        </div>
+      }
+    >
+      <StaffLoginContent />
+    </React.Suspense>
   );
 }

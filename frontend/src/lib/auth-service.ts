@@ -45,6 +45,14 @@ export interface VerifyManagerPinResponse {
   expiresIn: number;
 }
 
+function normalizeIdentifier(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^[0-9\s\-.]+$/.test(trimmed)) {
+    return trimmed.replace(/[\s\-.]/g, '');
+  }
+  return trimmed;
+}
+
 export const authService = {
   /**
    * Đăng nhập nhân sự (B1 Staff Login):
@@ -52,7 +60,7 @@ export const authService = {
    * - Mock mode: giữ nguyên tương thích unit test cục bộ
    */
   async loginStaff(req: LoginRequest): Promise<LoginResponse> {
-    const rawIdentifier = (req.identifier || req.phoneNumber || '').trim();
+    const rawIdentifier = normalizeIdentifier(req.identifier || req.phoneNumber || '');
     if (!rawIdentifier) {
       throw new ApiError('VALIDATION_ERROR', 'Vui lòng nhập số điện thoại hoặc tên đăng nhập', 400);
     }
@@ -82,7 +90,7 @@ export const authService = {
         permissions: data.permissions,
       };
 
-      useAuthStore.getState().setStaffSession(response);
+      useAuthStore.getState().setStaffSession(response, { rememberMe: Boolean(req.rememberMe) });
       return response;
     }
 
@@ -102,7 +110,7 @@ export const authService = {
         permissions: [...getPermissionsForRole('STAFF')],
       };
 
-      useAuthStore.getState().setStaffSession(response);
+      useAuthStore.getState().setStaffSession(response, { rememberMe: Boolean(req.rememberMe) });
       return response;
     }
 
@@ -111,6 +119,32 @@ export const authService = {
       'Xác thực thất bại: Hệ thống chưa cấu hình kết nối API xác thực (NEXT_PUBLIC_AUTH_MODE=live).',
       403
     );
+  },
+
+  /**
+   * Đồng bộ lại thông tin tài khoản và danh sách quyền mới nhất từ Backend (GET /api/v1/auth/me).
+   */
+  async fetchCurrentSession(): Promise<void> {
+    if (!isLiveAuthMode()) return;
+    const state = useAuthStore.getState();
+    if (!state.staffToken || !state.isStaffAuthenticated) return;
+
+    const data = await fetchApi<BackendLoginPayload>('/auth/me', {
+      method: 'GET',
+    });
+
+    if (data?.user) {
+      useAuthStore.getState().updateStaffSessionInfo(
+        {
+          id: data.user.id,
+          fullName: data.user.fullName,
+          phoneNumber: data.user.phone || data.user.username,
+          role: data.user.roleCode,
+          isActive: data.user.isActive,
+        },
+        data.permissions ?? [],
+      );
+    }
   },
 
   /**
