@@ -1459,3 +1459,43 @@ def test_english_bring_my_dog_maps_to_pet_policy():
     ))
     txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
     assert "pet policy" in txt and "0979880454" in txt and "về thú cưng" not in txt
+
+
+def test_vn_khu_vuc_rieng_maps_to_private_room():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có khu vực riêng cho đoàn không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "10–50" in txt and "0979880454" in txt
+
+
+def test_en_separate_area_maps_to_private_room():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, do you have a separate area for groups",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "private room" in txt and "10–50" in txt and "0979880454" in txt
+
+
+def test_vn_phong_vip_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có phòng VIP không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "chưa có thông tin" in txt and "phòng vip" in txt and "0979880454" in txt
+
+
+def test_vn_mon_nao_mac_nhat_maps_to_most_expensive():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món nào mắc nhất",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "món đắt nhất" in txt and "vnd" in txt

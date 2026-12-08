@@ -964,8 +964,14 @@ class ChatEngine:
             extra_policy_topics.append("payment_card")
         if re.search(r'(?:đoàn|doan|nhóm|nhom)\s+(?:\d+\s*(?:người|nguoi|khách|khach)|đông|dong)', msg):
             extra_policy_topics.append("large_group")
-        if any(kw in msg for kw in ["phòng riêng", "phong rieng", "không gian riêng", "khong gian rieng", "private room", "private dining", "private space", "phòng vip", "phong vip"]):
+        if any(kw in msg for kw in [
+            "phòng riêng", "phong rieng", "không gian riêng", "khong gian rieng",
+            "khu vực riêng", "khu vuc rieng", "khu riêng", "khu rieng",
+            "private room", "private dining", "private space", "private area", "separate area", "separate room",
+        ]):
             extra_policy_topics.append("private_room")
+        if any(kw in msg for kw in ["phòng vip", "phong vip", "vip room", "bàn vip", "ban vip"]):
+            extra_policy_topics.append("vip_room")
         if any(kw in msg for kw in ["thú cưng", "thu cung", "mang chó", "mang cho", "mang mèo", "mang meo", "bring pets", "bring my pet", "bring a pet", "bring my dog", "bring a dog", "bring dog", "bring my cat", "bring a cat", "bring cat", "pets allowed", "pet friendly", "dogs allowed"]):
             extra_policy_topics.append("pet_policy")
 
@@ -1471,6 +1477,7 @@ class ChatEngine:
             is_menu_superlative_in_booking = any(kw in msg for kw in [
                 "món nào rẻ nhất", "mon nao re nhat", "món rẻ nhất", "mon re nhat",
                 "món nào đắt nhất", "mon nao dat nhat", "món đắt nhất", "mon dat nhat",
+                "món nào mắc nhất", "mon nao mac nhat", "món mắc nhất", "mon mac nhat",
                 "cheapest", "least expensive", "most expensive", "priciest",
             ])
             extra_price_under = re.search(r'(?:món|mon).{0,25}(?:dưới|duoi|<)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b', msg)
@@ -1539,7 +1546,7 @@ class ChatEngine:
                     if is_menu_superlative_in_booking:
                         if any(kw in msg for kw in ["rẻ nhất", "re nhat", "thấp nhất", "thap nhat", "cheapest", "least expensive"]):
                             sup_mode = "cheapest"
-                        elif any(kw in msg for kw in ["đắt nhất", "dat nhat", "cao nhất", "cao nhat", "most expensive", "priciest"]):
+                        elif any(kw in msg for kw in ["đắt nhất", "dat nhat", "mắc nhất", "mac nhat", "cao nhất", "cao nhat", "most expensive", "priciest"]):
                             sup_mode = "most_expensive"
                     decision["extra_menu_tool"] = {
                         "name": "search_menu",
@@ -1633,7 +1640,7 @@ class ChatEngine:
                     if is_menu_superlative_in_booking:
                         if any(kw in msg for kw in ["rẻ nhất", "re nhat", "thấp nhất", "thap nhat", "cheapest", "least expensive"]):
                             sup_mode = "cheapest"
-                        elif any(kw in msg for kw in ["đắt nhất", "dat nhat", "cao nhất", "cao nhat", "most expensive", "priciest"]):
+                        elif any(kw in msg for kw in ["đắt nhất", "dat nhat", "mắc nhất", "mac nhat", "cao nhất", "cao nhat", "most expensive", "priciest"]):
                             sup_mode = "most_expensive"
                     decision["extra_menu_tool"] = {
                         "name": "search_menu",
@@ -1966,6 +1973,11 @@ class ChatEngine:
                                 final_text += "\n\nPrivate room: Pho Co Restaurant offers private space and long tables for large groups of **10–50 guests** — please contact our hotline at **0979880454** for arrangement!"
                             else:
                                 final_text += "\n\nVề phòng riêng: Nhà hàng Phố Cổ có không gian riêng và hỗ trợ ghép bàn dài cho đoàn **10–50 người** — bạn vui lòng liên hệ hotline **0979880454** để được tư vấn và bố trí nhé!"
+                        if "vip_room" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nVIP room: Sorry, our system currently does not have specific information about VIP rooms. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề phòng VIP: Dạ hiện tại hệ thống chưa có thông tin về phòng VIP tại Nhà hàng Phố Cổ ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn và xác nhận giúp nhé!"
                         hyp_p = tool_call.get("hypothetical_party_size")
                         if hyp_p and "large_group" not in booking_topics:
                             max_cap = self._get_max_single_table_capacity()
