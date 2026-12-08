@@ -617,4 +617,174 @@ class DishServiceTest {
                 .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST))
                 .hasMessageContaining("2 suất");
     }
+
+    @Test
+    @DisplayName("Tắt isCombo = false trên món đang là combo sẽ dọn sạch dish_combos và trả về danh sách rỗng")
+    void updateDish_TurnOffCombo_DeletesExistingComboItems() {
+        UUID comboId = UUID.randomUUID();
+        DishEntity existingCombo = DishEntity.builder()
+                .id(comboId)
+                .name("Combo Cũ")
+                .price(120000L)
+                .category("COMBO")
+                .isAvailable(true)
+                .isCombo(true)
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+
+        UpdateDishRequest request = new UpdateDishRequest(
+                "Món Lẻ Mới", null, 60000L, "MAIN", null, true, false, null, null);
+
+        when(dishRepository.findById(comboId)).thenReturn(Optional.of(existingCombo));
+        when(dishRepository.existsByNameIgnoreCaseAndIdNot("Món Lẻ Mới", comboId)).thenReturn(false);
+        when(dishRepository.save(any(DishEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        DishResponseDto result = dishService.updateDish(comboId, request);
+
+        verify(dishComboRepository, times(1)).deleteByComboDishId(comboId);
+        verify(dishComboRepository, never()).saveAll(any());
+        assertThat(result.isCombo()).isFalse();
+        assertThat(result.comboItems()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Tạo và cập nhật Combo với quantity <= 0 (0 hoặc -1) đều ném 400 Bad Request")
+    void createAndUpdateDish_ComboWithNonPositiveQuantity_ThrowsBadRequest() {
+        UUID subDishId = UUID.randomUUID();
+        UUID comboId = UUID.randomUUID();
+        DishEntity existingCombo = DishEntity.builder()
+                .id(comboId)
+                .name("Combo Test")
+                .price(100000L)
+                .category("COMBO")
+                .isAvailable(true)
+                .isCombo(true)
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+
+        when(dishRepository.existsByNameIgnoreCase(any())).thenReturn(false);
+        when(dishRepository.save(any(DishEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(dishRepository.findById(comboId)).thenReturn(Optional.of(existingCombo));
+        when(dishRepository.existsByNameIgnoreCaseAndIdNot("Combo Test", comboId)).thenReturn(false);
+
+        CreateDishRequest createZeroQty = new CreateDishRequest(
+                "Combo Qty 0", null, 90000L, "COMBO", null, true, true,
+                List.of(new ComboItemRequest(subDishId, 0)));
+        assertThatThrownBy(() -> dishService.createDish(createZeroQty))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST))
+                .hasMessageContaining(">= 1");
+
+        CreateDishRequest createNegativeQty = new CreateDishRequest(
+                "Combo Qty -1", null, 90000L, "COMBO", null, true, true,
+                List.of(new ComboItemRequest(subDishId, -1)));
+        assertThatThrownBy(() -> dishService.createDish(createNegativeQty))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST))
+                .hasMessageContaining(">= 1");
+
+        UpdateDishRequest updateZeroQty = new UpdateDishRequest(
+                "Combo Test", null, 100000L, "COMBO", null, true, true,
+                null, List.of(new ComboItemRequest(subDishId, 0)));
+        assertThatThrownBy(() -> dishService.updateDish(comboId, updateZeroQty))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST))
+                .hasMessageContaining(">= 1");
+
+        UpdateDishRequest updateNegativeQty = new UpdateDishRequest(
+                "Combo Test", null, 100000L, "COMBO", null, true, true,
+                null, List.of(new ComboItemRequest(subDishId, -1)));
+        assertThatThrownBy(() -> dishService.updateDish(comboId, updateNegativeQty))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST))
+                .hasMessageContaining(">= 1");
+    }
+
+    @Test
+    @DisplayName("Cập nhật Combo với comboItems mới hợp lệ gọi deleteByComboDishId + flush + saveAll")
+    void updateDish_ComboWithNewItems_DeletesFlushesAndReplacesSuccessfully() {
+        UUID comboId = UUID.randomUUID();
+        UUID dishAId = UUID.randomUUID();
+        UUID dishBId = UUID.randomUUID();
+
+        DishEntity existingCombo = DishEntity.builder()
+                .id(comboId)
+                .name("Combo Đôi")
+                .price(120000L)
+                .category("COMBO")
+                .isAvailable(true)
+                .isCombo(true)
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        DishEntity dishA = DishEntity.builder().id(dishAId).name("Phở Bò").price(65000L).category("MAIN").isCombo(false).build();
+        DishEntity dishB = DishEntity.builder().id(dishBId).name("Trà Đá").price(10000L).category("DRINK").isCombo(false).build();
+
+        UpdateDishRequest request = new UpdateDishRequest(
+                "Combo Đôi Mới", null, 130000L, "COMBO", null, true, true,
+                null, List.of(new ComboItemRequest(dishAId, 1), new ComboItemRequest(dishBId, 2)));
+
+        when(dishRepository.findById(comboId)).thenReturn(Optional.of(existingCombo));
+        when(dishRepository.existsByNameIgnoreCaseAndIdNot("Combo Đôi Mới", comboId)).thenReturn(false);
+        when(dishRepository.save(any(DishEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(dishRepository.findById(dishAId)).thenReturn(Optional.of(dishA));
+        when(dishRepository.findById(dishBId)).thenReturn(Optional.of(dishB));
+        when(dishComboRepository.findByComboDishId(comboId)).thenReturn(List.of(
+                DishComboEntity.builder().id(UUID.randomUUID()).comboDishId(comboId).itemDishId(dishAId).quantity(1).createdAt(Instant.now()).build(),
+                DishComboEntity.builder().id(UUID.randomUUID()).comboDishId(comboId).itemDishId(dishBId).quantity(2).createdAt(Instant.now()).build()
+        ));
+        when(dishRepository.findAllById(List.of(dishAId, dishBId))).thenReturn(List.of(dishA, dishB));
+
+        DishResponseDto result = dishService.updateDish(comboId, request);
+
+        verify(dishComboRepository, times(1)).deleteByComboDishId(comboId);
+        verify(dishComboRepository, times(1)).flush();
+        verify(dishComboRepository, times(1)).saveAll(any());
+        assertThat(result.comboItems()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("Cập nhật Combo với comboItems = null: giữ nguyên nếu combo cũ hợp lệ (>= 2 suất), ném 400 nếu combo cũ < 2 suất")
+    void updateDish_ComboWithNullItems_KeepsValidOrRejectsInvalidLegacy() {
+        UUID comboId = UUID.randomUUID();
+        UUID subDishId = UUID.randomUUID();
+        DishEntity existingCombo = DishEntity.builder()
+                .id(comboId)
+                .name("Combo Cũ")
+                .price(100000L)
+                .category("COMBO")
+                .isAvailable(true)
+                .isCombo(true)
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        DishEntity subDish = DishEntity.builder().id(subDishId).name("Cơm Tấm").price(55000L).category("MAIN").isCombo(false).build();
+
+        UpdateDishRequest updatePriceOnly = new UpdateDishRequest(
+                "Combo Cũ", "Cập nhật mô tả", 105000L, "COMBO", null, true, true, null, null);
+
+        when(dishRepository.findById(comboId)).thenReturn(Optional.of(existingCombo));
+        when(dishRepository.existsByNameIgnoreCaseAndIdNot("Combo Cũ", comboId)).thenReturn(false);
+        when(dishRepository.save(any(DishEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(dishRepository.findAllById(List.of(subDishId))).thenReturn(List.of(subDish));
+
+        // Case (a): Combo cũ hợp lệ (2 suất) -> thành công
+        when(dishComboRepository.findByComboDishId(comboId)).thenReturn(List.of(
+                DishComboEntity.builder().id(UUID.randomUUID()).comboDishId(comboId).itemDishId(subDishId).quantity(2).createdAt(Instant.now()).build()
+        ));
+        DishResponseDto okResult = dishService.updateDish(comboId, updatePriceOnly);
+        assertThat(okResult.price()).isEqualTo(105000L);
+        assertThat(okResult.comboItems()).hasSize(1);
+
+        // Case (b): Combo legacy cũ chỉ có 1 suất -> ném 400
+        when(dishComboRepository.findByComboDishId(comboId)).thenReturn(List.of(
+                DishComboEntity.builder().id(UUID.randomUUID()).comboDishId(comboId).itemDishId(subDishId).quantity(1).createdAt(Instant.now()).build()
+        ));
+        assertThatThrownBy(() -> dishService.updateDish(comboId, updatePriceOnly))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST))
+                .hasMessageContaining("2 suất");
+    }
 }

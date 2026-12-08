@@ -127,6 +127,13 @@ describe('dishService', () => {
     it('báo lỗi khi quantity âm', () => {
       expect(dishService.validateComboItems([{ dishId: 'dish-2', quantity: -3 }]).valid).toBe(false);
     });
+
+    it('báo lỗi khi quantity là NaN hoặc undefined', () => {
+      expect(dishService.validateComboItems([{ dishId: 'dish-1', quantity: Number.NaN }]).valid).toBe(false);
+      expect(
+        dishService.validateComboItems([{ dishId: 'dish-1', quantity: undefined as unknown as number }]).valid
+      ).toBe(false);
+    });
   });
 
   // =========================================================================

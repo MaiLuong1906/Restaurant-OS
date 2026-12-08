@@ -294,7 +294,7 @@ public class DishServiceImpl implements DishService {
                         "Danh sách món con trong combo bị trùng lặp dishId: " + itemDishId);
             }
             if (comboDishId.equals(itemDishId)) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Món combo không thể tự chứa chính nó làm món con");
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Món combo không thể tự chứa chính nó làm món thành phần");
             }
             int qty = itemReq.quantity() != null ? itemReq.quantity() : 0;
             if (qty < 1) {
