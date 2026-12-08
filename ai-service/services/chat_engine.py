@@ -304,6 +304,9 @@ class ChatEngine:
             r'(?:xem lại|xem lai|kiểm tra|kiem tra|tra cứu|tra cuu)\s+(?:thông tin|thong tin|chi tiết|chi tiet)\s*(?:đặt bàn|dat ban|booking|đơn đặt bàn|don dat ban|bàn đã đặt|ban da dat)',
             r'\b(?:bàn|ban|đơn đặt bàn|don dat ban|lịch đặt bàn|lich dat ban)\s+(?:tôi|toi|mình|minh)\s+(?:đã|da|vừa|vua)\s+(?:đặt|dat)\b',
             r'\b(?:kiểm tra|kiem tra|tra cứu|tra cuu)\s+(?:đặt bàn|dat ban|booking|trạng thái đặt bàn)\b',
+            r'\b(?:what\s+is|what\'s|check|show|view)\s+my\s+(?:table(?:\s+number)?|booking|reservation)\b',
+            r'\b(?:what\s+time|when)\s+is\s+my\s+(?:booking|reservation|table)\b',
+            r'\bwhich\s+table\s+(?:did\s+i\s+book|is\s+my\s+(?:booking|reservation)|am\s+i\s+at)\b',
         ]
         return any(re.search(p, msg) for p in lookup_patterns)
 
@@ -942,6 +945,10 @@ class ChatEngine:
             extra_policy_topics.append("wifi")
         if any(kw in msg for kw in ["chỗ để xe", "gửi xe", "đỗ xe"]):
             extra_policy_topics.append("parking")
+        if any(kw in msg for kw in ["đặt cọc", "dat coc", "deposit"]):
+            extra_policy_topics.append("deposit")
+        if any(kw in msg for kw in ["thanh toán thẻ", "thanh toan the", "thanh toán bằng thẻ", "quẹt thẻ", "pay by card", "credit card"]):
+            extra_policy_topics.append("payment_card")
 
         # Nhóm 9 & 10: Ngoài phạm vi hoặc câu hỏi thông tin không gọi tool (chỉ chặn khi KHÔNG kèm ý đặt bàn)
         has_full_new_booking_in_msg = bool(
@@ -1185,6 +1192,7 @@ class ChatEngine:
                 "chay", "vegetarian", "vegan",
                 "không có thịt", "khong co thit", "không thịt", "khong thit",
                 "no meat", "meat-free", "meatless", "without meat",
+                "rau củ", "rau cu", "plant-based", "vegetables",
             ]) or re.search(
                 r'\b(?:không|khong)\s+(?:(?:có|co|dùng|dung|ăn|an|chứa|chua|làm\s+từ|lam\s+tu)\s+)?(?:thịt|thit)\b',
                 msg,
@@ -1864,6 +1872,7 @@ class ChatEngine:
                                 f"Mã đặt bàn của bạn là {booking.get('booking_code')}."
                             )
                         booking_topics = tool_call.get("extra_policy_topics") or []
+                        is_en_book_reply = self._is_english_message(user_message.lower())
                         if "parking" in booking_topics and "xe máy" not in final_text.lower() and "50m" not in final_text.lower():
                             final_text += "\n\nVề chỗ để xe: Xe máy miễn phí ngay trước cửa có bảo vệ; bãi đỗ ô tô cách nhà hàng 50m có bảo vệ trông giữ."
                         if "opening_hours" in booking_topics and "10:00" not in final_text and "22:30" not in final_text:
@@ -1872,6 +1881,16 @@ class ChatEngine:
                             final_text += "\n\nVề địa chỉ: Nhà hàng Phố Cổ ở **12 Hàng Bè, Hoàn Kiếm, Hà Nội** ạ."
                         if "wifi" in booking_topics and "phoco2026" not in final_text.lower():
                             final_text += "\n\nVề Wifi: Quán có Wifi miễn phí tốc độ cao (mật khẩu: `phoco2026`)."
+                        if "deposit" in booking_topics and "0 vnd" not in final_text.lower() and "no deposit" not in final_text.lower():
+                            if is_en_book_reply:
+                                final_text += "\n\nDeposit policy: **No deposit (0 VND)** is required for bookings under 10 guests."
+                            else:
+                                final_text += "\n\nVề đặt cọc: Đặt bàn qua chat / nhóm dưới 10 người **không cần đặt cọc (0 VND)** ạ."
+                        if "payment_card" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nPayment methods: Sorry, our system currently does not have details about card payment. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thanh toán thẻ: Dạ hiện tại hệ thống chưa có thông tin chi tiết về phương thức thanh toán thẻ tại Nhà hàng Phố Cổ ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được xác nhận nhé!"
                         yield {"event": "text", "data": final_text}
                         break
                     elif tool_name == "create_booking":
@@ -2416,15 +2435,27 @@ class ChatEngine:
                                 b_date = f"{d}/{m}/{y}"
                             status_txt = "ĐÃ HỦY" if session_slots.get("last_booking_cancelled") else "CONFIRMED"
                             table_txt = snap.get("table_id") or "Bàn đã chọn"
-                            final_text = (
-                                f"Dạ thông tin đặt bàn của bạn trong phiên hiện tại:\n"
-                                f"- **Mã đặt bàn:** {last_code}\n"
-                                f"- **Bàn:** {table_txt}\n"
-                                f"- **Ngày:** {b_date}\n"
-                                f"- **Giờ:** {snap.get('time', '')}\n"
-                                f"- **Số khách:** {snap.get('party_size', '')} người\n"
-                                f"- **Trạng thái:** {status_txt}"
-                            )
+                            if self._is_english_message(msg_lower):
+                                status_en = "CANCELLED" if session_slots.get("last_booking_cancelled") else "CONFIRMED"
+                                final_text = (
+                                    f"Here are your current booking details:\n"
+                                    f"- **Booking code:** {last_code}\n"
+                                    f"- **Table:** {table_txt}\n"
+                                    f"- **Date:** {b_date}\n"
+                                    f"- **Time:** {snap.get('time', '')}\n"
+                                    f"- **Guests:** {snap.get('party_size', '')}\n"
+                                    f"- **Status:** {status_en}"
+                                )
+                            else:
+                                final_text = (
+                                    f"Dạ thông tin đặt bàn của bạn trong phiên hiện tại:\n"
+                                    f"- **Mã đặt bàn:** {last_code}\n"
+                                    f"- **Bàn:** {table_txt}\n"
+                                    f"- **Ngày:** {b_date}\n"
+                                    f"- **Giờ:** {snap.get('time', '')}\n"
+                                    f"- **Số khách:** {snap.get('party_size', '')} người\n"
+                                    f"- **Trạng thái:** {status_txt}"
+                                )
                         else:
                             final_text = (
                                 "Dạ để kiểm tra thông tin bàn đã đặt, bạn vui lòng cung cấp **mã đặt bàn** "

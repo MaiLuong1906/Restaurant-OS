@@ -1208,3 +1208,52 @@ def test_english_what_is_my_booking_code_replies_in_english():
     txt = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
     assert "your booking code is" in txt
     assert b_code.lower() in txt
+
+
+def test_rau_cu_maps_to_chay():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision("món nào làm từ rau củ", session_id=str(uuid.uuid4()), update_state=False)
+    assert d is not None
+    assert d["name"] == "search_menu"
+    assert d["arguments"]["diet_preference"] == "chay"
+
+
+def test_english_booking_lookup_table_and_time():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    list(engine.process_chat_stream(sid, "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được"))
+    ev_tbl = list(engine.process_chat_stream(sid, "what is my table number"))
+    t_tbl = "\n".join(e["data"] for e in ev_tbl if e["event"] == "text").lower()
+    assert "table:" in t_tbl and "21/12/2026" in t_tbl
+
+    ev_time = list(engine.process_chat_stream(sid, "what time is my booking"))
+    t_time = "\n".join(e["data"] for e in ev_time if e["event"] == "text").lower()
+    assert "19:00" in t_time and "booking details" in t_time
+
+
+def test_direct_booking_with_deposit_and_payment_card_topics():
+    engine = ChatEngine(force_mock_llm=True)
+    d1 = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, có cần đặt cọc không",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d1 is not None and d1["name"] == "create_booking" and "deposit" in (d1.get("extra_policy_topics") or [])
+
+    d2 = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có nhận thanh toán thẻ không",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d2 is not None and d2["name"] == "create_booking" and "payment_card" in (d2.get("extra_policy_topics") or [])
+
+
+def test_english_direct_booking_with_deposit_replies_english():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, do I need a deposit",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "no deposit" in txt and "0 vnd" in txt
+    assert any(e["event"] == "booking_card" for e in ev)
