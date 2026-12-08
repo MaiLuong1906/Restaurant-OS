@@ -680,6 +680,12 @@ class ChatEngine:
         if hyp_party_match:
             slots["hypothetical_party_size"] = int(hyp_party_match.group(1))
             party_count_msg = party_count_msg[:hyp_party_match.start()] + " " + party_count_msg[hyp_party_match.end():]
+        # Loại trừ số người nằm trong vế hỏi chính sách phụ ("quán có phòng riêng cho 10 người không", "quán có bàn vip cho 4 người không")
+        party_count_msg = re.sub(
+            r'(?:quán\s+có|quan\s+co|có|co)\s+(?:phòng\s*riêng|phong\s*rieng|không\s*gian\s*riêng|khong\s*gian\s*rieng|khu\s*(?:vực\s*)?riêng|khu\s*(?:vuc\s*)?rieng|phòng\s*vip|phong\s*vip|bàn\s*vip|ban\s*vip)\s+(?:cho\s+)?\d+\s*(?:người|nguoi|khách|khach)[^,;.?]*',
+            ' ',
+            party_count_msg,
+        )
 
         adults = sum(
             int(m.group(1))
@@ -970,8 +976,12 @@ class ChatEngine:
             "private room", "private dining", "private space", "private area", "separate area", "separate room",
         ]):
             extra_policy_topics.append("private_room")
-        if any(kw in msg for kw in ["phòng vip", "phong vip", "vip room", "bàn vip", "ban vip"]):
+        if any(kw in msg for kw in ["phòng vip", "phong vip", "vip room", "bàn vip", "ban vip", "vip table", "vip tables"]):
             extra_policy_topics.append("vip_room")
+        if any(kw in msg for kw in ["có cay không", "co cay khong", "cay không", "cay khong", "is it spicy", "how spicy"]):
+            extra_policy_topics.append("spice_info")
+        if any(kw in msg for kw in ["bao nhiêu calo", "bao nhieu calo", "calo", "calories", "kcal", "thành phần dinh dưỡng"]):
+            extra_policy_topics.append("calorie_info")
         if any(kw in msg for kw in ["thú cưng", "thu cung", "mang chó", "mang cho", "mang mèo", "mang meo", "bring pets", "bring my pet", "bring a pet", "bring my dog", "bring a dog", "bring dog", "bring my cat", "bring a cat", "bring cat", "pets allowed", "pet friendly", "dogs allowed"]):
             extra_policy_topics.append("pet_policy")
 
@@ -1480,6 +1490,15 @@ class ChatEngine:
                 "món nào mắc nhất", "mon nao mac nhat", "món mắc nhất", "mon mac nhat",
                 "cheapest", "least expensive", "most expensive", "priciest",
             ])
+            comp_more_m = re.search(
+                r'(?:mắc\s+hơn|mac\s+hon|đắt\s+hơn|dat\s+hon|more\s+expensive\s+than|pricier\s+than)\s+([^,?.]+)',
+                msg,
+            )
+            comp_less_m = re.search(
+                r'(?:rẻ\s+hơn|re\s+hon|cheaper\s+than|less\s+expensive\s+than)\s+([^,?.]+)',
+                msg,
+            )
+            is_menu_comparative_in_booking = bool(comp_more_m or comp_less_m)
             extra_price_under = re.search(r'(?:món|mon).{0,25}(?:dưới|duoi|<)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b', msg)
             extra_price_over = re.search(r'(?:món|mon).{0,25}(?:trên|tren|>)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b', msg)
             is_menu_price_in_booking = bool(extra_price_under or extra_price_over)
@@ -1535,8 +1554,8 @@ class ChatEngine:
                     decision["extra_policy_topics"] = extra_policy_topics
                 if current_slots.get("hypothetical_party_size"):
                     decision["hypothetical_party_size"] = int(current_slots["hypothetical_party_size"])
-                if is_en_or_vn_dish_price_in_booking or is_menu_superlative_in_booking:
-                    if is_menu_superlative_in_booking:
+                if is_en_or_vn_dish_price_in_booking or is_menu_superlative_in_booking or is_menu_comparative_in_booking:
+                    if is_menu_superlative_in_booking or is_menu_comparative_in_booking:
                         menu_q = "thực đơn"
                     elif "beef pho" in msg or "phở bò" in msg or "pho bo" in msg:
                         menu_q = "phở bò"
@@ -1548,10 +1567,14 @@ class ChatEngine:
                             sup_mode = "cheapest"
                         elif any(kw in msg for kw in ["đắt nhất", "dat nhat", "mắc nhất", "mac nhat", "cao nhất", "cao nhat", "most expensive", "priciest"]):
                             sup_mode = "most_expensive"
+                    comp_op = "more_expensive" if comp_more_m else ("cheaper" if comp_less_m else None)
+                    comp_ref = (comp_more_m.group(1) if comp_more_m else (comp_less_m.group(1) if comp_less_m else "")).strip(" ?.!,'\"")
                     decision["extra_menu_tool"] = {
                         "name": "search_menu",
                         "arguments": {"query": menu_q, "diet_preference": None, "budget_max": None},
                         "superlative": sup_mode,
+                        "compare_op": comp_op,
+                        "compare_ref": comp_ref,
                     }
                 return decision
 
@@ -1629,8 +1652,8 @@ class ChatEngine:
                     decision["extra_policy_topics"] = extra_policy_topics
                 if current_slots.get("hypothetical_party_size"):
                     decision["hypothetical_party_size"] = int(current_slots["hypothetical_party_size"])
-                if is_en_or_vn_dish_price_in_booking or is_menu_superlative_in_booking:
-                    if is_menu_superlative_in_booking:
+                if is_en_or_vn_dish_price_in_booking or is_menu_superlative_in_booking or is_menu_comparative_in_booking:
+                    if is_menu_superlative_in_booking or is_menu_comparative_in_booking:
                         menu_q = "thực đơn"
                     elif "beef pho" in msg or "phở bò" in msg or "pho bo" in msg:
                         menu_q = "phở bò"
@@ -1642,10 +1665,14 @@ class ChatEngine:
                             sup_mode = "cheapest"
                         elif any(kw in msg for kw in ["đắt nhất", "dat nhat", "mắc nhất", "mac nhat", "cao nhất", "cao nhat", "most expensive", "priciest"]):
                             sup_mode = "most_expensive"
+                    comp_op = "more_expensive" if comp_more_m else ("cheaper" if comp_less_m else None)
+                    comp_ref = (comp_more_m.group(1) if comp_more_m else (comp_less_m.group(1) if comp_less_m else "")).strip(" ?.!,'\"")
                     decision["extra_menu_tool"] = {
                         "name": "search_menu",
                         "arguments": {"query": menu_q, "diet_preference": None, "budget_max": None},
                         "superlative": sup_mode,
+                        "compare_op": comp_op,
+                        "compare_ref": comp_ref,
                     }
                 return decision
 
@@ -1975,9 +2002,19 @@ class ChatEngine:
                                 final_text += "\n\nVề phòng riêng: Nhà hàng Phố Cổ có không gian riêng và hỗ trợ ghép bàn dài cho đoàn **10–50 người** — bạn vui lòng liên hệ hotline **0979880454** để được tư vấn và bố trí nhé!"
                         if "vip_room" in booking_topics and "0979880454" not in final_text:
                             if is_en_book_reply:
-                                final_text += "\n\nVIP room: Sorry, our system currently does not have specific information about VIP rooms. Please contact our hotline at **0979880454** for confirmation!"
+                                final_text += "\n\nVIP room/table: Sorry, our system currently does not have specific information about VIP rooms or VIP tables. Please contact our hotline at **0979880454** for confirmation!"
                             else:
-                                final_text += "\n\nVề phòng VIP: Dạ hiện tại hệ thống chưa có thông tin về phòng VIP tại Nhà hàng Phố Cổ ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn và xác nhận giúp nhé!"
+                                final_text += "\n\nVề phòng/bàn VIP: Dạ hiện tại hệ thống chưa có thông tin về phòng VIP hay bàn VIP tại Nhà hàng Phố Cổ ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn và xác nhận giúp nhé!"
+                        if "spice_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nSpiciness: Sorry, our menu data currently does not include spiciness details for this dish. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề độ cay: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có thông tin chi tiết về độ cay của món này ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được tư vấn thêm nhé!"
+                        if "calorie_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nCalories/Nutrition: Sorry, our menu data currently does not include calorie or nutrition information. Please contact our hotline at **0979880454** for assistance!"
+                            else:
+                                final_text += "\n\nVề calo/dinh dưỡng: Dạ hiện tại hệ thống chưa có dữ liệu thông tin calo cho món ăn này ạ. Bạn vui lòng liên hệ hotline **0979880454** để được hỗ trợ thêm nhé!"
                         hyp_p = tool_call.get("hypothetical_party_size")
                         if hyp_p and "large_group" not in booking_topics:
                             max_cap = self._get_max_single_table_capacity()
@@ -2006,34 +2043,78 @@ class ChatEngine:
                             m_res = self.tool_executor.execute("search_menu", extra_menu_for_booking.get("arguments", {}))
                             m_dishes = m_res.get("dishes", [])
                             sup_mode = extra_menu_for_booking.get("superlative")
-                            if m_dishes and sup_mode == "cheapest":
-                                m_dishes = [min(m_dishes, key=lambda d: int(d.get("price") or 0))]
-                            elif m_dishes and sup_mode == "most_expensive":
-                                m_dishes = [max(m_dishes, key=lambda d: int(d.get("price") or 0))]
+                            comp_op = extra_menu_for_booking.get("compare_op")
+                            comp_ref = extra_menu_for_booking.get("compare_ref") or ""
                             executed_tools.append({"tool": "search_menu", "args": extra_menu_for_booking.get("arguments", {}), "result": m_res})
-                            for d in m_dishes:
-                                yield {"event": "dish_card", "data": json.dumps(d, ensure_ascii=False)}
-                            if m_dishes:
-                                dish_txt = ", ".join(
-                                    f"**{d.get('name')}** ({int(d.get('price', 0)):,} VND)"
-                                    for d in m_dishes if d.get("name")
-                                )
-                                if dish_txt:
-                                    if sup_mode == "cheapest":
-                                        if is_en_book_reply:
-                                            final_text += f"\n\nThe cheapest item on our menu is {dish_txt}."
-                                        else:
-                                            final_text += f"\n\nMón rẻ nhất tại quán là {dish_txt} ạ."
-                                    elif sup_mode == "most_expensive":
-                                        if is_en_book_reply:
-                                            final_text += f"\n\nThe most expensive item on our menu is {dish_txt}."
-                                        else:
-                                            final_text += f"\n\nMón đắt nhất tại quán là {dish_txt} ạ."
+                            if m_dishes and comp_op and comp_ref:
+                                def _norm_vn(s: str) -> str:
+                                    nfkd = unicodedata.normalize("NFD", s.lower().replace("đ", "d"))
+                                    return "".join(ch for ch in nfkd if not unicodedata.combining(ch))
+                                ref_norm = _norm_vn(comp_ref)
+                                ref_dish = next((d for d in m_dishes if ref_norm and ref_norm in _norm_vn(str(d.get("name", "")))), None)
+                                if ref_dish:
+                                    ref_price = int(ref_dish.get("price") or 0)
+                                    ref_name = ref_dish.get("name")
+                                    if comp_op == "more_expensive":
+                                        matched = [d for d in m_dishes if int(d.get("price") or 0) > ref_price]
                                     else:
-                                        if is_en_book_reply:
-                                            final_text += f"\n\nRegarding the dish you asked about: {dish_txt}."
+                                        matched = [d for d in m_dishes if int(d.get("price") or 0) < ref_price]
+                                    for d in matched:
+                                        yield {"event": "dish_card", "data": json.dumps(d, ensure_ascii=False)}
+                                    if not matched:
+                                        if comp_op == "more_expensive":
+                                            if is_en_book_reply:
+                                                final_text += f"\n\nThere are no dishes more expensive than **{ref_name}** ({ref_price:,} VND) — it is currently the highest-priced item on our menu."
+                                            else:
+                                                final_text += f"\n\nHiện tại không có món nào đắt hơn **{ref_name}** ({ref_price:,} VND) — đây là món có giá cao nhất trong thực đơn ạ."
                                         else:
-                                            final_text += f"\n\nVề món ăn bạn hỏi: {dish_txt} ạ."
+                                            if is_en_book_reply:
+                                                final_text += f"\n\nThere are no dishes cheaper than **{ref_name}** ({ref_price:,} VND) — it is currently the lowest-priced item on our menu."
+                                            else:
+                                                final_text += f"\n\nHiện tại không có món nào rẻ hơn **{ref_name}** ({ref_price:,} VND) — đây là món có giá thấp nhất trong thực đơn ạ."
+                                    else:
+                                        dish_txt = ", ".join(
+                                            f"**{d.get('name')}** ({int(d.get('price', 0)):,} VND)"
+                                            for d in matched if d.get("name")
+                                        )
+                                        if comp_op == "more_expensive":
+                                            if is_en_book_reply:
+                                                final_text += f"\n\nDishes more expensive than **{ref_name}** ({ref_price:,} VND): {dish_txt}."
+                                            else:
+                                                final_text += f"\n\nCác món đắt hơn **{ref_name}** ({ref_price:,} VND) gồm: {dish_txt} ạ."
+                                        else:
+                                            if is_en_book_reply:
+                                                final_text += f"\n\nDishes cheaper than **{ref_name}** ({ref_price:,} VND): {dish_txt}."
+                                            else:
+                                                final_text += f"\n\nCác món rẻ hơn **{ref_name}** ({ref_price:,} VND) gồm: {dish_txt} ạ."
+                            else:
+                                if m_dishes and sup_mode == "cheapest":
+                                    m_dishes = [min(m_dishes, key=lambda d: int(d.get("price") or 0))]
+                                elif m_dishes and sup_mode == "most_expensive":
+                                    m_dishes = [max(m_dishes, key=lambda d: int(d.get("price") or 0))]
+                                for d in m_dishes:
+                                    yield {"event": "dish_card", "data": json.dumps(d, ensure_ascii=False)}
+                                if m_dishes:
+                                    dish_txt = ", ".join(
+                                        f"**{d.get('name')}** ({int(d.get('price', 0)):,} VND)"
+                                        for d in m_dishes if d.get("name")
+                                    )
+                                    if dish_txt:
+                                        if sup_mode == "cheapest":
+                                            if is_en_book_reply:
+                                                final_text += f"\n\nThe cheapest item on our menu is {dish_txt}."
+                                            else:
+                                                final_text += f"\n\nMón rẻ nhất tại quán là {dish_txt} ạ."
+                                        elif sup_mode == "most_expensive":
+                                            if is_en_book_reply:
+                                                final_text += f"\n\nThe most expensive item on our menu is {dish_txt}."
+                                            else:
+                                                final_text += f"\n\nMón đắt nhất tại quán là {dish_txt} ạ."
+                                        else:
+                                            if is_en_book_reply:
+                                                final_text += f"\n\nRegarding the dish you asked about: {dish_txt}."
+                                            else:
+                                                final_text += f"\n\nVề món ăn bạn hỏi: {dish_txt} ạ."
                         if "deposit" in booking_topics and "0 vnd" not in final_text.lower() and "no deposit" not in final_text.lower():
                             if is_en_book_reply:
                                 final_text += "\n\nDeposit policy: **No deposit (0 VND)** is required for bookings under 10 guests."

@@ -1499,3 +1499,62 @@ def test_vn_mon_nao_mac_nhat_maps_to_most_expensive():
     ))
     txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
     assert "món đắt nhất" in txt and "vnd" in txt
+
+
+def test_policy_clause_party_size_excluded_from_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    for clause in ["quán có phòng riêng cho 10 người không", "quán có bàn vip cho 4 người không"]:
+        d = engine._simulate_tool_decision(
+            f"đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, {clause}",
+            session_id=str(uuid.uuid4()),
+            update_state=False,
+        )
+        assert d is not None
+        assert d["name"] == "create_booking"
+        assert d["arguments"]["party_size"] == 2
+
+
+def test_en_vip_table_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, do you have a VIP table",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "vip" in txt and "0979880454" in txt and "về phòng" not in txt
+
+
+def test_comparative_menu_price_in_direct_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    d1 = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món nào mắc hơn Phở Bò",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d1 is not None and d1["extra_menu_tool"]["compare_op"] == "more_expensive"
+    d2 = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món nào rẻ hơn Bún Chả",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d2 is not None and d2["extra_menu_tool"]["compare_op"] == "cheaper"
+
+
+def test_direct_booking_with_spice_question_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Bún Chả có cay không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "độ cay" in txt and "0979880454" in txt
+
+
+def test_direct_booking_with_calorie_question_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có bao nhiêu calo",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "calo" in txt and "0979880454" in txt
