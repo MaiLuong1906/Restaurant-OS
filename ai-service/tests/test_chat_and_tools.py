@@ -1119,3 +1119,43 @@ def test_english_voucher_check_without_booking_asks_booking_code():
     assert "50,000" in text
     assert "booking code" in text
     assert any(e["event"] == "voucher_card" for e in events)
+
+
+def test_english_special_menus_lunch_dessert_breakfast():
+    engine = ChatEngine(force_mock_llm=True)
+    for q in ["do you have a lunch menu", "do you have a dessert menu", "do you have a breakfast menu"]:
+        events = list(engine.process_chat_stream(str(uuid.uuid4()), q))
+        text = "\n".join(e["data"] for e in events if e["event"] == "text").lower()
+        assert "0979880454" in text and "sorry" in text
+        assert not any(e["event"] == "dish_card" for e in events)
+
+
+def test_english_close_and_christmas_hours_fallbacks():
+    engine = ChatEngine(force_mock_llm=True)
+    for q in ["when do you close", "are you open on Christmas day"]:
+        events = list(engine.process_chat_stream(str(uuid.uuid4()), q))
+        text = "\n".join(e["data"] for e in events if e["event"] == "text").lower()
+        assert "10:00" in text and "22:30" in text
+
+
+def test_english_availability_check_without_party_size():
+    engine = ChatEngine(force_mock_llm=True)
+    d1 = engine._simulate_tool_decision("is table 01 free on Dec 21 at 7pm", session_id=str(uuid.uuid4()), update_state=False)
+    assert d1 is not None and d1["name"] == "check_table_availability"
+    assert d1["arguments"]["date"] == "2026-12-21" and d1["arguments"]["time"] == "19:00"
+
+    d2 = engine._simulate_tool_decision("are there any free tables on Dec 22 at 7pm", session_id=str(uuid.uuid4()), update_state=False)
+    assert d2 is not None and d2["name"] == "check_table_availability"
+    assert d2["arguments"]["date"] == "2026-12-22" and d2["arguments"]["time"] == "19:00"
+
+
+def test_direct_booking_with_any_table_and_parking_keeps_create_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có chỗ để xe không",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d is not None
+    assert d["name"] == "create_booking"
+    assert "parking" in (d.get("extra_policy_topics") or [])
