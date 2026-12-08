@@ -4,6 +4,7 @@ import logging
 import uuid
 from typing import Dict, Any, List, Optional
 import httpx
+import psycopg
 from config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -95,10 +96,12 @@ class RealBackendAdapter:
                         "available": True,
                     })
 
-            # Nếu không tìm thấy kết quả khớp chính xác, trả về top 3 món đang phục vụ (vẫn tôn trọng budget_max nếu có)
+            # Nếu không tìm thấy kết quả khớp chính xác: trả đủ danh sách nếu khách xem thực đơn hoặc số món ít, ngược lại top 3
             if not results and available_dishes:
                 fallback = [d for d in available_dishes if not budget_max or int(d.get("price", 0)) <= budget_max]
-                for d in fallback[:3]:
+                is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon"])
+                selected = fallback if (is_browse_all or len(fallback) <= 10) else fallback[:3]
+                for d in selected:
                     results.append({
                         "dish_id": str(d.get("id")),
                         "name": d.get("name"),
@@ -167,12 +170,25 @@ class RealBackendAdapter:
                     "area": z_name.lower(),
                 })
 
-            return {
+            result: Dict[str, Any] = {
                 "is_mock": False,
                 "status": "available" if available_tables else "fully_booked",
                 "available_tables": available_tables,
                 "query": {"date": date, "time": time, "party_size": party_size, "area_preference": area_preference}
             }
+            if area_preference and available_tables:
+                pref_lower = area_preference.lower()
+                matched_area = any(
+                    pref_lower in (t.get("area", "").lower() + " " + t.get("name", "").lower())
+                    for t in available_tables
+                )
+                result["area_preference_matched"] = matched_area
+                if not matched_area:
+                    result["area_note"] = (
+                        f"Dữ liệu bàn hiện tại không có thông tin hoặc không đảm bảo vị trí '{area_preference}'. "
+                        f"Các bàn trống hiện có đều nằm ở khu vực được ghi trong danh sách."
+                    )
+            return result
         except Exception as e:
             logger.error(f"Error checking table availability on BE: {e}")
             return {"is_mock": False, "status": "failed", "available_tables": []}
@@ -357,3 +373,44 @@ class RealBackendAdapter:
             "discount_vnd": found["discount_vnd"],
             "booking_code": booking_code
         }
+
+    def find_active_booking_by_phone_and_slot(self, phone: str, date: str, time: str) -> Optional[Dict[str, Any]]:
+        """Tra cứu đơn đặt bàn đang hoạt động (PENDING/CONFIRMED) trong khung ±2 giờ cho cùng SĐT trên Postgres."""
+        if not phone or not date or not time:
+            return None
+        settings = get_settings()
+        db_url = settings.database_url or "postgresql://postgres:postgres@localhost:5434/restaurant_os"
+        iso_time = self._convert_to_utc_iso(date, time)
+        try:
+            with psycopg.connect(db_url, connect_timeout=1) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT r.id, r.guest_count, r.reservation_time AT TIME ZONE 'Asia/Ho_Chi_Minh', r.status,
+                               COALESCE(t.table_number, '') AS table_number
+                        FROM table_reservations r
+                        LEFT JOIN restaurant_tables t ON t.id = r.table_id
+                        WHERE r.customer_phone = %s
+                          AND r.status IN ('PENDING', 'CONFIRMED')
+                          AND r.reservation_time BETWEEN (%s::timestamptz - INTERVAL '2 hours') AND (%s::timestamptz + INTERVAL '2 hours')
+                        ORDER BY r.created_at DESC
+                        LIMIT 1;
+                        """,
+                        (phone, iso_time, iso_time),
+                    )
+                    row = cur.fetchone()
+                    if not row:
+                        return None
+                    res_id, guest_count, local_dt, status, table_number = row
+                    return {
+                        "booking_code": str(res_id),
+                        "party_size": int(guest_count),
+                        "date": local_dt.strftime("%Y-%m-%d") if local_dt else date,
+                        "time": local_dt.strftime("%H:%M") if local_dt else time,
+                        "status": str(status),
+                        "table_id": table_number or "Bàn đã đặt",
+                        "phone": phone,
+                    }
+        except Exception as e:
+            logger.debug(f"find_active_booking_by_phone_and_slot skipped: {e}")
+            return None

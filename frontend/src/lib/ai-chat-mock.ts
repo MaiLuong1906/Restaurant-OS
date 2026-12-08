@@ -29,6 +29,111 @@ function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function formatDdMmYyyy(date: Date): string {
+  return `${pad2(date.getDate())}/${pad2(date.getMonth() + 1)}/${date.getFullYear()}`;
+}
+
+export function normalizeMockBookingDate(input: string, now: Date = new Date()): string {
+  const trimmed = input.trim();
+  const normalized = trimmed.normalize('NFC').toLowerCase();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  if (
+    /(?:^|[^\p{L}\p{N}])(?:tối\s*nay|toi\s*nay|hôm\s*nay|hom\s*nay)(?=$|[^\p{L}\p{N}])/u.test(
+      normalized
+    )
+  ) {
+    return formatDdMmYyyy(todayStart);
+  }
+
+  if (/(?:^|[^\p{L}\p{N}])(?:ngày\s*mai|ngay\s*mai)(?=$|[^\p{L}\p{N}])/u.test(normalized)) {
+    const tomorrow = new Date(todayStart);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    return formatDdMmYyyy(tomorrow);
+  }
+
+  const textDateMatch = normalized.match(
+    /(?:^|[^\p{L}\p{N}])(?:ngày|ngay)?\s*(\d{1,2})\s*(?:tháng|thang)\s*(\d{1,2})(?:\s*(?:năm|nam)\s*(20\d{2}))?(?=$|[^\p{L}\p{N}])/u
+  );
+  const slashDateMatch = normalized.match(
+    /(?:^|[^\p{L}\p{N}])(\d{1,2})[/-](\d{1,2})(?:[/-](20\d{2}))?(?=$|[^\p{L}\p{N}])/u
+  );
+  const match = textDateMatch || slashDateMatch;
+
+  if (match) {
+    const day = parseInt(match[1], 10);
+    const month = parseInt(match[2], 10);
+    const explicitYear = match[3] ? parseInt(match[3], 10) : null;
+
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      let year = explicitYear ?? todayStart.getFullYear();
+      let candidate = new Date(year, month - 1, day);
+      if (candidate.getMonth() === month - 1 && candidate.getDate() === day) {
+        if (!explicitYear && candidate < todayStart) {
+          year += 1;
+          candidate = new Date(year, month - 1, day);
+        }
+        return formatDdMmYyyy(candidate);
+      }
+    }
+  }
+
+  return trimmed;
+}
+
+export function normalizeMockBookingTime(input: string): string {
+  const trimmed = input.trim();
+  const normalized = trimmed.normalize('NFC').toLowerCase();
+
+  const hMatch = normalized.match(
+    /(?:^|[^\p{L}\p{N}])(\d{1,2})\s*(?:h|giờ|gio)(?:\s*(\d{1,2}))?(?=$|[^\p{L}\p{N}])/u
+  );
+  const colonMatch = normalized.match(
+    /(?:^|[^\p{L}\p{N}])(\d{1,2}):(\d{2})(?=$|[^\p{L}\p{N}])/u
+  );
+  const match = hMatch || colonMatch;
+
+  if (match) {
+    let hour = parseInt(match[1], 10);
+    const minute = match[2] ? parseInt(match[2], 10) : 0;
+
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      const isAfternoonOrEvening =
+        /(?:^|[^\p{L}\p{N}])(?:chiều|chieu|tối|toi)(?=$|[^\p{L}\p{N}])/u.test(normalized);
+      if (isAfternoonOrEvening && hour < 12) {
+        hour += 12;
+      }
+      return `${pad2(hour)}:${pad2(minute)}`;
+    }
+  }
+
+  return trimmed;
+}
+
+function parseMockPartySize(input: string): number {
+  const normalized = input.normalize('NFC').toLowerCase();
+  const adultRegex =
+    /(?:^|[^\p{L}\p{N}])(\d+)\s*(?:người|nguoi|ng(?=$|[^\p{L}\p{N}])|khách|khach)(?=$|[^\p{L}\p{N}])/gu;
+  const childRegex =
+    /(?:^|[^\p{L}\p{N}])(\d+)\s*(?:trẻ\s*em|tre\s*em|trẻ|tre)(?=$|[^\p{L}\p{N}])/gu;
+
+  let total = 0;
+  for (const m of normalized.matchAll(adultRegex)) {
+    total += parseInt(m[1], 10);
+  }
+  for (const m of normalized.matchAll(childRegex)) {
+    total += parseInt(m[1], 10);
+  }
+  if (total > 0) return total;
+
+  const bareMatch = normalized.trim().match(/^\d+$/);
+  return bareMatch ? parseInt(bareMatch[0], 10) : 0;
+}
+
 export const mockAiChatService: AiChatService = {
   async sendMessage({ sessionId, message, onEvent, onError, onDone }: SendMessageParams) {
     try {
@@ -51,33 +156,34 @@ export const mockAiChatService: AiChatService = {
         ) {
           sessionBookingSteps.delete(sessionId);
         } else if (currentStep.step === 'awaiting_date') {
+          const normalizedDate = normalizeMockBookingDate(trimmed);
           sessionBookingSteps.set(sessionId, {
             step: 'awaiting_time',
-            date: trimmed,
+            date: normalizedDate,
           });
           onEvent({
             type: 'text',
-            text: `Dạ, quán xin ghi nhận ngày "${trimmed}". Quý khách dự kiến đến quán vào mấy giờ ạ?`,
+            text: `Dạ, quán xin ghi nhận ngày "${normalizedDate}". Quý khách dự kiến đến quán vào mấy giờ ạ?`,
           });
           onEvent({ type: 'done' });
           onDone();
           return;
         } else if (currentStep.step === 'awaiting_time') {
+          const normalizedTime = normalizeMockBookingTime(trimmed);
           sessionBookingSteps.set(sessionId, {
             step: 'awaiting_party_size',
             date: currentStep.date,
-            time: trimmed,
+            time: normalizedTime,
           });
           onEvent({
             type: 'text',
-            text: `Dạ khung giờ "${trimmed}". Bàn của mình sẽ đi khoảng bao nhiêu người ạ?`,
+            text: `Dạ khung giờ "${normalizedTime}". Bàn của mình sẽ đi khoảng bao nhiêu người ạ?`,
           });
           onEvent({ type: 'done' });
           onDone();
           return;
         } else if (currentStep.step === 'awaiting_party_size') {
-          const match = trimmed.match(/\d+/);
-          const size = match ? parseInt(match[0], 10) : 0;
+          const size = parseMockPartySize(trimmed);
           if (size <= 0) {
             onEvent({
               type: 'text',

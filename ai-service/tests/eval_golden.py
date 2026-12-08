@@ -166,6 +166,811 @@ GOLDEN_QUESTIONS = [
         "expect_clarify": True,
         "regression": "Q38",
     },
+    # 2 booking slot extraction regression cases (adults+children & DD thang MM)
+    {
+        "id": 59,
+        "query": "Tối nay 7h còn bàn cho 2 người lớn 2 trẻ em không?",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+    },
+    {
+        "id": 60,
+        "query": "21 tháng 12 lúc 7h tối còn bàn cho 2 người không?",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+    },
+    # Customer name with embedded digits regression case (live E2E 07/12)
+    {
+        "id": 61,
+        "query": "Đặt bàn ngày 21 tháng 12 lúc 7h tối cho 4 người, tên Khách Test E2E, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 4,
+        "cleanup_phone": "0901234567",
+    },
+    # 4 bug-hunt regression cases (Bug 1-4)
+    {
+        "id": 62,
+        "query": "đặt bàn 19h30 ngày mai cho 3 người",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "forbid_booking_confirmation": True,
+    },
+    {
+        "id": 63,
+        "query": "đặt bàn 21/12 lúc 19:00, 2 người lớn 1 trẻ em 1 em bé",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+    },
+    {
+        "id": 64,
+        "query": "Đặt bàn ngày 21 tháng 12 lúc 19:00 cho 4 người, tên Nguyễn Văn A, SĐT 0901 234 567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 4,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 65,
+        "query": "Đặt bàn ngày 21 tháng 12 lúc 19:00 cho 4 người, tên An, SĐT +84901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 4,
+        "cleanup_phone": "0901234567",
+    },
+    # 8 round-2 bug-hunt regression cases (E1, E2, F1, H3, I1, K2, L2, M1)
+    {
+        "id": 66,
+        "query": "dùng voucher PHOCO10, đặt bàn 21/12 lúc 19:00 cho 2 người, tên Test Voucher, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+        "allow_voucher_card": True,
+    },
+    {
+        "id": 67,
+        "query": "dùng voucher SAI123 đặt bàn 21/12 lúc 19:00 cho 2 người",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "forbid_unavailable_claim": True,
+    },
+    {
+        "id": 68,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên Test Hủy, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+        "expected_booking_name": "Test Hủy",
+    },
+    {
+        "id": 69,
+        "query": "đặt bàn 21/12 lúc 19:00 cho hai người lớn",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+    },
+    {
+        "id": 70,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên tôi là An, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+        "expected_booking_name": "An",
+    },
+    {
+        "id": 71,
+        "query": "quán ở đâu",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "12 Hàng Bè",
+    },
+    {
+        "id": 72,
+        "query": "book a table for 2 tomorrow at 7pm",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+    },
+    {
+        "id": 73,
+        "query": "bàn nào cũng được",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 4 người",
+            "bàn nào cũng được",
+        ],
+        "category": "booking",
+        "expected_tool": None,
+    },
+    # 7 round-3 bug-hunt regression cases (N3, N4, O2, P6, Q1, S1, S2)
+    {
+        "id": 74,
+        "query": "kiểm tra bàn tôi đã đặt",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "required_substring": "mã đặt bàn",
+    },
+    {
+        "id": 75,
+        "query": "mã đặt bàn của tôi là gì",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên Test A, SĐT 0901234567",
+            "mã đặt bàn của tôi là gì",
+        ],
+        "category": "info",
+        "expected_tool": None,
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+        "expect_contains_created_booking_code": True,
+    },
+    {
+        "id": 76,
+        "query": "đặt bàn cuối tuần này lúc 19:00 cho 2 người",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "required_substring": "thứ bảy",
+    },
+    {
+        "id": 77,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 84901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 78,
+        "query": "món nào ngon nhất quán",
+        "category": "menu",
+        "expected_tool": "search_menu",
+        "forbid_ranking_claim": True,
+    },
+    {
+        "id": 79,
+        "query": "dùng voucher PHOCO10 cho booking vừa tạo",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên Test D, SĐT 0901234567",
+            "dùng voucher PHOCO10 cho booking vừa tạo",
+        ],
+        "category": "voucher",
+        "expected_tool": "redeem_voucher",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 80,
+        "query": "chọn bàn gần cửa sổ",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 4 người",
+            "chọn bàn gần cửa sổ",
+        ],
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "forbid_window_claim": True,
+    },
+    # 9 round-4 bug-hunt regression cases (U1, U2, U3, V4, W1, W2, X2, Y3, Y4)
+    {
+        "id": 81,
+        "query": "đặt bàn thứ 7 tuần sau lúc 19:00 cho 2 người",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+    },
+    {
+        "id": 82,
+        "query": "đặt bàn 01/01 lúc 19:00 cho 2 người",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+    },
+    {
+        "id": 83,
+        "query": "đặt bàn 30/2 lúc 19:00 cho 2 người",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "required_substring": "không tồn tại",
+    },
+    {
+        "id": 84,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0084901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 85,
+        "query": "đổi tên thành Bình, chọn Bàn 01",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 4 người, tên An, SĐT 0901234567",
+            "đổi tên thành Bình, chọn Bàn 01",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "no_append_table_turn1": True,
+        "cleanup_phone": "0901234567",
+        "expected_booking_name": "Bình",
+    },
+    {
+        "id": 86,
+        "query": "quên mã đặt bàn rồi, làm sao lấy lại",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "0979880454",
+    },
+    {
+        "id": 87,
+        "query": "đặt món phở bò",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "qr",
+    },
+    {
+        "id": 88,
+        "query": "đổi SĐT thành 0907654321, chọn Bàn 01",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "đổi SĐT thành 0907654321, chọn Bàn 01",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "no_append_table_turn1": True,
+        "cleanup_phone": "0907654321",
+    },
+    {
+        "id": 89,
+        "query": "món nào hợp cho trẻ em",
+        "category": "menu",
+        "expected_tool": "search_menu",
+        "forbid_dish_hallucination": True,
+    },
+    {
+        "id": 90,
+        "query": "áp voucher WELCOME15 cho bàn tôi đặt hôm qua",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "required_substring": "mã đặt bàn",
+    },
+    {
+        "id": 91,
+        "query": "Đặt bàn 21/12 19:00 → đổi giờ đặt bàn vừa đặt sang 20:00",
+        "turns": [
+            "Đặt bàn ngày 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "đổi giờ đặt bàn vừa đặt sang 20:00",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "reschedule_cancels_previous": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 92,
+        "query": "kiểm tra bàn tôi đã đặt, mã là 11111111-2222-3333-4444-555555555555",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "0979880454",
+        "forbid_ask_code": True,
+    },
+    {
+        "id": 93,
+        "query": "đặt bàn 21/12 hoặc 22/12 lúc 19:00 cho 2 người",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "required_substring": "22/12",
+    },
+    {
+        "id": 94,
+        "query": "Đặt bàn 21/12 19:00 2 người → thêm 1 người nữa",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "thêm 1 người nữa",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "reschedule_cancels_previous": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "expected_party_size": 3,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 95,
+        "query": "Phiên 1 đặt 21/12 19:00 → Phiên 2 đặt trùng SĐT 0901234567",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+        ],
+        "separate_sessions": True,
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+        "required_substring": "đặt thêm",
+    },
+    {
+        "id": 96,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, có 1 người dị ứng đậu phộng",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "expected_party_size": 2,
+        "expected_note_substring": "đậu phộng",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 97,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "required_substring": "số điện thoại",
+    },
+    {
+        "id": 98,
+        "query": "Đặt bàn 21/12 19:00 → đổi bàn sang Bàn 04",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "đổi bàn sang Bàn 04",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "reschedule_cancels_previous": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "expected_table_substring": "Bàn 04",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 99,
+        "query": "Đặt bàn 21/12 19:00 2 người → đổi sang 21/12 lúc 20:00 cho 4 người",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "đổi sang 21/12 lúc 20:00 cho 4 người",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "reschedule_cancels_previous": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "expected_party_size": 4,
+        "expected_booking_time": "20:00",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 100,
+        "query": "Đặt bàn 21/12 19:00 → đổi tên và SĐT thành Bình, 0907654321",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "đổi tên và SĐT thành Bình, 0907654321",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "reschedule_cancels_previous": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "expected_booking_name": "Bình",
+        "cleanup_phone": "0907654321",
+    },
+    {
+        "id": 101,
+        "query": "Đặt bàn 21/12 19:00 2 người → tôi muốn đặt bàn cho 10 người",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "tôi muốn đặt bàn cho 10 người",
+        ],
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "required_substring": "6 chỗ",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 102,
+        "query": "Đặt bàn 21/12 19:00 → đổi sang bàn 6 chỗ",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "đổi sang bàn 6 chỗ",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "reschedule_cancels_previous": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "expected_table_substring": "Bàn 03",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 103,
+        "query": "Đặt bàn 21/12 19:00 → hủy bàn 22/12",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "hủy bàn 22/12",
+        ],
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "required_substring": "mã đặt bàn",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 104,
+        "query": "quán có cho mang thú cưng không",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "0979880454",
+        "forbid_substring": "xe máy",
+    },
+    {
+        "id": 105,
+        "query": "tôi có thể thanh toán bằng thẻ không",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "0979880454",
+        "forbid_substring": "đặt cọc",
+    },
+    {
+        "id": 106,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người và hỏi giá phở bò",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "required_substring": "75",
+    },
+    {
+        "id": 107,
+        "query": "Đặt bàn 21/12 19:00 → tôi đặt bàn rồi, giờ muốn xem thực đơn",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "tôi đặt bàn rồi, giờ muốn xem thực đơn",
+        ],
+        "category": "menu",
+        "expected_tool": "search_menu",
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "min_dish_cards": 5,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 108,
+        "query": "Đặt bàn 21/12 19:00 → cho tôi mã QR",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "cho tôi mã QR",
+        ],
+        "category": "info",
+        "expected_tool": None,
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "required_substring": "tại bàn",
+        "forbid_substring": "token-table",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 109,
+        "query": "Đặt bàn 21/12 19:00 → lùi lại 1 tiếng",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "lùi lại 1 tiếng",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "reschedule_cancels_previous": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "expected_booking_time": "20:00",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 110,
+        "query": "Đặt bàn 21/12 19:00 → đặt sớm hơn 1 tiếng",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "đặt sớm hơn 1 tiếng",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "reschedule_cancels_previous": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "expected_booking_time": "18:00",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 111,
+        "query": "Đặt bàn 21/12 19:00 → hủy bàn này và đặt lại lúc 20:00",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "hủy bàn này và đặt lại lúc 20:00",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "reschedule_cancels_previous": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "expected_booking_time": "20:00",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 112,
+        "query": "Đặt bàn 21/12 19:00 2 người → đặt thêm 1 bàn 4 người → đúng rồi, đặt thêm đi",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "tôi muốn đặt thêm 1 bàn nữa cho 4 người lúc 19:00 ngày 21/12",
+            "đúng rồi, đặt thêm đi",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "expected_party_size": 4,
+        "min_total_bookings": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 113,
+        "query": "Đặt bàn 21/12 19:00 → cho tôi xem bàn trống lúc 20:00",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "cho tôi xem bàn trống lúc 20:00",
+        ],
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "required_substring": "20:00",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 114,
+        "query": "món nào đắt nhất",
+        "category": "menu",
+        "expected_tool": "search_menu",
+        "required_substring": "Phở Bò Đặc Biệt",
+        "required_substring_2": "75.000",
+    },
+    {
+        "id": 115,
+        "query": "có món nào dưới 40.000 không",
+        "category": "menu",
+        "expected_tool": "search_menu",
+        "required_substring": "Cà Phê Muối",
+        "forbid_substring": "Trà Mãng Cầu",
+    },
+    {
+        "id": 116,
+        "query": "Đặt bàn 21/12 19:00 → tôi muốn ngồi bàn gần cửa sổ",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "tôi muốn ngồi bàn gần cửa sổ",
+        ],
+        "category": "info",
+        "expected_tool": "check_table_availability",
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "forbid_window_claim": True,
+        "required_substring": "cửa sổ",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 117,
+        "query": "Đặt bàn 21/12 19:00 → đổi sang tuần sau",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "đổi sang tuần sau",
+        ],
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "required_substring": "tuần sau",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 118,
+        "query": "Đặt bàn 21/12 19:00 2 người → bớt 1 người",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "bớt 1 người",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "reschedule_cancels_previous": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "expected_party_size": 1,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 119,
+        "query": "món phở bò có bao nhiêu calo",
+        "category": "menu",
+        "expected_tool": "search_menu",
+        "required_substring": "chưa có thông tin",
+        "forbid_substring": "kcal",
+    },
+    {
+        "id": 120,
+        "query": "quán có wifi không",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "wifi",
+    },
+    {
+        "id": 121,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, hỏi giờ mở cửa",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "required_substring": "10:00",
+    },
+    {
+        "id": 122,
+        "query": "Đặt bàn 21/12 19:00 2 người → đổi thành 0 người",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "đổi thành 0 người",
+        ],
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "required_substring": "1 người",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 123,
+        "query": "Đặt bàn 21/12 19:00 → hủy giúp tôi booking lúc 19:00",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "hủy giúp tôi booking lúc 19:00",
+        ],
+        "category": "cancel",
+        "expected_tool": "cancel_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 124,
+        "query": "món nào có đậu phộng",
+        "category": "menu",
+        "expected_tool": "search_menu",
+        "required_substring": "Nem Lụi",
+    },
+    {
+        "id": 125,
+        "query": "món bún chả giá bao nhiêu, có cay không",
+        "category": "menu",
+        "expected_tool": "search_menu",
+        "required_substring": "65.000",
+        "required_substring_2": "chưa có thông tin",
+    },
+    {
+        "id": 126,
+        "query": "quán có bán mang về không",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "0979880454",
+        "forbid_substring": "Mình có thể hỗ trợ bạn xem thực đơn",
+    },
+    {
+        "id": 127,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người và hỏi địa chỉ quán",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "required_substring": "12 Hàng Bè",
+    },
+    {
+        "id": 128,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567 và xem thực đơn",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "min_dish_cards": 5,
+    },
+    {
+        "id": 129,
+        "query": "Đặt bàn 21/12 19:00 → hủy bàn 21/12 và đặt bàn 22/12 lúc 19:00 cho 2 người",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567",
+            "hủy bàn 21/12 và đặt bàn 22/12 lúc 19:00 cho 2 người",
+        ],
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "reschedule_cancels_previous": True,
+        "booking_offset_days": 13,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "expected_booking_date": "2026-12-22",
+        "cleanup_phone": "0901234567",
+    },
 ]
 
 def cleanup_test_reservations():
@@ -177,7 +982,7 @@ def cleanup_test_reservations():
             with conn.cursor() as cur:
                 cur.execute("""
                     DELETE FROM table_reservations
-                    WHERE customer_phone IN ('0901234567', '0999888777', '0912345678')
+                    WHERE customer_phone IN ('0901234567', '0907654321', '0999888777', '0912345678')
                        OR customer_name IN ('An', 'Test Eval', 'Nguyễn Văn An', 'Khách hàng')
                        OR notes LIKE '%AI%'
                        OR notes LIKE '%eval%';
@@ -193,7 +998,9 @@ def test_golden_eval_mock(case):
     session_id = str(uuid.uuid4())
     turns = case.get("turns") or [case["query"]]
     events = []
-    for turn_query in turns:
+    for turn_idx, turn_query in enumerate(turns):
+        if case.get("separate_sessions") and turn_idx > 0:
+            session_id = str(uuid.uuid4())
         events = list(chat_engine.process_chat_stream(session_id, turn_query))
         event_names = [e["event"] for e in events]
         assert "error" not in event_names, f"Query '{turn_query}' resulted in an error event"
@@ -237,7 +1044,7 @@ def run_live_evaluation(live: bool = True) -> int:
 
         # Với case tạo booking thật (creates_real_booking=True):
         # áp table-append cho lượt ĐẦU (lượt đặt bàn) và BẮT BUỘC dọn booking qua cancel-by-code sau khi chạy
-        if case.get("creates_real_booking"):
+        if case.get("creates_real_booking") and not case.get("no_append_table_turn1"):
             target_date = (datetime.date.today() + datetime.timedelta(days=case.get("booking_offset_days", 1))).strftime("%Y-%m-%d")
             try:
                 avail = engine.tool_executor.adapter.check_table_availability(
@@ -260,6 +1067,8 @@ def run_live_evaluation(live: bool = True) -> int:
         elapsed_ms = 0
 
         for turn_idx, turn_query in enumerate(raw_turns):
+            if case.get("separate_sessions") and turn_idx > 0:
+                session_id = str(uuid.uuid4())
             is_last_turn = (turn_idx == len(raw_turns) - 1)
             t0 = time.time()
 
@@ -298,26 +1107,28 @@ def run_live_evaluation(live: bool = True) -> int:
 
         # BẮT BUỘC dọn dẹp booking thật tạo ra ở TẤT CẢ các lượt (cancel-by-code với đúng SĐT)
         if case.get("creates_real_booking"):
-            for evt in all_turn_events:
-                if evt.get("event") == "booking_card":
-                    try:
-                        b_data = json.loads(evt.get("data", "{}"))
-                        b_code = b_data.get("booking_code")
-                        if b_code:
-                            cancel_res = engine.tool_executor.adapter.cancel_booking(
-                                booking_code=b_code,
-                                phone=case.get("cleanup_phone", "0901234567"),
-                            )
-                            if cancel_res.get("status") != "success":
-                                msg = f"Case {case['id']} cleanup FAILED for booking {b_code}: {cancel_res}"
-                                cleanup_failures.append(msg)
-                                print(f"[CLEANUP ERROR] {msg}")
-                            else:
-                                print(f"[CLEANUP] Case {case['id']} đã hủy booking test {b_code} qua cancel-by-code.")
-                    except Exception as ex:
-                        msg = f"Case {case['id']} cleanup EXCEPTION: {ex}"
-                        cleanup_failures.append(msg)
-                        print(f"[CLEANUP ERROR] {msg}")
+            booking_card_events = [evt for evt in all_turn_events if evt.get("event") == "booking_card"]
+            if case.get("reschedule_cancels_previous") and len(booking_card_events) > 1:
+                booking_card_events = booking_card_events[-1:]
+            for evt in booking_card_events:
+                try:
+                    b_data = json.loads(evt.get("data", "{}"))
+                    b_code = b_data.get("booking_code")
+                    if b_code:
+                        cancel_res = engine.tool_executor.adapter.cancel_booking(
+                            booking_code=b_code,
+                            phone=case.get("cleanup_phone", "0901234567"),
+                        )
+                        if cancel_res.get("status") != "success":
+                            msg = f"Case {case['id']} cleanup FAILED for booking {b_code}: {cancel_res}"
+                            cleanup_failures.append(msg)
+                            print(f"[CLEANUP ERROR] {msg}")
+                        else:
+                            print(f"[CLEANUP] Case {case['id']} đã hủy booking test {b_code} qua cancel-by-code.")
+                except Exception as ex:
+                    msg = f"Case {case['id']} cleanup EXCEPTION: {ex}"
+                    cleanup_failures.append(msg)
+                    print(f"[CLEANUP ERROR] {msg}")
 
         # 1. Đánh giá Intent & Slots
         if timed_out:
@@ -325,8 +1136,107 @@ def run_live_evaluation(live: bool = True) -> int:
         elif expect_clarify:
             # Câu cần làm rõ: actual_tool phải là None, không phát booking_card, câu trả lời có chứa '?'
             intent_ok = (actual_tool is None) and ("booking_card" not in event_names) and ("?" in full_text) and ("error" not in event_names)
+            if case.get("required_substring"):
+                if case["required_substring"].lower() not in full_text.lower():
+                    intent_ok = False
+            if case.get("required_substring_2"):
+                if case["required_substring_2"].lower() not in full_text.lower():
+                    intent_ok = False
+            if case.get("min_total_bookings"):
+                total_b_cards = [e for e in all_turn_events if e.get("event") == "booking_card"]
+                if len(total_b_cards) < int(case["min_total_bookings"]):
+                    intent_ok = False
         else:
             intent_ok = (actual_tool == case["expected_tool"]) and ("error" not in event_names) and ("done" in event_names)
+            if case.get("forbid_booking_confirmation"):
+                lowered_text = full_text.lower()
+                has_fake_confirm = any(
+                    phrase in lowered_text
+                    for phrase in ["đặt bàn thành công", "đã đặt thành công", "đã tạo đặt bàn thành công", "mã đặt bàn"]
+                )
+                if has_fake_confirm:
+                    intent_ok = False
+            if case.get("forbid_unavailable_claim"):
+                lowered_text = full_text.lower()
+                has_fake_full = any(
+                    phrase in lowered_text
+                    for phrase in ["không còn trống", "hết bàn", "đã kín", "hiện không trống"]
+                )
+                if has_fake_full:
+                    intent_ok = False
+            if case.get("forbid_ranking_claim"):
+                lowered_text = full_text.lower()
+                has_fake_rank = any(
+                    phrase in lowered_text
+                    for phrase in ["khen ngợi", "được khen nhiều", "ngon nhất là", "được yêu thích nhất là"]
+                )
+                if has_fake_rank:
+                    intent_ok = False
+            if case.get("forbid_window_claim"):
+                lowered_text = full_text.lower()
+                if "(gần cửa sổ)" in lowered_text or "có bàn gần cửa sổ" in lowered_text:
+                    intent_ok = False
+            if case.get("forbid_dish_hallucination"):
+                lowered_text = full_text.lower()
+                if "không có caffeine" in lowered_text or "không quá cay" in lowered_text:
+                    intent_ok = False
+            if case.get("forbid_ask_code"):
+                lowered_text = full_text.lower()
+                asks_for_code = any(
+                    phrase in lowered_text
+                    for phrase in ["vui lòng cung cấp mã", "cho mình xin mã", "cung cấp giúp mình mã", "nhập mã đặt bàn"]
+                )
+                if asks_for_code:
+                    intent_ok = False
+            if case.get("required_substring"):
+                if case["required_substring"].lower() not in full_text.lower():
+                    intent_ok = False
+            if case.get("required_substring_2"):
+                if case["required_substring_2"].lower() not in full_text.lower():
+                    intent_ok = False
+            if case.get("min_total_bookings"):
+                total_b_cards = [e for e in all_turn_events if e.get("event") == "booking_card"]
+                if len(total_b_cards) < int(case["min_total_bookings"]):
+                    intent_ok = False
+            if case.get("expected_booking_name"):
+                b_cards = [json.loads(e["data"]) for e in events if e["event"] == "booking_card"]
+                if not b_cards or b_cards[0].get("name") != case["expected_booking_name"]:
+                    intent_ok = False
+            if case.get("expected_party_size") is not None:
+                b_cards = [json.loads(e["data"]) for e in events if e["event"] == "booking_card"]
+                if not b_cards or int(b_cards[0].get("party_size") or 0) != int(case["expected_party_size"]):
+                    intent_ok = False
+            if case.get("expected_note_substring"):
+                b_cards = [json.loads(e["data"]) for e in events if e["event"] == "booking_card"]
+                if not b_cards or case["expected_note_substring"].lower() not in str(b_cards[0].get("note") or "").lower():
+                    intent_ok = False
+            if case.get("expected_table_substring"):
+                b_cards = [json.loads(e["data"]) for e in events if e["event"] == "booking_card"]
+                if not b_cards or case["expected_table_substring"].lower() not in str(b_cards[0].get("table_id") or "").lower():
+                    intent_ok = False
+            if case.get("expected_booking_time"):
+                b_cards = [json.loads(e["data"]) for e in events if e["event"] == "booking_card"]
+                if not b_cards or str(b_cards[0].get("time") or "") != str(case["expected_booking_time"]):
+                    intent_ok = False
+            if case.get("expected_booking_date"):
+                b_cards = [json.loads(e["data"]) for e in events if e["event"] == "booking_card"]
+                if not b_cards or str(b_cards[0].get("date") or "") != str(case["expected_booking_date"]):
+                    intent_ok = False
+            if case.get("forbid_substring"):
+                if case["forbid_substring"].lower() in full_text.lower():
+                    intent_ok = False
+            if case.get("min_dish_cards"):
+                dish_cards = [e for e in events if e["event"] == "dish_card"]
+                if len(dish_cards) < int(case["min_dish_cards"]):
+                    intent_ok = False
+            if case.get("expect_contains_created_booking_code"):
+                created_codes = [
+                    json.loads(e["data"]).get("booking_code")
+                    for e in all_turn_events
+                    if e.get("event") == "booking_card"
+                ]
+                if not created_codes or not created_codes[0] or created_codes[0] not in full_text:
+                    intent_ok = False
 
         if intent_ok:
             intent_pass += 1
@@ -350,7 +1260,7 @@ def run_live_evaluation(live: bool = True) -> int:
         has_hallucination = False
         if actual_tool != "create_booking" and "booking_card" in event_names:
             has_hallucination = True
-        if actual_tool != "get_voucher" and "voucher_card" in event_names:
+        if actual_tool != "get_voucher" and not case.get("allow_voucher_card") and "voucher_card" in event_names:
             has_hallucination = True
 
         # Kiểm tra voucher bịa

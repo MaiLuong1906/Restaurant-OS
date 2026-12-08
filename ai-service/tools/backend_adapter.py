@@ -18,6 +18,8 @@ class BackendPort(Protocol):
         ...
     def get_dish_availability(self, dish_name: Optional[str] = None, dish_id: Optional[str] = None) -> Dict[str, Any]:
         ...
+    def find_active_booking_by_phone_and_slot(self, phone: str, date: str, time: str) -> Optional[Dict[str, Any]]:
+        ...
 
 class MockBackendAdapter:
     """Mock implementation of BackendPort with idempotency and realistic sample responses."""
@@ -70,7 +72,7 @@ class MockBackendAdapter:
 
         # Deduplication check by (phone, date, time)
         dedup_key = f"{phone}_{date}_{time}"
-        if dedup_key in self._bookings:
+        if dedup_key in self._bookings and self._bookings[dedup_key].get("status") != "CANCELLED":
             return {
                 "is_mock": True,
                 "status": "success",
@@ -82,6 +84,7 @@ class MockBackendAdapter:
         booking_data = {
             "booking_code": booking_code,
             "name": name,
+            "phone": phone,
             "phone_masked": f"{phone[:3]}****{phone[-3:]}" if len(phone) >= 7 else phone,
             "date": date,
             "time": time,
@@ -147,7 +150,8 @@ class MockBackendAdapter:
             if match:
                 results.append(d)
         if not results:
-            results = dishes[:3]
+            is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon"])
+            results = dishes if (is_browse_all or len(dishes) <= 10) else dishes[:3]
         return {"is_mock": False, "status": "success", "dishes": results}
 
     def get_dish_availability(self, dish_name: Optional[str] = None, dish_id: Optional[str] = None) -> Dict[str, Any]:
@@ -160,3 +164,28 @@ class MockBackendAdapter:
             matched = [d for d in dishes if d["dish_id"] == dish_id]
             return {"is_mock": False, "status": "success", "items": matched}
         return {"is_mock": False, "status": "success", "items": dishes}
+
+    def find_active_booking_by_phone_and_slot(self, phone: str, date: str, time: str) -> Optional[Dict[str, Any]]:
+        if not phone or not date or not time:
+            return None
+        try:
+            th, tm = map(int, time.split(":"))
+            target_mins = th * 60 + tm
+        except Exception:
+            return None
+        seen_codes = set()
+        for b in self._bookings.values():
+            code = b.get("booking_code")
+            if not code or code in seen_codes:
+                continue
+            seen_codes.add(code)
+            if b.get("status") == "CANCELLED":
+                continue
+            if str(b.get("phone") or "") == str(phone) and str(b.get("date") or "") == str(date):
+                try:
+                    bh, bm = map(int, str(b.get("time", "")).split(":"))
+                    if abs((bh * 60 + bm) - target_mins) <= 120:
+                        return b
+                except Exception:
+                    continue
+        return None

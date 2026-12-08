@@ -1,3 +1,4 @@
+import re
 import pytest
 import uuid
 import json
@@ -337,3 +338,417 @@ def test_chat_engine_logs_latency_ms_in_tool_calls_meta():
     meta_items = [tc["_meta"] for tc in (entry.get("tool_calls") or []) if isinstance(tc, dict) and "_meta" in tc]
     assert len(meta_items) == 1
     assert meta_items[0]["latency_ms"] == entry["latency_ms"]
+
+
+def test_extract_party_size_sums_adults_and_children():
+    engine = ChatEngine(force_mock_llm=True)
+
+    assert engine._extract_slots_from_message("2 người lớn 2 trẻ em")["party_size"] == 4
+    assert engine._extract_slots_from_message("3 người lớn 2 trẻ em")["party_size"] == 5
+    assert engine._extract_slots_from_message("2 trẻ em")["party_size"] == 2
+    assert engine._extract_slots_from_message("4 người")["party_size"] == 4
+    assert engine._extract_slots_from_message("đoàn 20 người lúc 7h")["party_size"] == 20
+
+
+def test_extract_date_parses_dd_thang_mm_formats():
+    import datetime
+
+    engine = ChatEngine(force_mock_llm=True)
+    current_year = datetime.date.today().year
+
+    assert engine._extract_slots_from_message("21 tháng 12 lúc 7h tối")["date"] == f"{current_year:04d}-12-21"
+    assert engine._extract_slots_from_message("21 thang 12")["date"] == f"{current_year:04d}-12-21"
+    assert engine._extract_slots_from_message("ngày 5 tháng 1 năm 2027")["date"] == "2027-01-05"
+
+
+def test_extract_customer_name_keeps_digits_inside_words():
+    engine = ChatEngine(force_mock_llm=True)
+
+    s1 = engine._extract_slots_from_message("tên Khách Test E2E, SĐT 0901234567")
+    assert s1["name"] == "Khách Test E2E"
+    assert s1["phone"] == "0901234567"
+
+    s2 = engine._extract_slots_from_message("tên An, SĐT 0901234567")
+    assert s2["name"] == "An"
+    assert s2["phone"] == "0901234567"
+
+    s3 = engine._extract_slots_from_message("tên An 0901234567")
+    assert s3["name"] == "An"
+    assert s3["phone"] == "0901234567"
+
+
+def test_extract_party_size_includes_infants_em_be():
+    engine = ChatEngine(force_mock_llm=True)
+
+    assert engine._extract_slots_from_message("đặt bàn 2 người lớn 1 trẻ em 1 em bé")["party_size"] == 4
+    assert engine._extract_slots_from_message("2 nguoi lon 1 tre em 1 em be")["party_size"] == 4
+
+
+def test_extract_phone_with_spaces_or_separators():
+    engine = ChatEngine(force_mock_llm=True)
+
+    slots = engine._extract_slots_from_message("tên Nguyễn Văn A, SĐT 0901 234 567")
+    assert slots["name"] == "Nguyễn Văn A"
+    assert slots["phone"] == "0901234567"
+
+
+def test_extract_phone_with_plus84_prefix():
+    engine = ChatEngine(force_mock_llm=True)
+
+    slots = engine._extract_slots_from_message("tên An, SĐT +84901234567")
+    assert slots["name"] == "An"
+    assert slots["phone"] == "0901234567"
+
+
+def test_cancel_intent_ignores_keyword_inside_customer_name():
+    engine = ChatEngine(force_mock_llm=True)
+
+    msg = "đặt bàn 21/12 lúc 19:00 cho 2 người, tên Test Hủy, SĐT 0901234567"
+    assert engine._is_cancel_intent(msg.lower()) is False
+    decision = engine._simulate_tool_decision(msg, update_state=False)
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["name"] == "Test Hủy"
+    assert engine._is_cancel_intent("hủy bàn mã 00000000-0000-0000-0000-000000000000") is True
+
+
+def test_extract_party_size_vietnamese_word_numbers():
+    engine = ChatEngine(force_mock_llm=True)
+
+    assert engine._extract_slots_from_message("đặt bàn cho hai người lớn")["party_size"] == 2
+    assert engine._extract_slots_from_message("ba người lớn hai trẻ em")["party_size"] == 5
+    assert engine._extract_slots_from_message("một khách")["party_size"] == 1
+    assert engine._extract_slots_from_message("bốn người")["party_size"] == 4
+
+
+def test_extract_customer_name_strips_intro_phrases():
+    engine = ChatEngine(force_mock_llm=True)
+
+    s1 = engine._extract_slots_from_message("đặt bàn 21/12 lúc 19:00 cho 2 người, tên tôi là An, SĐT 0901234567")
+    assert s1["name"] == "An"
+    assert s1["phone"] == "0901234567"
+
+    s2 = engine._extract_slots_from_message("tôi tên là Lan, SĐT 0901234567")
+    assert s2["name"] == "Lan"
+
+    s3 = engine._extract_slots_from_message("mình là Minh, SĐT 0901234567")
+    assert s3["name"] == "Minh"
+
+
+def test_booking_code_query_returns_last_booking_code():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "757a8349-581f-4043-8c0e-af8be305d094",
+        "date": "2026-12-21",
+        "time": "19:00",
+        "party_size": 2,
+        "phone": "0901234567",
+        "name": "Test A",
+    }
+
+    assert engine._simulate_tool_decision("mã đặt bàn của tôi là gì", session_id=sid, update_state=False) is None
+    events = list(engine.process_chat_stream(sid, "mã đặt bàn của tôi là gì"))
+    text = "\n".join(e["data"] for e in events if e["event"] == "text")
+    assert "757a8349-581f-4043-8c0e-af8be305d094" in text
+
+
+def test_weekend_date_not_auto_assigned():
+    engine = ChatEngine(force_mock_llm=True)
+
+    slots = engine._extract_slots_from_message("đặt bàn cuối tuần này lúc 19:00 cho 2 người")
+    assert "date" not in slots
+    assert slots["time"] == "19:00"
+    assert slots["party_size"] == 2
+    assert engine._simulate_tool_decision("đặt bàn cuối tuần này lúc 19:00 cho 2 người", update_state=False) is None
+
+
+def test_extract_phone_with_bare_84_prefix():
+    engine = ChatEngine(force_mock_llm=True)
+
+    slots = engine._extract_slots_from_message("đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 84901234567")
+    assert slots["name"] == "An"
+    assert slots["phone"] == "0901234567"
+
+
+def test_extract_phone_with_0084_prefix():
+    engine = ChatEngine(force_mock_llm=True)
+
+    slots = engine._extract_slots_from_message("đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0084901234567")
+    assert slots["name"] == "An"
+    assert slots["phone"] == "0901234567"
+
+
+def test_extract_name_from_change_name_phrase():
+    engine = ChatEngine(force_mock_llm=True)
+
+    slots = engine._extract_slots_from_message("đổi tên thành Bình, chọn Bàn 01")
+    assert slots["name"] == "Bình"
+
+
+def test_resolve_table_id_by_name():
+    engine = ChatEngine(force_mock_llm=True)
+    tables = [
+        {"table_id": "58a0e2a0-6797-4f96-a135-7b619ded6992", "name": "Bàn 01 (Tầng 1 - Sảnh Chính)"},
+        {"table_id": "cae692e0-cb71-4235-a110-df1b63ecef3e", "name": "Bàn 04 (Tầng 1 - Sảnh Chính)"},
+    ]
+
+    assert engine._resolve_table_id_by_name("đổi tên thành Bình, chọn Bàn 01", tables) == "58a0e2a0-6797-4f96-a135-7b619ded6992"
+    assert engine._resolve_table_id_by_name("chọn bàn 4", tables) == "cae692e0-cb71-4235-a110-df1b63ecef3e"
+    assert engine._resolve_table_id_by_name("Chọn Bàn 02", tables) is None
+
+
+def test_extract_name_keeps_trailing_digit_without_breaking_phone():
+    engine = ChatEngine(force_mock_llm=True)
+
+    s1 = engine._extract_slots_from_message("dùng voucher PHOCO10 đặt bàn 21/12 lúc 19:00 cho 2 người, tên Test Voucher 2, SĐT 0901234567")
+    assert s1["name"] == "Test Voucher 2"
+    assert s1["phone"] == "0901234567"
+
+    s2 = engine._extract_slots_from_message("tên An 0901234567")
+    assert s2["name"] == "An"
+    assert s2["phone"] == "0901234567"
+
+
+def test_reschedule_booking_intent_triggers_cancel_and_rebook():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+        "last_booking_snapshot": {
+            "booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "table_id": "Bàn 02 (Tầng 1 - Sảnh Chính)",
+            "phone": "0901234567",
+        },
+        "last_booking_cancelled": False,
+        "date": "2026-12-21",
+        "time": "19:00",
+        "party_size": 2,
+        "name": "An",
+        "phone": "0901234567",
+        "table_id": "f9807f70-fb48-4e6a-86ad-6d5f5f2fc2d8",
+    }
+
+    assert engine._is_reschedule_booking_intent("đổi giờ đặt bàn vừa đặt sang 20:00") is True
+    decision = engine._simulate_tool_decision("đổi giờ đặt bàn vừa đặt sang 20:00", session_id=sid, update_state=False)
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["time"] == "20:00"
+    assert decision.get("reschedule_cancel_code") == "6e61a8d6-576f-4d56-9aac-bc1021438ab2"
+
+
+def test_extract_booking_code_from_lookup_message():
+    engine = ChatEngine(force_mock_llm=True)
+
+    msg = "kiểm tra bàn tôi đã đặt, mã là 11111111-2222-3333-4444-555555555555"
+    assert engine._extract_booking_code_from_message(msg) == "11111111-2222-3333-4444-555555555555"
+    sid = str(uuid.uuid4())
+    events = list(engine.process_chat_stream(sid, msg))
+    text = "\n".join(e["data"] for e in events if e["event"] == "text")
+    assert "11111111-2222-3333-4444-555555555555" in text
+    assert "0979880454" in text
+    assert "vui lòng cung cấp **mã đặt bàn**" not in text.lower()
+
+
+def test_add_party_size_delta_triggers_reschedule_to_three():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+        "last_booking_snapshot": {
+            "booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "table_id": "Bàn 02 (Tầng 1 - Sảnh Chính)",
+            "phone": "0901234567",
+        },
+        "last_booking_cancelled": False,
+        "date": "2026-12-21",
+        "time": "19:00",
+        "party_size": 2,
+        "name": "An",
+        "phone": "0901234567",
+        "table_id": "f9807f70-fb48-4e6a-86ad-6d5f5f2fc2d8",
+    }
+
+    decision = engine._simulate_tool_decision("thêm 1 người nữa", session_id=sid, update_state=False)
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["party_size"] == 3
+    assert decision.get("reschedule_cancel_code") == "6e61a8d6-576f-4d56-9aac-bc1021438ab2"
+    assert decision.get("party_size_increased") is True
+
+
+def test_allergy_qualifier_not_counted_and_passed_as_note():
+    engine = ChatEngine(force_mock_llm=True)
+    msg = "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, có 1 người dị ứng đậu phộng"
+    slots = engine._extract_slots_from_message(msg)
+    assert slots.get("party_size") == 2
+    assert "đậu phộng" in (slots.get("note") or "").lower()
+
+    sid = str(uuid.uuid4())
+    decision = engine._simulate_tool_decision(msg, session_id=sid, update_state=False)
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["party_size"] == 2
+    assert "đậu phộng" in (decision["arguments"].get("note") or "").lower()
+
+
+def test_extract_name_and_phone_from_combined_change_message():
+    engine = ChatEngine(force_mock_llm=True)
+    msg = "đổi tên và SĐT thành Bình, 0907654321"
+    slots = engine._extract_slots_from_message(msg)
+    assert slots.get("name") == "Bình"
+    assert slots.get("phone") == "0907654321"
+
+
+def test_cancel_date_mismatch_does_not_cancel_session_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+        "last_booking_snapshot": {
+            "booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "table_id": "Bàn 02 (Tầng 1 - Sảnh Chính)",
+            "phone": "0901234567",
+        },
+        "last_booking_cancelled": False,
+        "date": "2026-12-21",
+        "time": "19:00",
+        "party_size": 2,
+        "name": "An",
+        "phone": "0901234567",
+    }
+
+    decision = engine._simulate_tool_decision("hủy bàn 22/12", session_id=sid, update_state=False)
+    assert decision is None
+    events = list(engine.process_chat_stream(sid, "hủy bàn 22/12"))
+    text = "\n".join(e["data"] for e in events if e["event"] == "text")
+    assert "mã đặt bàn" in text.lower()
+    assert engine._session_slots[sid]["last_booking_cancelled"] is False
+
+
+def test_relative_time_shift_later_and_earlier():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._extract_relative_time_shift_minutes("lùi lại 1 tiếng") == 60
+    assert engine._shift_hhmm("19:00", 60) == "20:00"
+    assert engine._extract_relative_time_shift_minutes("đặt sớm hơn 1 tiếng") == -60
+    assert engine._shift_hhmm("19:00", -60) == "18:00"
+
+
+def test_cancel_and_rebook_in_single_message():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+        "last_booking_snapshot": {
+            "booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "table_id": "Bàn 02 (Tầng 1 - Sảnh Chính)",
+            "name": "An",
+            "phone": "0901234567",
+        },
+        "last_booking_cancelled": False,
+        "date": "2026-12-21",
+        "time": "19:00",
+        "party_size": 2,
+        "name": "An",
+        "phone": "0901234567",
+        "table_id": "f9807f70-fb48-4e6a-86ad-6d5f5f2fc2d8",
+    }
+
+    decision = engine._simulate_tool_decision("hủy bàn này và đặt lại lúc 20:00", session_id=sid, update_state=False)
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["time"] == "20:00"
+    assert decision.get("reschedule_cancel_code") == "6e61a8d6-576f-4d56-9aac-bc1021438ab2"
+
+
+def test_subtract_party_size_delta_triggers_reschedule_to_one():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+        "last_booking_snapshot": {
+            "booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "table_id": "Bàn 02 (Tầng 1 - Sảnh Chính)",
+            "name": "An",
+            "phone": "0901234567",
+        },
+        "last_booking_cancelled": False,
+        "date": "2026-12-21",
+        "time": "19:00",
+        "party_size": 2,
+        "name": "An",
+        "phone": "0901234567",
+        "table_id": "f9807f70-fb48-4e6a-86ad-6d5f5f2fc2d8",
+    }
+
+    slots = engine._extract_slots_from_message("bớt 1 người")
+    assert slots.get("party_size_delta") == -1
+    decision = engine._simulate_tool_decision("bớt 1 người", session_id=sid, update_state=False)
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["party_size"] == 1
+    assert decision.get("reschedule_cancel_code") == "6e61a8d6-576f-4d56-9aac-bc1021438ab2"
+
+
+def test_missing_dish_nutrition_attribute_states_no_info():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    events = list(engine.process_chat_stream(sid, "món phở bò có bao nhiêu calo"))
+    text = "\n".join(e["data"] for e in events if e["event"] == "text")
+    assert "chưa có thông tin" in text.lower()
+    assert "calo" in text.lower()
+    assert not re.search(r'\b\d{2,4}\s*(?:calo|kcal)\b', text.lower())
+
+
+def test_cancel_intent_recognizes_booking_loanword():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_cancel_intent("hủy giúp tôi booking lúc 19:00") is True
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+        "last_booking_snapshot": {
+            "booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "table_id": "Bàn 02 (Tầng 1 - Sảnh Chính)",
+            "name": "An",
+            "phone": "0901234567",
+        },
+        "last_booking_cancelled": False,
+        "phone": "0901234567",
+    }
+    decision = engine._simulate_tool_decision("hủy giúp tôi booking lúc 19:00", session_id=sid, update_state=False)
+    assert decision is not None
+    assert decision["name"] == "cancel_booking"
+    assert decision["arguments"]["booking_code"] == "6e61a8d6-576f-4d56-9aac-bc1021438ab2"
+
+
+def test_ingredient_inclusion_vs_allergy_exclusion():
+    engine = ChatEngine(force_mock_llm=True)
+    inc = engine._simulate_tool_decision("món nào có đậu phộng", session_id=str(uuid.uuid4()), update_state=False)
+    assert inc is not None
+    assert inc["name"] == "search_menu"
+    assert inc["arguments"]["diet_preference"] is None
+    assert inc.get("include_ingredient") == "đậu phộng"
+
+    exc = engine._simulate_tool_decision("mình dị ứng đậu phộng, quán có món nào an toàn?", session_id=str(uuid.uuid4()), update_state=False)
+    assert exc is not None
+    assert exc["name"] == "search_menu"
+    assert exc["arguments"]["diet_preference"] == "đậu phộng"
+    assert exc.get("include_ingredient") is None
