@@ -415,8 +415,8 @@ describe('AiChatWidget & AI Client Tests', () => {
     const widgetSource = fs.readFileSync(widgetPath, 'utf8');
 
     it('asserts open/close wiring, Escape key, and backdrop click in source', () => {
-      expect(widgetSource).toContain('aria-label="Mở trợ lý ẩm thực Phố Cổ"');
-      expect(widgetSource).toContain('aria-label="Đóng trợ lý"');
+      expect(widgetSource).toContain("'Mở trợ lý ẩm thực Phố Cổ'");
+      expect(widgetSource).toContain("'Đóng trợ lý'");
       // FAB opening invocation
       expect(widgetSource).toContain('onClick={() => setIsOpen((prev) => !prev)}');
       // Backdrop element click closing
@@ -795,9 +795,17 @@ describe('AiChatWidget & AI Client Tests', () => {
       expect(shouldShowFeedbackControls('user', true)).toBe(false);
 
       expect(widgetSource).toContain(
-        'const showFeedback = shouldShowFeedbackControls(m.role, isThinking);'
+        "shouldShowFeedbackControls(m.role, isThinking) && m.id !== 'msg-1'"
       );
       expect(widgetSource).toContain('{showFeedback && (');
+    });
+
+    it('uses dark glass panel, single-row chips, morphing FAB, and online status', () => {
+      expect(widgetSource).toContain('rgba(20, 12, 9, 0.78)');
+      expect(widgetSource).toContain('Đang trực tuyến');
+      expect(widgetSource).toContain('overflow-x-auto flex-nowrap');
+      expect(widgetSource).toContain('dragY > 120');
+      expect(widgetSource).toContain('text-[16px]');
     });
   });
 });

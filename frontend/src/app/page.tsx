@@ -3,7 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import localFont from 'next/font/local';
-import { Menu, X, MapPin, Clock, Car, Wifi, Phone } from 'lucide-react';
+import { MapPin, Clock, Car, Wifi, Phone } from 'lucide-react';
 import { HomeHero } from '@/components/guest/HomeHero';
 import { FeaturedDishes } from '@/components/guest/FeaturedDishes';
 import { AboutSection } from '@/components/guest/AboutSection';
@@ -101,6 +101,25 @@ export default function GuestHomePage() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  React.useEffect(() => {
+    const root = document.documentElement;
+    if (mobileMenuOpen) {
+      root.classList.add('menu-open');
+    } else {
+      root.classList.remove('menu-open');
+    }
+    return () => root.classList.remove('menu-open');
+  }, [mobileMenuOpen]);
+
+  React.useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
+
   const handleBooking = () => {
     setMobileMenuOpen(false);
     if (typeof window !== 'undefined') {
@@ -112,6 +131,7 @@ export default function GuestHomePage() {
     { label: 'Trang chủ', href: '#top' },
     { label: 'Thực đơn', href: '/menu' },
     { label: 'Khám phá', href: '#kham-pha' },
+    { label: 'Đánh giá', href: '#kham-pha' },
     { label: 'Liên hệ', href: '#contact' },
   ];
 
@@ -125,10 +145,10 @@ export default function GuestHomePage() {
 
       {/* 1. Top Navbar (transparent -> dark glass >40px -> hide on scroll down >400px) */}
       <header
-        className={`fixed top-0 left-0 right-0 z-50 transition-[transform,background-color,border-color] duration-300 ease-out motion-reduce:transition-none ${
+        className={`site-header fixed top-0 left-0 right-0 z-50 transition-[transform,background-color,border-color] duration-300 ease-out motion-reduce:transition-none ${
           headerHidden && !mobileMenuOpen ? '-translate-y-full' : 'translate-y-0'
         } ${
-          headerGlass
+          headerGlass && !mobileMenuOpen
             ? 'bg-[#140c09]/55 backdrop-blur-md saturate-130 border-b border-[#f5f2ea]/15'
             : 'bg-transparent border-b border-transparent'
         }`}
@@ -162,7 +182,7 @@ export default function GuestHomePage() {
             <button
               type="button"
               onClick={handleBooking}
-              className="inline-flex items-center justify-center min-h-[48px] px-5 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-colors active:scale-[0.98] shadow-xs"
+              className="btn-book inline-flex items-center justify-center min-h-[48px] px-5 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-[opacity,background-color,transform] active:scale-[0.98] shadow-xs"
             >
               Đặt bàn
             </button>
@@ -173,48 +193,78 @@ export default function GuestHomePage() {
             <button
               type="button"
               onClick={handleBooking}
-              className="inline-flex items-center justify-center min-h-[48px] px-4 py-2 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-xs font-semibold active:scale-[0.98]"
+              className="btn-book inline-flex items-center justify-center min-h-[48px] px-4 py-2 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-xs font-semibold transition-[opacity,background-color,transform] active:scale-[0.98]"
             >
               Đặt bàn
             </button>
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
-              aria-label="Toggle navigation menu"
+              aria-label={mobileMenuOpen ? 'Đóng menu điều hướng' : 'Mở menu điều hướng'}
               aria-expanded={mobileMenuOpen}
-              className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center p-2.5 rounded-lg text-[#F5F2EA] hover:bg-[#F5F2EA]/15 transition-colors"
+              className="relative z-50 min-h-[48px] min-w-[48px] inline-flex flex-col items-center justify-center gap-[6px] p-2.5 rounded-lg text-[#F5F2EA] hover:bg-[#F5F2EA]/15 transition-colors"
             >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              <span
+                className={`block w-6 h-[2px] bg-[#F5F2EA] rounded-full transition-transform duration-300 ease-out motion-reduce:transition-none ${
+                  mobileMenuOpen ? 'rotate-45 translate-y-[4px]' : ''
+                }`}
+              />
+              <span
+                className={`block w-6 h-[2px] bg-[#F5F2EA] rounded-full transition-transform duration-300 ease-out motion-reduce:transition-none ${
+                  mobileMenuOpen ? '-rotate-45 -translate-y-[4px]' : ''
+                }`}
+              />
             </button>
           </div>
         </div>
-
-        {/* Mobile Dropdown Menu */}
-        {mobileMenuOpen && (
-          <div className="md:hidden border-b border-[#F5F2EA]/15 bg-[#140c09]/95 backdrop-blur-md px-4 pt-2 pb-4 space-y-1.5 shadow-sm">
-            {navLinks.map((item) => (
-              <Link
-                key={item.label}
-                href={item.href}
-                onClick={() => setMobileMenuOpen(false)}
-                className="min-h-[48px] flex items-center px-3.5 py-2.5 rounded-lg text-sm font-semibold text-[#F5F2EA] bg-[#F5F2EA]/10 hover:bg-[#F5F2EA]/20 border border-[#F5F2EA]/15 transition-colors"
-              >
-                {item.label}
-              </Link>
-            ))}
-            <div className="pt-2 space-y-2">
-              <SocialIconRow />
-              <button
-                type="button"
-                onClick={handleBooking}
-                className="w-full flex items-center justify-center min-h-[48px] px-4 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold active:scale-[0.98]"
-              >
-                Đặt bàn
-              </button>
-            </div>
-          </div>
-        )}
       </header>
+
+      {/* Fullscreen Mobile Menu (clip-path circle expand from hamburger) */}
+      <div
+        aria-hidden={!mobileMenuOpen}
+        style={{
+          clipPath: mobileMenuOpen
+            ? 'circle(150% at calc(100% - 34px) 36px)'
+            : 'circle(0px at calc(100% - 34px) 36px)',
+          background:
+            'radial-gradient(circle at top right, rgba(140, 29, 44, 0.35), transparent 55%), rgba(14, 8, 6, 0.92)',
+        }}
+        className={`fixed inset-0 z-40 md:hidden backdrop-blur-[22px] flex flex-col justify-between px-6 pt-24 pb-10 transition-[clip-path] duration-[850ms] ease-[cubic-bezier(0.22,0.8,0.2,1)] motion-reduce:transition-none ${
+          mobileMenuOpen ? 'pointer-events-auto' : 'pointer-events-none'
+        }`}
+      >
+        <nav className="flex flex-col space-y-2" aria-label="Menu di động toàn màn hình">
+          {navLinks.map((item, idx) => (
+            <Link
+              key={item.label}
+              href={item.href}
+              onClick={() => setMobileMenuOpen(false)}
+              tabIndex={mobileMenuOpen ? 0 : -1}
+              style={{
+                fontSize: 'clamp(2rem, 9vw, 2.8rem)',
+                transitionDelay: mobileMenuOpen ? `${250 + idx * 70}ms` : '0ms',
+              }}
+              className={`font-bold leading-tight text-[#F5F2EA] hover:text-[#f0a9a0] py-1.5 transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,0.8,0.2,1)] motion-reduce:transition-none ${
+                mobileMenuOpen ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'
+              }`}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+
+        <div className="space-y-5 pt-6 border-t border-[#F5F2EA]/15">
+          <SocialIconRow className="justify-start gap-2" />
+          <button
+            type="button"
+            onClick={handleBooking}
+            tabIndex={mobileMenuOpen ? 0 : -1}
+            className="w-full flex items-center justify-center min-h-[52px] px-6 py-3 rounded-xl bg-[#8C1D2C] hover:bg-[#6F1623] text-[#F5F2EA] text-base font-semibold active:scale-[0.98]"
+          >
+            Đặt bàn
+          </button>
+        </div>
+      </div>
 
       {/* Main Content */}
       <main className="relative z-10">

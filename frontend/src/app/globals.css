@@ -360,3 +360,28 @@ html.js [data-r].in {
 @keyframes vtFadeIn {
   from { opacity: 0; filter: blur(4px); }
 }
+
+/* Fullscreen mobile menu lock & hiding overlapping header/FAB controls */
+html.menu-open {
+  overflow: hidden;
+}
+html.menu-open .chat-fab,
+html.menu-open .site-header .btn-book {
+  opacity: 0;
+  pointer-events: none;
+}
+
+html.chat-sheet-open {
+  overflow: hidden;
+}
+
+@keyframes typingBounce {
+  0%, 60%, 100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
