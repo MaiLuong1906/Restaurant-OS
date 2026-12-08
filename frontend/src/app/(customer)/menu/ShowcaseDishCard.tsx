@@ -6,9 +6,10 @@ import { formatVnd } from '../../../lib/formatMoney';
 
 interface ShowcaseDishCardProps {
   dish: CustomerDish;
+  isCentered?: boolean;
 }
 
-export function ShowcaseDishCard({ dish }: ShowcaseDishCardProps) {
+export function ShowcaseDishCard({ dish, isCentered = true }: ShowcaseDishCardProps) {
   const initialImg =
     dish.imageUrl && dish.imageUrl.trim().length > 0
       ? dish.imageUrl
@@ -35,7 +36,14 @@ export function ShowcaseDishCard({ dish }: ShowcaseDishCardProps) {
   const trimmedDescription = dish.description?.trim() ?? '';
 
   return (
-    <article className="bg-white border border-[#E9E4DC] rounded-lg overflow-hidden flex flex-col transition-shadow hover:shadow-md">
+    <article
+      data-centered={isCentered ? 'true' : 'false'}
+      className={`relative bg-white border border-[#E9E4DC] rounded-lg overflow-hidden flex flex-col h-full transition-[transform,opacity] duration-300 ease-out motion-reduce:transition-none ${
+        isCentered
+          ? 'scale-[1.06] -translate-y-2 opacity-100 z-10 shadow-xl motion-reduce:scale-100 motion-reduce:translate-y-0'
+          : 'scale-[0.96] opacity-90 z-0 shadow-xs motion-reduce:scale-100'
+      }`}
+    >
       {/* Dish Photo */}
       <div className="relative aspect-4/3 w-full bg-[#E9E4DC]/40 overflow-hidden">
         {/* eslint-disable-next-line @next/next/no-img-element */}

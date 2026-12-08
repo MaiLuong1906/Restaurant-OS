@@ -18,7 +18,11 @@ describe('Guest Menu Showcase (/menu) — Isolation & Rendering', () => {
   const pageSource = fs.readFileSync(path.join(menuDir, 'page.tsx'), 'utf8');
   const headerSource = fs.readFileSync(path.join(menuDir, 'ShowcaseHeader.tsx'), 'utf8');
   const cardSource = fs.readFileSync(path.join(menuDir, 'ShowcaseDishCard.tsx'), 'utf8');
-  const combinedSource = `${pageSource}\n${headerSource}\n${cardSource}`;
+  const carouselSource = fs.readFileSync(
+    path.join(menuDir, 'ShowcaseCategoryCarousel.tsx'),
+    'utf8',
+  );
+  const combinedSource = `${pageSource}\n${headerSource}\n${cardSource}\n${carouselSource}`;
 
   it('does not import any table-ordering hooks, stores, or sheets', () => {
     const forbiddenTokens = [
@@ -105,5 +109,16 @@ describe('Guest Menu Showcase (/menu) — Isolation & Rendering', () => {
     expect(orderPageSource).toContain('useTableSessionGuard');
     expect(qrPageSource).toContain("router.push('/order')");
     expect(qrPageSource).not.toContain("router.push('/menu')");
+  });
+
+  it('implements horizontal snap carousel with GPU-only center-card emphasis and reduced-motion support', () => {
+    expect(carouselSource).toContain('snap-x snap-mandatory');
+    expect(carouselSource).toContain('snap-center');
+    expect(carouselSource).toContain('ArrowLeft');
+    expect(carouselSource).toContain('ArrowRight');
+    expect(cardSource).toContain('transition-[transform,opacity]');
+    expect(cardSource).toContain('scale-[1.06]');
+    expect(cardSource).toContain('scale-[0.96]');
+    expect(cardSource).toContain('motion-reduce:transition-none');
   });
 });

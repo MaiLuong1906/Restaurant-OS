@@ -7,7 +7,7 @@ import { customerMenuService } from '@/services/customerMenuService';
 import type { CustomerDish } from '@/lib/customer-menu-data';
 import { GuestFooter } from '@/components/guest/GuestFooter';
 import { ShowcaseHeader } from './ShowcaseHeader';
-import { ShowcaseDishCard } from './ShowcaseDishCard';
+import { ShowcaseCategoryCarousel } from './ShowcaseCategoryCarousel';
 
 type ShowcaseCategoryKey = 'ALL' | 'APPETIZER' | 'MAIN' | 'SOUP' | 'DESSERT' | 'DRINK';
 
@@ -94,7 +94,7 @@ export default function GuestMenuShowcasePage() {
   }, [dishes]);
 
   return (
-    <div className="min-h-screen bg-[#F5F2EA] text-[#141210] font-sans antialiased selection:bg-[#8C1D2C] selection:text-white flex flex-col">
+    <div className="min-h-screen overflow-x-hidden bg-[#F5F2EA] text-[#141210] font-sans antialiased selection:bg-[#8C1D2C] selection:text-white flex flex-col">
       <ShowcaseHeader />
 
       <main className="flex-1 pt-24 pb-16 px-4 sm:px-6 lg:px-8 max-w-7xl w-full mx-auto">
@@ -249,29 +249,16 @@ export default function GuestMenuShowcasePage() {
           </div>
         )}
 
-        {/* Dish Sections by Category */}
+        {/* Dish Sections by Category (Horizontal Snap Carousel) */}
         {!loading && !error && groupedSections.length > 0 && (
           <div className="space-y-12">
             {groupedSections.map((section) => (
-              <section key={section.key} aria-labelledby={`cat-${section.key}`}>
-                <div className="flex items-baseline justify-between border-b border-[#E9E4DC] pb-3 mb-6">
-                  <h2
-                    id={`cat-${section.key}`}
-                    className="text-xl sm:text-2xl font-bold text-[#141210] tracking-tight"
-                  >
-                    {section.label}
-                  </h2>
-                  <span className="text-xs font-semibold text-[#7A6A58]">
-                    {section.items.length} món
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-                  {section.items.map((dish) => (
-                    <ShowcaseDishCard key={dish.id} dish={dish} />
-                  ))}
-                </div>
-              </section>
+              <ShowcaseCategoryCarousel
+                key={section.key}
+                categoryKey={section.key}
+                label={section.label}
+                dishes={section.items}
+              />
             ))}
           </div>
         )}
