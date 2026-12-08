@@ -1184,8 +1184,11 @@ class ChatEngine:
             if any(kw in msg for kw in [
                 "chay", "vegetarian", "vegan",
                 "không có thịt", "khong co thit", "không thịt", "khong thit",
-                "no meat", "meat-free", "meatless",
-            ]):
+                "no meat", "meat-free", "meatless", "without meat",
+            ]) or re.search(
+                r'\b(?:không|khong)\s+(?:(?:có|co|dùng|dung|ăn|an|chứa|chua|làm\s+từ|lam\s+tu)\s+)?(?:thịt|thit)\b',
+                msg,
+            ):
                 diet = "chay"
             elif "đậu phộng" in msg or "dau phong" in msg:
                 if is_allergy_exclusion:
@@ -2248,7 +2251,10 @@ class ChatEngine:
                         if live_reply:
                             final_text = live_reply
                         elif tool_result.get("status") == "success":
-                            final_text = f"Đã ghi nhận yêu cầu hủy đặt bàn {args.get('booking_code')}. Bàn đã được hoàn lại vào hệ thống ạ."
+                            if self._is_english_message(user_message.lower()):
+                                final_text = f"Your reservation **{args.get('booking_code')}** has been cancelled, and the table has been released back to the system."
+                            else:
+                                final_text = f"Đã ghi nhận yêu cầu hủy đặt bàn {args.get('booking_code')}. Bàn đã được hoàn lại vào hệ thống ạ."
                         else:
                             final_text = tool_result.get("message") or (
                                 f"Dạ hiện chưa thể hủy đặt bàn {args.get('booking_code')} ạ. "
@@ -2368,8 +2374,12 @@ class ChatEngine:
                                 b_date = f"{d}/{m}/{y}"
                             b_time = snap.get("time") or session_slots.get("time") or ""
                             b_party = snap.get("party_size") or session_slots.get("party_size") or ""
-                            detail = f" (ngày {b_date} lúc {b_time}, {b_party} người)" if (b_date and b_time) else ""
-                            final_text = f"Dạ mã đặt bàn vừa tạo của bạn là **{last_code}**{detail} ạ!"
+                            if self._is_english_message(msg_lower):
+                                detail = f" (on {b_date} at {b_time}, {b_party} guests)" if (b_date and b_time) else ""
+                                final_text = f"Your booking code is **{last_code}**{detail}."
+                            else:
+                                detail = f" (ngày {b_date} lúc {b_time}, {b_party} người)" if (b_date and b_time) else ""
+                                final_text = f"Dạ mã đặt bàn vừa tạo của bạn là **{last_code}**{detail} ạ!"
                         else:
                             final_text = (
                                 "Dạ trong phiên trò chuyện này chưa có mã đặt bàn nào được tạo ạ. "

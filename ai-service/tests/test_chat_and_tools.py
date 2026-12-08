@@ -1180,3 +1180,31 @@ def test_which_tables_are_free_triggers_availability_check():
     assert d["name"] == "check_table_availability"
     assert d["arguments"]["date"] == "2026-12-21"
     assert d["arguments"]["time"] == "19:00"
+
+
+def test_khong_dung_thit_maps_to_chay():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision("có món nào không dùng thịt không", session_id=str(uuid.uuid4()), update_state=False)
+    assert d is not None
+    assert d["name"] == "search_menu"
+    assert d["arguments"]["diet_preference"] == "chay"
+
+
+def test_english_cancel_booking_replies_in_english():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    list(engine.process_chat_stream(sid, "đặt bàn 22/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được"))
+    ev = list(engine.process_chat_stream(sid, "cancel my booking on Dec 22"))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "cancelled" in txt
+
+
+def test_english_what_is_my_booking_code_replies_in_english():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    ev1 = list(engine.process_chat_stream(sid, "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được"))
+    b_code = json.loads([e["data"] for e in ev1 if e["event"] == "booking_card"][0])["booking_code"]
+    ev2 = list(engine.process_chat_stream(sid, "what is my booking code"))
+    txt = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "your booking code is" in txt
+    assert b_code.lower() in txt

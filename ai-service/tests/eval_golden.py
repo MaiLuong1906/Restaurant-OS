@@ -1727,6 +1727,41 @@ GOLDEN_QUESTIONS = [
         "expected_tool": "check_table_availability",
         "required_substring": "available",
     },
+    # Round 23 regressions (DS4, DU1, DU3)
+    {
+        "id": 202,
+        "query": "có món nào không dùng thịt không",
+        "category": "menu",
+        "expected_tool": "search_menu",
+        "required_substring": "chay",
+        "required_substring_2": "0979880454",
+    },
+    {
+        "id": 203,
+        "query": "Đặt bàn 22/12 19:00 → cancel my booking on Dec 22",
+        "turns": [
+            "đặt bàn 22/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được",
+            "cancel my booking on Dec 22",
+        ],
+        "category": "booking",
+        "expected_tool": "cancel_booking",
+        "required_substring": "cancelled",
+    },
+    {
+        "id": 204,
+        "query": "Đặt bàn 21/12 19:00 → what is my booking code",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được",
+            "what is my booking code",
+        ],
+        "category": "booking",
+        "expected_tool": None,
+        "creates_real_booking": True,
+        "no_append_table_turn1": True,
+        "expect_contains_created_booking_code": True,
+        "required_substring": "your booking code is",
+        "cleanup_phone": "0901234567",
+    },
 ]
 
 def cleanup_test_reservations():
