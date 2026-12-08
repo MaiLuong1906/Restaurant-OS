@@ -62,8 +62,13 @@ public final class AdminPromotionDtos {
     ) {}
 
     public record EvaluatePromotionRequest(
-            @NotNull @Min(0) Long orderSubtotalVnd
-    ) {}
+            @NotNull @Min(0) Long orderSubtotalVnd,
+            List<String> categories
+    ) {
+        public EvaluatePromotionRequest(Long orderSubtotalVnd) {
+            this(orderSubtotalVnd, List.of());
+        }
+    }
 
     public record EvaluatePromotionResponse(
             Boolean applied,

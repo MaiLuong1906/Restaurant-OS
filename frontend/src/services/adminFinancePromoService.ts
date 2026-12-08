@@ -59,6 +59,7 @@ export interface BcgDishAnalyticsDto {
   quadrant: 'STARS' | 'CASH_COWS' | 'PUZZLES' | 'DOGS' | string;
   recommendation: string;
   suggestedPriceVnd: number;
+  bomEstimated?: boolean;
 }
 
 export interface BcgMatrixDto {
@@ -157,10 +158,56 @@ export const adminFinancePromoService = {
     startTime?: string | null;
     endTime?: string | null;
     activeDays?: string[];
+    targetCategories?: string[];
+    validFrom?: string | null;
+    validTo?: string | null;
   }): Promise<PromotionDto> {
     return fetchApi<PromotionDto>('/admin/promotions', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  updatePromotion(
+    id: string,
+    payload: {
+      code: string;
+      name: string;
+      campaignType: string;
+      discountType: string;
+      discountValue: number;
+      minOrderVnd?: number;
+      maxDiscountVnd?: number | null;
+      budgetCapVnd?: number | null;
+      startTime?: string | null;
+      endTime?: string | null;
+      activeDays?: string[];
+      targetCategories?: string[];
+      validFrom?: string | null;
+      validTo?: string | null;
+      isActive?: boolean;
+    }
+  ): Promise<PromotionDto> {
+    return fetchApi<PromotionDto>(`/admin/promotions/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  evaluatePromotion(
+    orderSubtotalVnd: number,
+    categories: string[] = []
+  ): Promise<{
+    applied: boolean;
+    promotionId?: string | null;
+    promotionCode?: string | null;
+    promotionName?: string | null;
+    discountAmountVnd: number;
+    finalSubtotalVnd: number;
+  }> {
+    return fetchApi('/admin/promotions/evaluate', {
+      method: 'POST',
+      body: JSON.stringify({ orderSubtotalVnd, categories }),
     });
   },
 

@@ -52,15 +52,16 @@ public class AdminFinanceBcgController {
     @PreAuthorize("hasAuthority('REPORT:FINANCE_PNL_BCG:VIEW')")
     @Operation(summary = "Xuất báo cáo P&L định dạng CSV chuẩn Excel")
     public ResponseEntity<byte[]> exportPnlCsv(@RequestParam(defaultValue = "month") String period) {
-        String csv = "\uFEFF" + financeBcgService.exportPnlCsv(period);
+        String safePeriod = financeBcgService.validatePeriod(period);
+        String csv = "\uFEFF" + financeBcgService.exportPnlCsv(safePeriod);
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=pnl-" + period + ".csv")
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=pnl-" + safePeriod + ".csv")
                 .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
                 .body(csv.getBytes(StandardCharsets.UTF_8));
     }
 
     @PostMapping("/finance/expenses")
-    @PreAuthorize("hasAuthority('REPORT:FINANCE_PNL_BCG:VIEW')")
+    @PreAuthorize("hasAuthority('REPORT:FINANCE_PNL_BCG:MANAGE')")
     @Operation(summary = "Ghi nhận chi phí vận hành cố định (mặt bằng, điện nước, marketing)")
     public ResponseEntity<ApiResponse<AdminFinanceBcgDtos.OperatingExpenseDto>> createExpense(
             @Valid @RequestBody AdminFinanceBcgDtos.CreateExpenseRequest request,
@@ -72,7 +73,7 @@ public class AdminFinanceBcgController {
     }
 
     @DeleteMapping("/finance/expenses/{id}")
-    @PreAuthorize("hasAuthority('REPORT:FINANCE_PNL_BCG:VIEW')")
+    @PreAuthorize("hasAuthority('REPORT:FINANCE_PNL_BCG:MANAGE')")
     @Operation(summary = "Xóa khoản chi phí vận hành")
     public ResponseEntity<ApiResponse<Void>> deleteExpense(@PathVariable UUID id) {
         financeBcgService.deleteExpense(id);

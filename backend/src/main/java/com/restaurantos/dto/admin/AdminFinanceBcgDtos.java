@@ -3,6 +3,7 @@ package com.restaurantos.dto.admin;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 
 import java.time.Instant;
 import java.util.List;
@@ -37,6 +38,7 @@ public final class AdminFinanceBcgDtos {
 
     public record CreateExpenseRequest(
             @NotBlank(message = "Kỳ tháng (YYYY-MM) không được để trống")
+            @Pattern(regexp = "^\\d{4}-(0[1-9]|1[0-2])$", message = "Kỳ tháng phải theo định dạng YYYY-MM (ví dụ 2026-12)")
             String periodMonth,
             @NotBlank(message = "Danh mục chi phí không được để trống")
             String category, // RENT, UTILITIES, MARKETING, OTHER
@@ -83,7 +85,8 @@ public final class AdminFinanceBcgDtos {
             Long totalProfitVnd,
             String quadrant, // STARS, CASH_COWS, PUZZLES, DOGS
             String recommendation,
-            Long suggestedPriceVnd
+            Long suggestedPriceVnd,
+            Boolean bomEstimated
     ) {}
 
     public record BcgMatrixResponse(

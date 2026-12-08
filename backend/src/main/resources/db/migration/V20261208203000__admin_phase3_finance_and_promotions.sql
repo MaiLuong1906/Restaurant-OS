@@ -10,8 +10,8 @@
 -- 1. Bảng Chi phí vận hành cố định theo kỳ phục vụ Báo cáo P&L (operating_expenses)
 CREATE TABLE IF NOT EXISTS operating_expenses (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    period_month VARCHAR(7) NOT NULL, -- YYYY-MM
-    category VARCHAR(50) NOT NULL,    -- RENT, UTILITIES, MARKETING, OTHER
+    period_month VARCHAR(7) NOT NULL CHECK (period_month ~ '^\d{4}-(0[1-9]|1[0-2])$'), -- YYYY-MM
+    category VARCHAR(50) NOT NULL CHECK (category IN ('RENT', 'UTILITIES', 'MARKETING', 'OTHER')),
     title VARCHAR(200) NOT NULL,
     amount_vnd BIGINT NOT NULL CHECK (amount_vnd >= 0),
     notes TEXT,

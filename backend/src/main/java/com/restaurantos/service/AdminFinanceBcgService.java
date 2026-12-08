@@ -5,11 +5,8 @@ import com.restaurantos.entity.BillEntity;
 import com.restaurantos.entity.DishEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
-import com.restaurantos.entity.KitchenWastageEntity;
 import com.restaurantos.entity.OperatingExpenseEntity;
-import com.restaurantos.entity.OrderEntity;
 import com.restaurantos.entity.OrderItemEntity;
-import com.restaurantos.entity.PayslipEntity;
 import com.restaurantos.repository.BillRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
@@ -38,6 +35,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -52,6 +50,9 @@ import java.util.stream.Collectors;
 public class AdminFinanceBcgService {
 
     private static final ZoneId RESTAURANT_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final double FALLBACK_FOOD_COST_RATIO = 0.30;
+    private static final Set<String> VALID_PERIODS = Set.of("month", "quarter", "year");
+    private static final Set<String> VALID_EXPENSE_CATEGORIES = Set.of("RENT", "UTILITIES", "MARKETING", "OTHER");
 
     private final BillRepository billRepository;
     private final OrderRepository orderRepository;
@@ -63,9 +64,45 @@ public class AdminFinanceBcgService {
     private final PayslipRepository payslipRepository;
     private final OperatingExpenseRepository expenseRepository;
 
+    private record BomCostIndex(
+            Map<String, Long> byDishAndPortion, // "dishId|portionId"
+            Map<UUID, Long> sharedByDish,       // portionId == null
+            Map<UUID, Long> fallbackPortionByDish // min cost across portions when no shared recipe
+    ) {
+        Long resolveForItem(UUID dishId, UUID portionId) {
+            if (dishId == null) return null;
+            if (portionId != null) {
+                Long exact = byDishAndPortion.get(dishId + "|" + portionId);
+                if (exact != null) return exact;
+            }
+            Long shared = sharedByDish.get(dishId);
+            if (shared != null) return shared;
+            return fallbackPortionByDish.get(dishId);
+        }
+
+        Long resolveDefaultForDish(UUID dishId) {
+            if (dishId == null) return null;
+            Long shared = sharedByDish.get(dishId);
+            if (shared != null) return shared;
+            return fallbackPortionByDish.get(dishId);
+        }
+    }
+
+    public String validatePeriod(String periodParam) {
+        String normalized = (periodParam == null || periodParam.isBlank())
+                ? "month"
+                : periodParam.trim().toLowerCase(Locale.ROOT);
+        if (!VALID_PERIODS.contains(normalized)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Kỳ báo cáo không hợp lệ (chỉ chấp nhận month, quarter, year): " + periodParam);
+        }
+        return normalized;
+    }
+
     @Transactional(readOnly = true)
     public AdminFinanceBcgDtos.PnlReportResponse getPnlReport(String periodParam) {
-        String period = periodParam != null ? periodParam.trim().toLowerCase(Locale.ROOT) : "month";
+        String period = validatePeriod(periodParam);
         LocalDate today = LocalDate.now(RESTAURANT_ZONE);
         YearMonth currentYm = YearMonth.from(today);
 
@@ -90,7 +127,6 @@ public class AdminFinanceBcgService {
                 }
             }
             default -> {
-                period = "month";
                 startDate = today.withDayOfMonth(1);
                 periodLabel = "Tháng " + currentYm.getMonthValue() + "/" + currentYm.getYear();
                 monthsInPeriod.add(currentYm.toString());
@@ -102,29 +138,37 @@ public class AdminFinanceBcgService {
 
         List<BillEntity> bills = billRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(from, to);
         List<BillEntity> paidBills = bills.stream().filter(b -> "PAID".equalsIgnoreCase(b.getStatus())).toList();
+        List<BillEntity> refundedBills = bills.stream().filter(b -> "REFUNDED".equalsIgnoreCase(b.getStatus())).toList();
 
         long grossRevenue = paidBills.stream().mapToLong(b -> safeLong(b.getSubtotal())).sum();
         long discountTotal = paidBills.stream().mapToLong(b -> safeLong(b.getDiscountAmount())).sum();
         long netRevenue = paidBills.stream().mapToLong(b -> safeLong(b.getFinalAmount())).sum();
 
-        long voidBillLoss = bills.stream()
-                .filter(b -> "REFUNDED".equalsIgnoreCase(b.getStatus()) || "CANCELLED".equalsIgnoreCase(b.getStatus()))
+        // Chỉ tính voidBillLoss từ hóa đơn đã hoàn tiền (REFUNDED); hóa đơn CANCELLED chưa thu tiền không cộng khống vào lỗ
+        long voidBillLoss = refundedBills.stream()
                 .mapToLong(b -> safeLong(b.getRefundAmount()) > 0 ? safeLong(b.getRefundAmount()) : safeLong(b.getFinalAmount()))
                 .sum();
 
-        // Tính COGS theo BOM từ các đơn hàng trong kỳ
-        Map<UUID, Long> bomCostPerDish = computeBomCostByDish();
-        Set<UUID> paidOrderIds = paidBills.stream().map(BillEntity::getOrderId).collect(Collectors.toSet());
-        List<OrderItemEntity> soldItems = paidOrderIds.isEmpty()
+        // Tính COGS theo BOM cho cả hóa đơn PAID và REFUNDED (vì nguyên liệu đã chế biến thực tế), key theo (dishId, portionId)
+        BomCostIndex bomIndex = computeBomCostIndex();
+        Set<UUID> cookedOrderIds = bills.stream()
+                .filter(b -> "PAID".equalsIgnoreCase(b.getStatus()) || "REFUNDED".equalsIgnoreCase(b.getStatus()))
+                .map(BillEntity::getOrderId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        List<OrderItemEntity> cookedItems = cookedOrderIds.isEmpty()
                 ? List.of()
-                : orderItemRepository.findByOrderIdIn(paidOrderIds).stream()
+                : orderItemRepository.findByOrderIdIn(cookedOrderIds).stream()
                         .filter(oi -> !"REJECTED".equalsIgnoreCase(oi.getStatus()))
                         .toList();
 
         long cogsBom = 0L;
-        for (OrderItemEntity oi : soldItems) {
+        for (OrderItemEntity oi : cookedItems) {
             int qty = oi.getQuantity() != null ? oi.getQuantity() : 0;
-            long dishBomCost = bomCostPerDish.getOrDefault(oi.getDishId(), Math.round(safeLong(oi.getUnitPrice()) * 0.30));
+            Long bomCost = bomIndex.resolveForItem(oi.getDishId(), oi.getPortionId());
+            long dishBomCost = bomCost != null
+                    ? bomCost
+                    : Math.round(safeLong(oi.getUnitPrice()) * FALLBACK_FOOD_COST_RATIO);
             cogsBom += dishBomCost * qty;
         }
 
@@ -137,10 +181,11 @@ public class AdminFinanceBcgService {
         long totalFoodCost = cogsBom + kitchenWastageLoss;
         long grossProfit = netRevenue - totalFoodCost;
 
-        // Chi phí nhân công từ bảng payslips các tháng trong kỳ
+        // Chỉ hạch toán chi phí nhân công từ các phiếu lương ĐÃ CHỐT FINAL (không tính nháp PROVISIONAL)
         long laborCost = 0L;
         for (String m : monthsInPeriod) {
             laborCost += payslipRepository.findByMonthOrderByStaffNameAsc(m).stream()
+                    .filter(p -> "FINAL".equalsIgnoreCase(p.getStatus()))
                     .mapToLong(p -> safeLong(p.getNetSalary()))
                     .sum();
         }
@@ -170,9 +215,9 @@ public class AdminFinanceBcgService {
                         foodCostPct <= 32.0 ? "TỐT (DƯỚI TARGET)" : "VƯỢT ĐỊNH MỨC",
                         "BOM tiêu hao: " + cogsBom + " VND · Hao hụt bếp: " + kitchenWastageLoss + " VND"),
                 new AdminFinanceBcgDtos.PnlWaterfallLine(
-                        "LABOR", "3. Chi phí nhân công & Quỹ Tip (Labor)", laborCost, laborPct, 26.0,
+                        "LABOR", "3. Chi phí nhân công & Quỹ Tip (Labor - FINAL)", laborCost, laborPct, 26.0,
                         laborPct <= 26.0 ? "TỐT (DƯỚI TARGET)" : "CAO HƠN TARGET",
-                        "Tổng hợp từ bảng lương kỳ " + periodLabel),
+                        "Tổng hợp từ bảng lương đã chốt FINAL kỳ " + periodLabel),
                 new AdminFinanceBcgDtos.PnlWaterfallLine(
                         "RENT", "4. Chi phí thuê mặt bằng", rentCost, pct(rentCost, netRevenue), 10.0,
                         pct(rentCost, netRevenue) <= 10.0 ? "CHUẨN ĐỊNH MỨC" : "CẦN LƯU Ý", "Chi phí cố định mặt bằng"),
@@ -203,11 +248,23 @@ public class AdminFinanceBcgService {
             AdminFinanceBcgDtos.CreateExpenseRequest request,
             UUID actorId
     ) {
+        String month = request.periodMonth() != null ? request.periodMonth().trim() : "";
+        if (!month.matches("^\\d{4}-(0[1-9]|1[0-2])$")) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Kỳ tháng phải đúng định dạng YYYY-MM (ví dụ 2026-12).");
+        }
+        String category = request.category() != null ? request.category().trim().toUpperCase(Locale.ROOT) : "";
+        if (!VALID_EXPENSE_CATEGORIES.contains(category)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Danh mục chi phí không hợp lệ (chỉ chấp nhận RENT, UTILITIES, MARKETING, OTHER): " + request.category());
+        }
+
         Instant now = Instant.now();
         OperatingExpenseEntity saved = expenseRepository.save(OperatingExpenseEntity.builder()
                 .id(UUID.randomUUID())
-                .periodMonth(request.periodMonth().trim())
-                .category(request.category().trim().toUpperCase(Locale.ROOT))
+                .periodMonth(month)
+                .category(category)
                 .title(request.title().trim())
                 .amountVnd(request.amountVnd())
                 .notes(request.notes() != null ? request.notes().trim() : null)
@@ -246,7 +303,7 @@ public class AdminFinanceBcgService {
 
     /**
      * UC_OWN_07: Phân tích Ma trận Thực đơn BCG (Stars / Cash Cows / Puzzles / Dogs)
-     * dựa trên sản lượng bán thực tế (order_items) và biên lợi nhuận từ BOM (dish_recipes).
+     * dựa trên sản lượng bán thực tế từ các hóa đơn ĐÃ THANH TOÁN (PAID) và biên lợi nhuận từ BOM (key theo portion).
      */
     @Transactional(readOnly = true)
     public AdminFinanceBcgDtos.BcgMatrixResponse getBcgMatrix(int lookbackDays) {
@@ -255,15 +312,18 @@ public class AdminFinanceBcgService {
         Instant now = Instant.now();
 
         List<DishEntity> allDishes = dishRepository.findAll();
-        Map<UUID, Long> bomCostMap = computeBomCostByDish();
+        BomCostIndex bomIndex = computeBomCostIndex();
 
-        List<OrderEntity> recentOrders = orderRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(from, now).stream()
-                .filter(o -> !"CANCELLED".equalsIgnoreCase(o.getStatus()))
-                .toList();
-        Set<UUID> orderIds = recentOrders.stream().map(OrderEntity::getId).collect(Collectors.toSet());
-        List<OrderItemEntity> items = orderIds.isEmpty()
+        // Chỉ tính sản lượng từ các đơn thuộc hóa đơn đã thanh toán PAID (đồng nhất tuyệt đối với P&L)
+        Set<UUID> paidOrderIds = billRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(from, now).stream()
+                .filter(b -> "PAID".equalsIgnoreCase(b.getStatus()))
+                .map(BillEntity::getOrderId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        List<OrderItemEntity> items = paidOrderIds.isEmpty()
                 ? List.of()
-                : orderItemRepository.findByOrderIdIn(orderIds).stream()
+                : orderItemRepository.findByOrderIdIn(paidOrderIds).stream()
                         .filter(oi -> !"REJECTED".equalsIgnoreCase(oi.getStatus()))
                         .toList();
 
@@ -280,7 +340,6 @@ public class AdminFinanceBcgService {
             return new AdminFinanceBcgDtos.BcgMatrixResponse(days, 0.0, 0.0, 0, 0, 0, 0, List.of());
         }
 
-        // Tính trung bình sản lượng (Popularity) & biên lợi nhuận (Profitability)
         double avgPopularity = allDishes.stream()
                 .mapToInt(d -> soldUnitsByDish.getOrDefault(d.getId(), 0))
                 .average()
@@ -288,14 +347,17 @@ public class AdminFinanceBcgService {
 
         List<Double> margins = allDishes.stream().map(d -> {
             long price = safeLong(d.getPrice());
-            long bomCost = bomCostMap.getOrDefault(d.getId(), Math.round(price * 0.35));
+            Long resolvedBom = bomIndex.resolveDefaultForDish(d.getId());
+            long bomCost = resolvedBom != null ? resolvedBom : Math.round(price * FALLBACK_FOOD_COST_RATIO);
             return price > 0 ? ((double) (price - bomCost) * 100.0) / price : 0.0;
         }).toList();
         double avgMargin = margins.stream().mapToDouble(Double::doubleValue).average().orElse(55.0);
 
         List<AdminFinanceBcgDtos.BcgDishAnalyticsDto> analytics = allDishes.stream().map(d -> {
             long price = safeLong(d.getPrice());
-            long bomCost = bomCostMap.getOrDefault(d.getId(), Math.round(price * 0.35));
+            Long resolvedBom = bomIndex.resolveDefaultForDish(d.getId());
+            boolean bomEstimated = resolvedBom == null;
+            long bomCost = !bomEstimated ? resolvedBom : Math.round(price * FALLBACK_FOOD_COST_RATIO);
             long unitProfit = price - bomCost;
             double marginPct = price > 0 ? Math.round(((double) unitProfit * 1000.0) / price) / 10.0 : 0.0;
             int sold = soldUnitsByDish.getOrDefault(d.getId(), 0);
@@ -329,7 +391,7 @@ public class AdminFinanceBcgService {
 
             return new AdminFinanceBcgDtos.BcgDishAnalyticsDto(
                     d.getId(), d.getName(), d.getCategory(), price, bomCost, unitProfit, marginPct,
-                    sold, totalRev, totalProfit, quadrant, recommendation, suggestedPrice
+                    sold, totalRev, totalProfit, quadrant, recommendation, suggestedPrice, bomEstimated
             );
         })
         .sorted(Comparator.comparingLong(AdminFinanceBcgDtos.BcgDishAnalyticsDto::totalRevenueVnd).reversed())
@@ -357,24 +419,50 @@ public class AdminFinanceBcgService {
         return dishRepository.save(dish);
     }
 
-    private Map<UUID, Long> computeBomCostByDish() {
+    /**
+     * Tính chi phí BOM theo cặp (dishId, portionId) để tránh cộng dồn sai khi một món có nhiều định lượng (Size M/L).
+     */
+    private BomCostIndex computeBomCostIndex() {
         List<DishRecipeEntity> allRecipes = dishRecipeRepository.findAll();
-        if (allRecipes.isEmpty()) return Map.of();
+        if (allRecipes.isEmpty()) {
+            return new BomCostIndex(Map.of(), Map.of(), Map.of());
+        }
         Map<UUID, Long> itemCostMap = inventoryItemRepository.findAll().stream()
                 .collect(Collectors.toMap(InventoryItemEntity::getId, i -> safeLong(i.getCostPerUnit()), (a, b) -> a));
 
-        Map<UUID, BigDecimal> costAcc = new HashMap<>();
+        Map<String, BigDecimal> byPortionAcc = new HashMap<>();
+        Map<UUID, BigDecimal> sharedAcc = new HashMap<>();
+
         for (DishRecipeEntity r : allRecipes) {
             long unitCost = itemCostMap.getOrDefault(r.getInventoryItemId(), 0L);
             BigDecimal qty = r.getQuantityRequired() != null ? r.getQuantityRequired() : BigDecimal.ZERO;
             BigDecimal wastePct = r.getWastageRate() != null ? r.getWastageRate() : BigDecimal.ZERO;
-            BigDecimal effectiveQty = qty.multiply(BigDecimal.ONE.add(wastePct.divide(BigDecimal.valueOf(100), 4, RoundingMode.HALF_UP)));
+            BigDecimal effectiveQty = qty.multiply(
+                    BigDecimal.ONE.add(wastePct.divide(BigDecimal.valueOf(100), 4, RoundingMode.HALF_UP)));
             BigDecimal lineCost = effectiveQty.multiply(BigDecimal.valueOf(unitCost));
-            costAcc.merge(r.getDishId(), lineCost, BigDecimal::add);
+
+            if (r.getPortionId() != null) {
+                String key = r.getDishId() + "|" + r.getPortionId();
+                byPortionAcc.merge(key, lineCost, BigDecimal::add);
+            } else {
+                sharedAcc.merge(r.getDishId(), lineCost, BigDecimal::add);
+            }
         }
-        Map<UUID, Long> result = new HashMap<>();
-        costAcc.forEach((k, v) -> result.put(k, v.setScale(0, RoundingMode.HALF_UP).longValue()));
-        return result;
+
+        Map<String, Long> byDishAndPortion = new HashMap<>();
+        Map<UUID, Long> fallbackPortionByDish = new HashMap<>();
+        byPortionAcc.forEach((k, v) -> {
+            long rounded = v.setScale(0, RoundingMode.HALF_UP).longValue();
+            byDishAndPortion.put(k, rounded);
+            UUID dishId = UUID.fromString(k.substring(0, k.indexOf('|')));
+            // Chọn portion cơ sở (giá vốn thấp nhất) thay vì cộng dồn tất cả portion khi tra cứu cấp món
+            fallbackPortionByDish.merge(dishId, rounded, Math::min);
+        });
+
+        Map<UUID, Long> sharedByDish = new HashMap<>();
+        sharedAcc.forEach((k, v) -> sharedByDish.put(k, v.setScale(0, RoundingMode.HALF_UP).longValue()));
+
+        return new BomCostIndex(byDishAndPortion, sharedByDish, fallbackPortionByDish);
     }
 
     private long sumByCategory(List<OperatingExpenseEntity> expenses, String cat) {

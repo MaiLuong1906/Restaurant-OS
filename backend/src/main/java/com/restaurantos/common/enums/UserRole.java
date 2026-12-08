@@ -80,6 +80,7 @@ public enum UserRole {
                     // Reports, Finance, System & AI (Toàn quyền)
                     Permission.REPORT_OPERATIONS_KPI_VIEW,
                     Permission.REPORT_FINANCE_PNL_BCG_VIEW,
+                    Permission.REPORT_FINANCE_PNL_BCG_MANAGE,
                     Permission.SYS_STORE_PROFILE_LAN_UPDATE,
                     Permission.AI_VOICE_FORECAST_SENTIMENT_EXECUTE
             )

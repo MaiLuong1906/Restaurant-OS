@@ -52,6 +52,10 @@ export default function AdminBcgPage() {
   }, [loadMatrix]);
 
   const handleApplyPrice = async (dish: BcgDishAnalyticsDto) => {
+    const confirmed = window.confirm(
+      `Xác nhận cập nhật giá bán món "${dish.dishName}" từ ${formatVND(dish.sellingPriceVnd)} sang ${formatVND(dish.suggestedPriceVnd)}?`
+    );
+    if (!confirmed) return;
     setApplyingId(dish.dishId);
     try {
       await adminFinancePromoService.applySuggestedPrice(dish.dishId, dish.suggestedPriceVnd);

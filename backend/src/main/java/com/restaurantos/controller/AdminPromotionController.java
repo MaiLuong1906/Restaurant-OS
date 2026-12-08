@@ -83,12 +83,24 @@ public class AdminPromotionController {
 
     @PostMapping("/evaluate")
     @PreAuthorize("hasAnyAuthority('POS:SETTLEMENT:EXECUTE', 'MENU:CATALOG:VIEW')")
-    @Operation(summary = "Đánh giá tự động chiến dịch khuyến mãi tốt nhất cho giỏ hàng theo khung giờ")
+    @Operation(summary = "Đánh giá tự động chiến dịch khuyến mãi tốt nhất cho giỏ hàng theo khung giờ & danh mục")
     public ResponseEntity<ApiResponse<AdminPromotionDtos.EvaluatePromotionResponse>> evaluate(
             @Valid @RequestBody AdminPromotionDtos.EvaluatePromotionRequest request
     ) {
         return ResponseEntity.ok(ApiResponse.success(
-                promotionService.evaluateBestPromotion(request.orderSubtotalVnd()),
+                promotionService.evaluateBestPromotion(request.orderSubtotalVnd(), request.categories()),
                 "Đánh giá khuyến mãi thành công"));
+    }
+
+    @PostMapping("/{id}/apply")
+    @PreAuthorize("hasAuthority('POS:SETTLEMENT:EXECUTE')")
+    @Operation(summary = "Áp dụng và trừ ngân sách khuyến mãi nguyên tử (PESSIMISTIC_WRITE) khi chốt đơn POS")
+    public ResponseEntity<ApiResponse<AdminPromotionDtos.EvaluatePromotionResponse>> applyPromotion(
+            @PathVariable UUID id,
+            @Valid @RequestBody AdminPromotionDtos.EvaluatePromotionRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                promotionService.consumePromotion(id, request.orderSubtotalVnd(), request.categories()),
+                "Áp dụng và ghi nhận ngân sách khuyến mãi thành công"));
     }
 }
