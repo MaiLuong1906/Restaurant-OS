@@ -48,3 +48,25 @@
 6. **AW2** — Sai: hỏi `"món nào đắt nhất"` nhưng chỉ liệt kê chung cả 5 món mà không chỉ rõ món đắt nhất — Đúng: trả rõ món đắt nhất là **Phở Bò Đặc Biệt (75.000 VND)**.
 7. **AW3** — Sai: hỏi `"có món nào dưới 40.000 không"` bị parse `budget_max=0` và liệt kê cả 5 món (gồm cả `Trà Mãng Cầu 40.000 VND` và các món đắt hơn) — Đúng: chỉ liệt kê món giá `< 40.000 VND` là **Cà Phê Muối Xứ Huế (35.000 VND)**.
 8. **AX1** — Sai: sau khi đặt `Bàn 02`, khách nhắn `"tôi muốn ngồi bàn gần cửa sổ"` bị rơi vào duplicate-guard (*"đặt thêm một bàn nữa"*) — Đúng: nói rõ hệ thống không đảm bảo vị trí gần cửa sổ và có thể đề nghị đổi sang bàn trống khác mà không gắn nhãn cửa sổ.
+
+
+---
+
+## Kiểm chứng sau khi sửa 8 bug vòng 8
+
+- **`py_compile`**: PASS (`services/chat_engine.py`, `tests/eval_golden.py`, `tests/test_chat_and_tools.py`).
+- **Mock `pytest`**: **181 passed, 0 failed** (65 unit/integration + 116 golden cases).
+- **Live eval (`BACKEND_MODE=real`, 116 câu)**:
+  - Intent & Slots: **115/116 (99.1%)** — toàn bộ 8 case mới **Case 109–116 đều PASS** (Case 71 `"quán ở đâu"` tạm rơi về RAG fallback khi cả 5 key Groq cùng cooldown).
+  - Booking resolution: **45/45 (100.0%)** (40 baseline + 5 case mới AT5, AT6, AT8, AU2, AV3).
+  - Hallucination: **0** · Cleanup failures: **0** · **GATE PASSED**.
+- **Re-test trực tiếp 8 case từng FAIL qua widget live (`localhost:3001` → `ai-service:8000` → `backend:8080`)**:
+  - **AT5** (`lùi lại 1 tiếng`): **PASS** — hủy `19:00` (`CANCELLED`), tạo đơn mới `20:00` (`CONFIRMED`).
+  - **AT6** (`đặt sớm hơn 1 tiếng`): **PASS** — hủy `19:00` (`CANCELLED`), tạo đơn mới `18:00` (`CONFIRMED`).
+  - **AT8** (`hủy bàn này và đặt lại lúc 20:00`): **PASS** — hủy `19:00` (`CANCELLED`), tạo đơn mới `20:00` (`CONFIRMED`).
+  - **AU2** (`đặt thêm 1 bàn nữa cho 4 người...` → `đúng rồi, đặt thêm đi`): **PASS** — L2 hỏi xác nhận đặt thêm, L3 chọn bàn trống mới đủ 4 chỗ (`Bàn 01`) và tạo booking thứ 2 (`CONFIRMED`); DB có đúng 2 booking (`Bàn 02` 2 khách + `Bàn 01` 4 khách).
+  - **AV3** (`cho tôi xem bàn trống lúc 20:00`): **PASS** — gọi `check_table_availability`, liệt kê 3 bàn trống lúc `20:00 ngày 21/12/2026` (`Bàn 01`, `Bàn 04`, `Bàn 03`).
+  - **AW2** (`món nào đắt nhất`): **PASS** — nêu rõ **Phở Bò Đặc Biệt** giá **75.000 VND**.
+  - **AW3** (`có món nào dưới 40.000 không`): **PASS** — chỉ liệt kê **Cà Phê Muối Xứ Huế (35.000 VND)**, loại đúng `Trà Mãng Cầu (40.000 VND)` và các món đắt hơn.
+  - **AX1** (`tôi muốn ngồi bàn gần cửa sổ`): **PASS** — nói rõ không đảm bảo vị trí `'cửa sổ'`, liệt kê 3 bàn trống không gắn nhãn cửa sổ.
+- **Dọn DB sau test**: `SELECT COUNT(*) FROM table_reservations WHERE customer_phone = '0901234567'` = **0**.
