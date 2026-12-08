@@ -297,7 +297,7 @@ export type CashierTableStatus =
   | 'OVERDUE'
   | 'CLEANING';
 
-export type CashierTableArea = 'Sảnh Tầng 1' | 'Tầng 2 VIP' | 'Sân vườn';
+export type CashierTableArea = string;
 
 export type PaymentMethodType = 'CASH' | 'VIETQR' | 'CARD';
 

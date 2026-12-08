@@ -127,11 +127,8 @@ function resolveStableOpKey(signature: string, explicitKey?: string): string {
 }
 
 function mapZoneNameToArea(zoneName?: string | null): CashierTableArea {
-  if (!zoneName) return 'Sảnh Tầng 1';
-  const lower = zoneName.toLowerCase();
-  if (lower.includes('tầng 2') || lower.includes('vip')) return 'Tầng 2 VIP';
-  if (lower.includes('sân vườn') || lower.includes('ngoài trời')) return 'Sân vườn';
-  return 'Sảnh Tầng 1';
+  const trimmed = zoneName?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : 'Sảnh Tầng 1';
 }
 
 function mapBackendTableStatus(

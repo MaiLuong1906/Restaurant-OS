@@ -493,13 +493,13 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
 
     const t1 = syncedTables.find((t) => t.id === table1Uuid)!;
     expect(t1.status).toBe('IDLE');
-    expect(t1.area).toBe('Sảnh Tầng 1');
+    expect(t1.area).toBe('Tầng 1 - Sảnh Chính');
     expect(t1.items).toHaveLength(0);
 
     const t4 = syncedTables.find((t) => t.id === table4Uuid)!;
     // Ngồi 50 phút >= 45 phút SLA -> OVERDUE
     expect(t4.status).toBe('OVERDUE');
-    expect(t4.area).toBe('Tầng 2 VIP');
+    expect(t4.area).toBe('Tầng 2 - Phòng VIP');
     // Không tự bịa số khách từ số lượng món khi khách vãng lai chưa có partySize
     expect(t4.guests).toBe(0);
     // Cả món SERVED và món REJECTED đều được giữ lại trên hóa đơn, nhưng REJECTED không tính vào subtotal

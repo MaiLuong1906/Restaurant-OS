@@ -137,6 +137,19 @@ export default function PosFloorPage() {
     ? tables.find((t) => t.id === selectedTableId) ?? null
     : null;
 
+  const areaOptions = React.useMemo(() => {
+    const uniqueAreas = Array.from(
+      new Set(tables.map((t) => t.area).filter((a): a is string => Boolean(a && a.trim())))
+    );
+    return ['ALL', ...uniqueAreas] as const;
+  }, [tables]);
+
+  React.useEffect(() => {
+    if (areaFilter !== 'ALL' && !areaOptions.includes(areaFilter)) {
+      setAreaFilter('ALL');
+    }
+  }, [areaFilter, areaOptions]);
+
   const filteredTables = tables.filter((t) => {
     if (areaFilter !== 'ALL' && t.area !== areaFilter) return false;
     if (statusFilter !== 'ALL' && t.status !== statusFilter) return false;
@@ -230,7 +243,7 @@ export default function PosFloorPage() {
           {/* Bộ lọc khu vực & trạng thái */}
           <div className="flex flex-col gap-3 rounded-2xl border border-sand-200 bg-white p-4 shadow-warm">
             <div className="flex flex-wrap gap-2">
-              {(['ALL', 'Sảnh Tầng 1', 'Tầng 2 VIP', 'Sân vườn'] as const).map(
+              {areaOptions.map(
                 (area) => (
                   <button
                     key={area}
