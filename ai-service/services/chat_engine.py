@@ -101,6 +101,8 @@ class ChatEngine:
             return True
         if re.search(r'\b(?:đổi|doi|dời|chuyển|chuyen)\s+(?:đặt bàn|dat ban|bàn|ban|booking)?\s*(?:vừa đặt|vua dat|đã đặt|da dat)?\s*(?:sang|qua|thành|thanh)\b', msg):
             return True
+        if re.search(r'\b(?:change|reschedule|move|update|modify)\s+(?:my\s+|the\s+)?(?:booking|reservation|table)\b', msg):
+            return True
         return False
 
     def _extract_relative_time_shift_minutes(self, msg: str) -> Optional[int]:
@@ -243,6 +245,14 @@ class ChatEngine:
                 return "seating_feature"
         if any(kw in msg for kw in ["bàn dài", "ban dai", "nhóm đông", "nhom dong", "đoàn đông", "doan dong", "private room", "private dining"]):
             return "large_group_table"
+        if any(kw in msg for kw in ["kids menu", "kid's menu", "children menu", "children's menu", "thực đơn trẻ em", "thuc don tre em", "menu trẻ em", "menu tre em"]):
+            return "kids_menu"
+        if any(kw in msg for kw in ["bring my own", "own cake", "outside food", "outside drink", "corkage", "mang bánh", "mang banh", "mang đồ ăn", "mang do an", "đồ ăn ngoài", "do an ngoai", "mang rượu", "mang ruou"]):
+            if not any(kw in chunk_blob for kw in ["mang bánh", "đồ ăn ngoài", "outside food", "corkage"]):
+                return "outside_food"
+        if any(kw in msg for kw in ["smoking area", "smoking", "hút thuốc", "hut thuoc", "khu hút thuốc", "khu hut thuoc"]):
+            if not any(kw in chunk_blob for kw in ["hút thuốc", "smoking"]):
+                return "smoking"
         # Khái quát: câu hỏi chung về tính năng/vị trí bàn ("có bàn ... không", "bàn nào ...") không kèm ý đặt bàn/còn trống
         if (
             not any(kw in msg for kw in ["đặt bàn", "dat ban", "giữ bàn", "giu ban", "còn trống", "con trong", "bàn trống", "ban trong", "phòng riêng", "phong rieng", "số 99", "so 99"])
@@ -286,11 +296,13 @@ class ChatEngine:
         if re.search(r'\b(?:quan|ban|khong|nguoi|gio|dat|mon|thuc don|duoi|tren|toi|minh|cho|anh|chi|em)\b', msg):
             return False
         return bool(re.search(
-            r'\b(?:do|does|is|are|can|could|what|which|where|when|how|book|reserve|table|dishes?|menu|under|below|less|private|room|pets?|wifi|wi-fi|close|closing|open|opening|hours|address|parking|outdoor|seating|my|name|phone)\b',
+            r'\b(?:do|does|is|are|can|could|what|which|where|when|how|book|reserve|booking|reservation|table|dishes?|menu|under|below|less|over|above|between|show|private|room|pets?|wifi|wi-fi|close|closing|open|opening|hours|address|parking|outdoor|seating|my|name|phone|bring|own|cake|smoking|area|kids|children|voucher|use|change|reschedule|move)\b',
             msg,
         ))
 
     def _is_any_table_phrase(self, msg: str) -> bool:
+        if re.search(r'(?:quán|quan|bạn|ban|em|nhà\s*hàng|nha\s*hang)\s+chọn\s+(?:bàn\s+|1\s+bàn\s+)?giúp', msg):
+            return True
         phrases = [
             "bàn nào cũng được", "ban nao cung duoc",
             "bàn nào cũng ok", "ban nao cung ok",
@@ -502,8 +514,10 @@ class ChatEngine:
                 "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
                 "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
             }
-            en_md = re.search(r'\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?\b', msg)
-            en_dm = re.search(r'\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?:,?\s*(\d{4}))?\b', msg)
+            en_md_all = list(re.finditer(r'\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?\b', msg))
+            en_dm_all = list(re.finditer(r'\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?:,?\s*(\d{4}))?\b', msg))
+            en_md = en_md_all[-1] if en_md_all else None
+            en_dm = en_dm_all[-1] if en_dm_all else None
             if en_md:
                 m = en_months[en_md.group(1)]
                 d = int(en_md.group(2))
@@ -1048,6 +1062,8 @@ class ChatEngine:
                         "bàn vừa đặt", "cho booking", "vào booking", "cho đơn", "vào đơn",
                         "bàn tôi đặt", "ban toi dat", "bàn đã đặt", "ban da dat",
                         "đơn đã đặt", "don da dat", "đơn hôm qua", "bàn hôm qua", "booking hôm qua",
+                        "for my booking", "to my booking", "on my booking",
+                        "for my reservation", "to my reservation", "on my reservation",
                     ])
                     or re.search(r'\b(?:cho|vào|vao)\s+(?:bàn|ban|đơn|don|booking)\b', msg)
                 )
@@ -1080,11 +1096,18 @@ class ChatEngine:
             "tương tự", "tuong tu"
         ]
         menu_word_regex = r'\b(?:mon|pho|lau|bun|gia|dish|dishes|menu)\b'
+        is_kids_menu_policy = any(kw in msg for kw in [
+            "kids menu", "kid's menu", "children menu", "children's menu",
+            "thực đơn trẻ em", "thuc don tre em", "menu trẻ em", "menu tre em",
+        ])
         is_menu_query = (
-            any(kw in msg for kw in menu_phrase_keywords)
-            or bool(re.search(menu_word_regex, msg))
+            not is_kids_menu_policy
+            and (
+                any(kw in msg for kw in menu_phrase_keywords)
+                or bool(re.search(menu_word_regex, msg))
+            )
         )
-        is_explicit_menu_browse = self._is_explicit_menu_browse_intent(msg)
+        is_explicit_menu_browse = (not is_kids_menu_policy) and self._is_explicit_menu_browse_intent(msg)
         if ((is_explicit_menu_browse and not has_full_new_booking_in_msg) or (is_menu_query and not has_booking_keyword and "table_id" not in current_slots)):
             budget = None
             budget_min = None
@@ -1098,7 +1121,7 @@ class ChatEngine:
                 return int(re.sub(r'[.,\s]', '', t))
 
             range_match = re.search(
-                r'(?:từ|tu)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\s*(?:đến|den|tới|toi|-|~)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b',
+                r'(?:từ|tu|between|from)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\s*(?:đến|den|tới|toi|and|to|-|~)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b',
                 msg,
             )
             if range_match:
@@ -1336,6 +1359,8 @@ class ChatEngine:
                             if resolved_new:
                                 merged_slots["table_id"] = resolved_new
                                 current_slots["table_id"] = resolved_new
+                            elif not merged_slots.get("table_id"):
+                                merged_slots["table_id"] = str(probe_tables[0].get("table_id") or "")
                         if session_id and update_state:
                             self._session_slots[session_id] = merged_slots
                 except Exception:
@@ -1477,6 +1502,8 @@ class ChatEngine:
                                 chosen_tid = resolved_named
                     except Exception:
                         pass
+                if chosen_tid and session_id and update_state:
+                    self._session_slots.setdefault(session_id, {})["table_id"] = chosen_tid
 
                 decision: Dict[str, Any] = {
                     "name": "create_booking",
@@ -1935,12 +1962,21 @@ class ChatEngine:
                                 for v in matched:
                                     yield {"event": "voucher_card", "data": json.dumps(v, ensure_ascii=False)}
                                 v0 = matched[0]
-                                final_text = (
-                                    f"Dạ mã **{req_code}** hợp lệ ạ! Giảm {int(v0.get('discount_vnd', 0)):,} VND "
-                                    f"(áp dụng cho đơn tối thiểu {int(v0.get('min_order_vnd', 0)):,} VND, HSD: {v0.get('expiry', '31/12/2026')})."
-                                )
+                                if self._is_english_message(user_message.lower()):
+                                    final_text = (
+                                        f"Voucher **{req_code}** is valid! It gives {int(v0.get('discount_vnd', 0)):,} VND off "
+                                        f"(minimum order {int(v0.get('min_order_vnd', 0)):,} VND, expires {v0.get('expiry', '2026-12-31')})."
+                                    )
+                                else:
+                                    final_text = (
+                                        f"Dạ mã **{req_code}** hợp lệ ạ! Giảm {int(v0.get('discount_vnd', 0)):,} VND "
+                                        f"(áp dụng cho đơn tối thiểu {int(v0.get('min_order_vnd', 0)):,} VND, HSD: {v0.get('expiry', '31/12/2026')})."
+                                    )
                             else:
-                                final_text = f"Dạ mã voucher **{req_code}** không tồn tại hoặc không hợp lệ trong hệ thống ạ. Bạn có thể kiểm tra lại mã hoặc hỏi mình các ưu đãi hiện có của quán nhé!"
+                                if self._is_english_message(user_message.lower()):
+                                    final_text = f"Sorry, voucher **{req_code}** does not exist or is invalid. You can check the code or ask about our available promotions!"
+                                else:
+                                    final_text = f"Dạ mã voucher **{req_code}** không tồn tại hoặc không hợp lệ trong hệ thống ạ. Bạn có thể kiểm tra lại mã hoặc hỏi mình các ưu đãi hiện có của quán nhé!"
                         else:
                             for v in vouchers:
                                 yield {"event": "voucher_card", "data": json.dumps(v, ensure_ascii=False)}
@@ -2077,10 +2113,16 @@ class ChatEngine:
                             final_text = live_reply
                         elif tool_result.get("status") == "success":
                             disc = int(tool_result.get("discount_vnd", 0))
-                            final_text = (
-                                f"Dạ đã áp dụng thành công voucher **{args.get('voucher_code')}** "
-                                f"(giảm {disc:,} VND) cho đơn đặt bàn **{args.get('booking_code')}** ạ!"
-                            )
+                            if self._is_english_message(user_message.lower()):
+                                final_text = (
+                                    f"Voucher **{args.get('voucher_code')}** ({disc:,} VND off) has been successfully applied "
+                                    f"to your booking **{args.get('booking_code')}**!"
+                                )
+                            else:
+                                final_text = (
+                                    f"Dạ đã áp dụng thành công voucher **{args.get('voucher_code')}** "
+                                    f"(giảm {disc:,} VND) cho đơn đặt bàn **{args.get('booking_code')}** ạ!"
+                                )
                         else:
                             final_text = tool_result.get("message") or (
                                 f"Dạ hiện không thể áp dụng voucher **{args.get('voucher_code')}** "
@@ -2442,6 +2484,39 @@ class ChatEngine:
                                 "Dạ hiện tại hệ thống chưa có thông tin chi tiết về các vị trí/tiện ích bàn cụ thể (như bàn gần cửa sổ, góc yên tĩnh, gần quầy bar, ánh sáng chụp ảnh hay bàn/ghế hỗ trợ trẻ em/người khuyết tật) tại Nhà hàng Phố Cổ ạ. "
                                 "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận và sắp xếp giúp bạn nhé!"
                             )
+                        elif unmatched_topic == "kids_menu":
+                            if self._is_english_message(msg_lower):
+                                final_text = (
+                                    "Sorry, our system currently does not have information about a kids menu at Pho Co Restaurant. "
+                                    "Please contact our hotline at **0979880454** for direct confirmation!"
+                                )
+                            else:
+                                final_text = (
+                                    "Dạ hiện tại hệ thống chưa có thông tin về thực đơn trẻ em (kids menu) tại Nhà hàng Phố Cổ ạ. "
+                                    "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên tư vấn giúp bạn nhé!"
+                                )
+                        elif unmatched_topic == "outside_food":
+                            if self._is_english_message(msg_lower):
+                                final_text = (
+                                    "Sorry, our system currently does not have information about bringing outside food or your own cake to Pho Co Restaurant. "
+                                    "Please contact our hotline at **0979880454** for direct confirmation!"
+                                )
+                            else:
+                                final_text = (
+                                    "Dạ hiện tại hệ thống chưa có thông tin về quy định mang bánh/đồ ăn từ ngoài vào Nhà hàng Phố Cổ ạ. "
+                                    "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận giúp bạn nhé!"
+                                )
+                        elif unmatched_topic == "smoking":
+                            if self._is_english_message(msg_lower):
+                                final_text = (
+                                    "Sorry, our system currently does not have information about a smoking area at Pho Co Restaurant. "
+                                    "Please contact our hotline at **0979880454** for direct confirmation!"
+                                )
+                            else:
+                                final_text = (
+                                    "Dạ hiện tại hệ thống chưa có thông tin về khu vực hút thuốc tại Nhà hàng Phố Cổ ạ. "
+                                    "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận giúp bạn nhé!"
+                                )
                         elif unmatched_topic == "large_group_table":
                             max_cap = self._get_max_single_table_capacity()
                             if self._is_english_message(msg_lower):
@@ -2492,12 +2567,24 @@ class ChatEngine:
                                 elif top_sim >= 0.72:
                                     final_text = f"Dạ quán xin thông tin tới bạn:\n{chunks[0]['chunk_text']}"
                                 else:
-                                    final_text = (
-                                        "Dạ hiện tại hệ thống chưa có thông tin cụ thể về câu hỏi này ạ. "
-                                        "Bạn vui lòng liên hệ hotline **0979880454** để nhân viên Nhà hàng Phố Cổ hỗ trợ trực tiếp nhé!"
-                                    )
+                                    if self._is_english_message(msg_lower):
+                                        final_text = (
+                                            "Sorry, our system currently does not have specific information about this question. "
+                                            "Please contact Pho Co Restaurant's hotline at **0979880454** for direct assistance!"
+                                        )
+                                    else:
+                                        final_text = (
+                                            "Dạ hiện tại hệ thống chưa có thông tin cụ thể về câu hỏi này ạ. "
+                                            "Bạn vui lòng liên hệ hotline **0979880454** để nhân viên Nhà hàng Phố Cổ hỗ trợ trực tiếp nhé!"
+                                        )
                             else:
-                                final_text = "Chào bạn, mình là trợ lý AI Phố Cổ. Mình có thể hỗ trợ bạn xem thực đơn, kiểm tra bàn trống, đặt bàn và lấy voucher ạ!"
+                                if self._is_english_message(msg_lower):
+                                    final_text = (
+                                        "Sorry, our system currently does not have specific information about this question. "
+                                        "Please contact Pho Co Restaurant's hotline at **0979880454** for direct assistance!"
+                                    )
+                                else:
+                                    final_text = "Chào bạn, mình là trợ lý AI Phố Cổ. Mình có thể hỗ trợ bạn xem thực đơn, kiểm tra bàn trống, đặt bàn và lấy voucher ạ!"
                     yield {"event": "text", "data": final_text}
                     break
 

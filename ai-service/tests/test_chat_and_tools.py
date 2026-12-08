@@ -1047,3 +1047,42 @@ def test_english_policy_fallbacks_private_room_pets_wifi():
     ev3 = list(engine.process_chat_stream(str(uuid.uuid4()), "is there free wifi"))
     t3 = "\n".join(e["data"] for e in ev3 if e["event"] == "text").lower()
     assert "phoco2026" in t3 and "wi-fi" in t3
+
+
+def test_any_table_quan_chon_ban_giup():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_any_table_phrase("quán chọn bàn giúp mình") is True
+    assert engine._is_any_table_phrase("nhà hàng chọn giúp 1 bàn") is True
+
+
+def test_english_between_price_range_menu_query():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision(
+        "show me dishes between 40000 and 60000",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "search_menu"
+    assert decision.get("budget_min") == 40000
+    assert decision["arguments"]["budget_max"] == 60000
+    assert decision.get("strict_over") is False
+    assert decision.get("strict_under") is False
+
+
+def test_english_reschedule_from_to_date_extraction():
+    engine = ChatEngine(force_mock_llm=True)
+    msg = "change my booking from Dec 21 to Dec 22"
+    assert engine._is_reschedule_booking_intent(msg.lower()) is True
+    slots = engine._extract_slots_from_message(msg)
+    assert slots.get("date") == "2026-12-22"
+
+
+def test_english_unmatched_policy_kids_menu_cake_smoking():
+    engine = ChatEngine(force_mock_llm=True)
+    for q in ["do you have a kids menu", "can I bring my own cake", "do you have a smoking area"]:
+        events = list(engine.process_chat_stream(str(uuid.uuid4()), q))
+        text = "\n".join(e["data"] for e in events if e["event"] == "text").lower()
+        assert "0979880454" in text
+        assert "sorry" in text
+        assert not any(e["event"] == "dish_card" for e in events)
