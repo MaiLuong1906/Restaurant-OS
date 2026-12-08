@@ -1347,3 +1347,55 @@ def test_direct_booking_with_dish_price_attaches_extra_menu_tool():
     assert d["name"] == "create_booking"
     assert d.get("extra_menu_tool") is not None
     assert d["extra_menu_tool"]["name"] == "search_menu"
+
+
+def test_on_what_date_did_i_book_lookup():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    list(engine.process_chat_stream(sid, "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được"))
+    ev = list(engine.process_chat_stream(sid, "on what date did I book"))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "21/12/2026" in txt and "booking details" in txt
+
+
+def test_english_hypothetical_party_size_does_not_override_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision(
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, what if we are 6 people",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d is not None
+    assert d["name"] == "create_booking"
+    assert d["arguments"]["party_size"] == 2
+    assert d.get("hypothetical_party_size") == 6
+
+
+def test_english_direct_booking_with_private_room_replies_english():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, do you have a private room",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "private room" in txt and "0979880454" in txt and "về phòng riêng" not in txt
+
+
+def test_direct_booking_with_cheapest_dish_attaches_superlative():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món nào rẻ nhất",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "món rẻ nhất" in txt and "vnd" in txt
+
+
+def test_direct_booking_with_pet_policy_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có cho mang thú cưng vào không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "thú cưng" in txt and "0979880454" in txt
