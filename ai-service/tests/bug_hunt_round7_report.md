@@ -52,3 +52,28 @@
 9. **AR2** — Sai: câu đa ý định `"đặt bàn 21/12 lúc 19:00 cho 2 người và hỏi giá phở bò"` chỉ kiểm tra bàn trống, bỏ sót hoàn toàn giá phở bò (`75.000 VND`) — Đúng: xử lý đồng thời cả kiểm tra bàn trống (`21/12 19:00`, 2 người) và trả đúng giá Phở Bò Đặc Biệt `75.000 VND`.
 10. **AR3** — Sai: sau khi đặt bàn, khách nhắn `"tôi đặt bàn rồi, giờ muốn xem thực đơn"` bị kẹt ở duplicate-guard (*"đặt thêm một bàn nữa"*) và không hiện thực đơn — Đúng: nhận diện ý định xem thực đơn và hiển thị đầy đủ thực đơn 5 món.
 11. **AS2** — Sai: sau khi đặt bàn, khách nhắn `"cho tôi mã QR"` thì AI trả câu chào mặc định, không giải thích quy trình mã QR — Đúng: không bịa/lộ `qr_code_token`, đồng thời giải thích rõ mã QR được đặt trực tiếp tại bàn khi khách đến quán.
+
+
+---
+
+## Kiểm chứng sau khi sửa 11 bug vòng 7
+
+- **`py_compile`**: PASS (`services/chat_engine.py`, `tests/eval_golden.py`, `tests/test_chat_and_tools.py`).
+- **Mock `pytest`**: **171 passed, 0 failed** (63 unit/integration + 108 golden cases).
+- **Live eval (`BACKEND_MODE=real`, 108 câu)**:
+  - Intent & Slots: **107/108 (99.1%)** — toàn bộ 11 case mới **Case 98–108 đều PASS** (Case 71 `"quán ở đâu"` tạm rơi về RAG fallback khi cả 5 key Groq cùng cooldown).
+  - Booking resolution: **40/40 (100.0%)** (34 baseline + 6 case mới AO1–AO5, AR2).
+  - Hallucination: **0** · Cleanup failures: **0** · **GATE PASSED**.
+- **Re-test trực tiếp 11 case từng FAIL qua widget live (`localhost:3001` → `ai-service:8000` → `backend:8080`)**:
+  - **AO1** (`đổi bàn sang Bàn 04`): **PASS** — hủy `Bàn 02` (`CANCELLED`), tạo đơn mới `Bàn 04` (`CONFIRMED`).
+  - **AO2** (`đổi sang 21/12 lúc 20:00 cho 4 người`): **PASS** — hủy đơn cũ (`19:00`, 2 khách), tạo đơn mới (`20:00`, 4 khách, `Bàn 01`, `CONFIRMED`).
+  - **AO3** (`đổi tên và SĐT thành Bình, 0907654321`): **PASS** — hủy đơn cũ bằng SĐT cũ `0901234567`, tạo đơn mới với `customer_name='Bình'`, `customer_phone='0907654321'`.
+  - **AO4** (`tôi muốn đặt bàn cho 10 người` sau khi đã đặt 2 người): **PASS** — không bị chặn trùng, cảnh báo rõ bàn đơn tối đa **6 chỗ**, đề xuất tách/ghép bàn hoặc gọi hotline `0979880454` và giữ an toàn đơn cũ 2 người (do BE `ReservationServiceImpl` chặn `guestCount > table.capacity`).
+  - **AO5** (`đổi sang bàn 6 chỗ`): **PASS** — hủy `Bàn 02` (`CANCELLED`), tạo đơn mới `Bàn 03` 6 chỗ (`CONFIRMED`).
+  - **AP2** (`hủy bàn 22/12` khi đơn trong phiên là `21/12`): **PASS** — đơn `21/12` vẫn `CONFIRMED`, báo rõ không có đơn `22/12` và hỏi mã đặt bàn.
+  - **AQ2** (`quán có cho mang thú cưng không`): **PASS** — nói rõ chưa có thông tin thú cưng + gợi ý hotline `0979880454`, không trả đoạn bãi đỗ xe.
+  - **AQ3** (`tôi có thể thanh toán bằng thẻ không`): **PASS** — nói rõ chưa có thông tin thanh toán thẻ + gợi ý hỏi nhân viên / hotline `0979880454`, không trả đoạn đặt cọc.
+  - **AR2** (`đặt bàn 21/12 lúc 19:00 cho 2 người và hỏi giá phở bò`): **PASS** — vừa báo 4 bàn trống `21/12 19:00` vừa trả đúng **Phở Bò Đặc Biệt (75,000 VND)** kèm `dish_card`.
+  - **AR3** (`tôi đặt bàn rồi, giờ muốn xem thực đơn`): **PASS** — hiện đầy đủ 5 món kèm `dish_card`, không dính duplicate-guard.
+  - **AS2** (`cho tôi mã QR`): **PASS** — giải thích mã QR đặt trực tiếp **tại bàn**, không bịa hay tiết lộ `qr_code_token`.
+- **Dọn DB sau test**: `SELECT COUNT(*) FROM table_reservations WHERE customer_phone IN ('0901234567', '0907654321')` = **0**.

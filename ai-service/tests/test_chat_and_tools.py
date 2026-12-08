@@ -595,3 +595,40 @@ def test_allergy_qualifier_not_counted_and_passed_as_note():
     assert decision["name"] == "create_booking"
     assert decision["arguments"]["party_size"] == 2
     assert "đậu phộng" in (decision["arguments"].get("note") or "").lower()
+
+
+def test_extract_name_and_phone_from_combined_change_message():
+    engine = ChatEngine(force_mock_llm=True)
+    msg = "đổi tên và SĐT thành Bình, 0907654321"
+    slots = engine._extract_slots_from_message(msg)
+    assert slots.get("name") == "Bình"
+    assert slots.get("phone") == "0907654321"
+
+
+def test_cancel_date_mismatch_does_not_cancel_session_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+        "last_booking_snapshot": {
+            "booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "table_id": "Bàn 02 (Tầng 1 - Sảnh Chính)",
+            "phone": "0901234567",
+        },
+        "last_booking_cancelled": False,
+        "date": "2026-12-21",
+        "time": "19:00",
+        "party_size": 2,
+        "name": "An",
+        "phone": "0901234567",
+    }
+
+    decision = engine._simulate_tool_decision("hủy bàn 22/12", session_id=sid, update_state=False)
+    assert decision is None
+    events = list(engine.process_chat_stream(sid, "hủy bàn 22/12"))
+    text = "\n".join(e["data"] for e in events if e["event"] == "text")
+    assert "mã đặt bàn" in text.lower()
+    assert engine._session_slots[sid]["last_booking_cancelled"] is False
