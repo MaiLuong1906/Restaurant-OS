@@ -104,23 +104,35 @@ class ChatEngine:
         return False
 
     def _extract_relative_time_shift_minutes(self, msg: str) -> Optional[int]:
-        """Trích xuất dịch chuyển giờ tương đối (vd 'lùi lại 1 tiếng' -> +60, 'đặt sớm hơn 1 tiếng' -> -60)."""
+        """Trích xuất dịch chuyển giờ tương đối (vd 'lùi lại 1 tiếng' -> +60, 'lùi lại 1 tiếng 30 phút' -> +90, 'đặt sớm hơn 1 tiếng' -> -60)."""
         later_match = re.search(
-            r'\b(?:lùi|lui|dời|doi|muộn\s*hơn|muon\s*hon|trễ\s*hơn|tre\s*hon)\s*(?:lại\s*|lai\s*|sau\s*|thêm\s*|them\s*)?(\d+)\s*(tiếng|tieng|giờ|gio|phút|phut)\b',
+            r'\b(?:lùi|lui|dời|doi|muộn\s*hơn|muon\s*hon|trễ\s*hơn|tre\s*hon)\s*(?:lại\s*|lai\s*|sau\s*|thêm\s*|them\s*)?(\d+)\s*(tiếng|tieng|giờ|gio|phút|phut)(?:\s*(rưỡi|ruoi|(\d+)\s*(?:phút|phut)))?\b',
             msg,
         )
         if later_match:
             val = int(later_match.group(1))
             unit = later_match.group(2)
-            return val * 60 if unit in ("tiếng", "tieng", "giờ", "gio") else val
+            total = val * 60 if unit in ("tiếng", "tieng", "giờ", "gio") else val
+            if unit in ("tiếng", "tieng", "giờ", "gio"):
+                if later_match.group(4):
+                    total += int(later_match.group(4))
+                elif later_match.group(3) in ("rưỡi", "ruoi"):
+                    total += 30
+            return total
         earlier_match = re.search(
-            r'\b(?:sớm\s*hơn|som\s*hon|đẩy\s*lên|day\s*len|lên\s*trước|len\s*truoc|trước\s*hơn|truoc\s*hon)\s*(\d+)\s*(tiếng|tieng|giờ|gio|phút|phut)\b',
+            r'\b(?:sớm\s*hơn|som\s*hon|đẩy\s*lên|day\s*len|lên\s*trước|len\s*truoc|trước\s*hơn|truoc\s*hon)\s*(\d+)\s*(tiếng|tieng|giờ|gio|phút|phut)(?:\s*(rưỡi|ruoi|(\d+)\s*(?:phút|phut)))?\b',
             msg,
         )
         if earlier_match:
             val = int(earlier_match.group(1))
             unit = earlier_match.group(2)
-            return -(val * 60 if unit in ("tiếng", "tieng", "giờ", "gio") else val)
+            total = val * 60 if unit in ("tiếng", "tieng", "giờ", "gio") else val
+            if unit in ("tiếng", "tieng", "giờ", "gio"):
+                if earlier_match.group(4):
+                    total += int(earlier_match.group(4))
+                elif earlier_match.group(3) in ("rưỡi", "ruoi"):
+                    total += 30
+            return -total
         return None
 
     def _shift_hhmm(self, base_time: str, delta_minutes: int) -> Optional[str]:
@@ -140,13 +152,24 @@ class ChatEngine:
             return True
         return bool(re.search(r'(?:và|va|rồi|roi|sau\s*đó|sau\s*do|,)\s*(?:đặt|dat)\s*(?:bàn|ban|lại|lai|mới|moi)', msg))
 
-    def _is_confirm_extra_booking_intent(self, msg: str) -> bool:
-        return any(kw in msg for kw in [
+    def _is_confirm_extra_booking_intent(self, msg: str, has_pending_extra: bool = False) -> bool:
+        if any(kw in msg for kw in [
             "đúng rồi, đặt thêm", "dung roi, dat them",
             "đặt thêm đi", "dat them di",
             "xác nhận đặt thêm", "xac nhan dat them",
             "ok đặt thêm", "vâng đặt thêm", "ừ đặt thêm", "có, đặt thêm", "co, dat them",
-        ])
+        ]):
+            return True
+        if has_pending_extra:
+            cleaned = re.sub(r'[.,!?…]+$', '', msg.strip()).strip()
+            if cleaned in {
+                "đúng rồi", "dung roi", "đúng", "dung", "đúng ạ", "dung a",
+                "vâng", "vang", "dạ vâng", "da vang", "dạ đúng", "da dung", "dạ đúng rồi", "da dung roi",
+                "ok", "ok ạ", "oke", "okay", "có", "co", "ừ", "u", "uh",
+                "xác nhận", "xac nhan", "đồng ý", "dong y", "yes", "chắc chắn", "chac chan",
+            }:
+                return True
+        return False
 
     def _is_availability_check_intent(self, msg: str) -> bool:
         return any(kw in msg for kw in [
@@ -180,6 +203,9 @@ class ChatEngine:
         if any(kw in msg for kw in ["mang về", "mang ve", "mua về", "mua ve", "takeaway", "take away", "giao hàng", "giao hang", "ship", "delivery"]):
             if not any(kw in chunk_blob for kw in ["mang về", "giao hàng", "takeaway", "delivery"]):
                 return "takeaway"
+        if any(kw in msg for kw in ["ngoài trời", "ngoai troi", "outdoor", "sân thượng", "san thuong", "rooftop", "ban công", "ban cong", "vỉa hè", "via he"]):
+            if not any(kw in chunk_blob for kw in ["ngoài trời", "ngoai troi", "outdoor", "sân thượng", "rooftop"]):
+                return "outdoor_seating"
         return None
 
     def _get_max_single_table_capacity(self) -> int:
@@ -681,9 +707,10 @@ class ChatEngine:
                     merged_slots["time"] = shifted
                     is_time_shift = True
 
-        # AU2: Xác nhận đặt thêm bàn thứ 2 đã lưu ở lượt trước
-        if prior_slots.get("pending_extra_booking") and self._is_confirm_extra_booking_intent(msg):
+        # AU2 / BM5: Xác nhận đặt thêm bàn thứ 2 đã lưu ở lượt trước
+        if prior_slots.get("pending_extra_booking") and self._is_confirm_extra_booking_intent(msg, has_pending_extra=True):
             pending_extra = dict(prior_slots["pending_extra_booking"])
+            prev_tid = str((prior_slots.get("last_booking_snapshot") or {}).get("table_id") or prior_slots.get("table_id") or "")
             chosen_tid = ""
             try:
                 avail_extra = self.tool_executor.adapter.check_table_availability(
@@ -691,7 +718,9 @@ class ChatEngine:
                 )
                 extra_tables = avail_extra.get("available_tables", [])
                 if extra_tables:
-                    chosen_tid = str(extra_tables[0].get("table_id") or "")
+                    non_dup = [t for t in extra_tables if str(t.get("table_id") or "") != prev_tid]
+                    picked = non_dup[0] if non_dup else extra_tables[0]
+                    chosen_tid = str(picked.get("table_id") or "")
             except Exception:
                 pass
             if session_id and update_state:
@@ -849,15 +878,25 @@ class ChatEngine:
             phone = phone_match.group(0) if phone_match else merged_slots.get("phone")
             req_code = self._extract_voucher_code(message)
             explicit_code = self._extract_booking_code_from_message(message)
+            is_voucher_info_query = any(kw in msg for kw in [
+                "dùng được cho đơn bao nhiêu", "dung duoc cho don bao nhieu",
+                "đơn bao nhiêu", "don bao nhieu",
+                "đơn tối thiểu", "don toi thieu", "tối thiểu", "toi thieu",
+                "điều kiện", "dieu kien", "giảm bao nhiêu", "giam bao nhieu",
+                "hạn sử dụng", "han su dung", "hết hạn", "het han",
+            ])
             has_apply_booking_ctx = bool(
-                explicit_code
-                or any(kw in msg for kw in [
-                    "booking vừa tạo", "vừa tạo", "vừa đặt", "đơn vừa đặt",
-                    "bàn vừa đặt", "cho booking", "vào booking", "cho đơn", "vào đơn",
-                    "bàn tôi đặt", "ban toi dat", "bàn đã đặt", "ban da dat",
-                    "đơn đã đặt", "don da dat", "đơn hôm qua", "bàn hôm qua", "booking hôm qua",
-                ])
-                or re.search(r'\b(?:cho|vào|vao)\s+(?:bàn|ban|đơn|don|booking)\b', msg)
+                not is_voucher_info_query
+                and (
+                    explicit_code
+                    or any(kw in msg for kw in [
+                        "booking vừa tạo", "vừa tạo", "vừa đặt", "đơn vừa đặt",
+                        "bàn vừa đặt", "cho booking", "vào booking", "cho đơn", "vào đơn",
+                        "bàn tôi đặt", "ban toi dat", "bàn đã đặt", "ban da dat",
+                        "đơn đã đặt", "don da dat", "đơn hôm qua", "bàn hôm qua", "booking hôm qua",
+                    ])
+                    or re.search(r'\b(?:cho|vào|vao)\s+(?:bàn|ban|đơn|don|booking)\b', msg)
+                )
             )
             target_booking_code = explicit_code or merged_slots.get("last_booking_code")
             if req_code and has_apply_booking_ctx:
@@ -894,16 +933,29 @@ class ChatEngine:
         is_explicit_menu_browse = self._is_explicit_menu_browse_intent(msg)
         if ((is_explicit_menu_browse and not has_full_new_booking_in_msg) or (is_menu_query and not has_booking_keyword and "table_id" not in current_slots)):
             budget = None
+            budget_min = None
             strict_under = bool(re.search(r'\b(?:dưới|duoi|<)\b', msg))
-            budget_k_match = re.search(r'(\d+)\s*k\b', msg)
-            budget_vnd_match = re.search(
-                r'(?:dưới|duoi|tối\s*đa|toi\s*da|tầm|tam|khoảng|khoang|<)\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b',
+            strict_over = bool(re.search(r'\b(?:trên|tren|>)\b', msg))
+            min_k_match = re.search(r'(?:trên|tren|từ|tu|tối\s*thiểu|toi\s*thieu|>)\s*(\d+)\s*k\b', msg)
+            min_vnd_match = re.search(
+                r'(?:trên|tren|từ|tu|tối\s*thiểu|toi\s*thieu|>)\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b',
                 msg,
             )
-            if budget_k_match:
-                budget = int(budget_k_match.group(1)) * 1000
-            elif budget_vnd_match:
-                budget = int(re.sub(r'[.,]', '', budget_vnd_match.group(1)))
+            if min_k_match:
+                budget_min = int(min_k_match.group(1)) * 1000
+            elif min_vnd_match:
+                budget_min = int(re.sub(r'[.,]', '', min_vnd_match.group(1)))
+
+            if budget_min is None:
+                budget_k_match = re.search(r'(\d+)\s*k\b', msg)
+                budget_vnd_match = re.search(
+                    r'(?:dưới|duoi|tối\s*đa|toi\s*da|tầm|tam|khoảng|khoang|<)\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b',
+                    msg,
+                )
+                if budget_k_match:
+                    budget = int(budget_k_match.group(1)) * 1000
+                elif budget_vnd_match:
+                    budget = int(re.sub(r'[.,]', '', budget_vnd_match.group(1)))
 
             is_allergy_exclusion = any(kw in msg for kw in [
                 "dị ứng", "di ung", "không có", "khong co", "không chứa", "khong chua",
@@ -944,6 +996,8 @@ class ChatEngine:
                     "budget_max": budget
                 },
                 "strict_under": strict_under,
+                "budget_min": budget_min,
+                "strict_over": strict_over,
                 "include_ingredient": include_ingredient,
             }
 
@@ -1645,6 +1699,13 @@ class ChatEngine:
                             else:
                                 dishes = [d for d in dishes if int(d.get("price", 0)) <= b_max]
                             executed_tools[-1]["result"]["dishes"] = dishes
+                        if tool_call.get("budget_min"):
+                            b_min = int(tool_call["budget_min"])
+                            if tool_call.get("strict_over"):
+                                dishes = [d for d in dishes if int(d.get("price", 0)) > b_min]
+                            else:
+                                dishes = [d for d in dishes if int(d.get("price", 0)) >= b_min]
+                            executed_tools[-1]["result"]["dishes"] = dishes
 
                         msg_l = user_message.lower()
                         is_nutrition_query = any(kw in msg_l for kw in [
@@ -1704,6 +1765,9 @@ class ChatEngine:
                             if args.get("budget_max") and not dishes:
                                 b_fmt = f"{int(args['budget_max']):,}".replace(",", ".")
                                 final_text = f"Dạ hiện tại quán không có món nào dưới {b_fmt} VND ạ."
+                            elif tool_call.get("budget_min") and not dishes:
+                                b_fmt = f"{int(tool_call['budget_min']):,}".replace(",", ".")
+                                final_text = f"Dạ hiện tại quán không có món nào trên {b_fmt} VND ạ."
                             elif prev_user_msgs and ("tương tự" in user_message.lower() or "tuong tu" in user_message.lower()):
                                 final_text = (
                                     f"Dạ tiếp nối câu hỏi trước của bạn ('{prev_user_msgs[-1]}'), "
@@ -2039,6 +2103,11 @@ class ChatEngine:
                         elif unmatched_topic == "takeaway":
                             final_text = (
                                 "Dạ hiện tại hệ thống chưa có thông tin về dịch vụ bán mang về / giao hàng tại Nhà hàng Phố Cổ ạ. "
+                                "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận giúp bạn nhé!"
+                            )
+                        elif unmatched_topic == "outdoor_seating":
+                            final_text = (
+                                "Dạ hiện tại hệ thống chưa có thông tin về khu vực chỗ ngồi ngoài trời tại Nhà hàng Phố Cổ ạ. "
                                 "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận giúp bạn nhé!"
                             )
                         else:

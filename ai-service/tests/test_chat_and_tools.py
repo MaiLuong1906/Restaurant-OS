@@ -752,3 +752,26 @@ def test_ingredient_inclusion_vs_allergy_exclusion():
     assert exc["name"] == "search_menu"
     assert exc["arguments"]["diet_preference"] == "đậu phộng"
     assert exc.get("include_ingredient") is None
+
+
+def test_relative_time_shift_hours_and_minutes():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._extract_relative_time_shift_minutes("lùi lại 1 tiếng 30 phút") == 90
+    assert engine._shift_hhmm("19:00", 90) == "20:30"
+    assert engine._extract_relative_time_shift_minutes("lùi lại 1 tiếng rưỡi") == 90
+    assert engine._extract_relative_time_shift_minutes("đặt sớm hơn 1 tiếng 30 phút") == -90
+    assert engine._shift_hhmm("19:00", -90) == "17:30"
+
+
+def test_voucher_info_query_calls_get_voucher():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    decision = engine._simulate_tool_decision("voucher PHOCO10 dùng được cho đơn bao nhiêu", session_id=sid, update_state=False)
+    assert decision is not None
+    assert decision["name"] == "get_voucher"
+
+
+def test_confirm_extra_booking_short_affirmative():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_confirm_extra_booking_intent("đúng rồi", has_pending_extra=True) is True
+    assert engine._is_confirm_extra_booking_intent("đúng rồi", has_pending_extra=False) is False
