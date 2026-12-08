@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -94,13 +95,18 @@ public class AdminPromotionController {
 
     @PostMapping("/{id}/apply")
     @PreAuthorize("hasAuthority('POS:SETTLEMENT:EXECUTE')")
-    @Operation(summary = "Áp dụng và trừ ngân sách khuyến mãi nguyên tử (PESSIMISTIC_WRITE) khi chốt đơn POS")
+    @Operation(summary = "Áp dụng và trừ ngân sách khuyến mãi nguyên tử (PESSIMISTIC_WRITE + Idempotency) khi chốt đơn POS")
     public ResponseEntity<ApiResponse<AdminPromotionDtos.EvaluatePromotionResponse>> applyPromotion(
             @PathVariable UUID id,
+            @RequestHeader(value = "X-Idempotency-Key", required = false) String headerIdempotencyKey,
             @Valid @RequestBody AdminPromotionDtos.EvaluatePromotionRequest request
     ) {
+        String key = (headerIdempotencyKey != null && !headerIdempotencyKey.isBlank())
+                ? headerIdempotencyKey.trim()
+                : request.idempotencyKey();
         return ResponseEntity.ok(ApiResponse.success(
-                promotionService.consumePromotion(id, request.orderSubtotalVnd(), request.categories()),
+                promotionService.consumePromotion(
+                        id, request.orderSubtotalVnd(), request.categories(), request.orderId(), key),
                 "Áp dụng và ghi nhận ngân sách khuyến mãi thành công"));
     }
 }

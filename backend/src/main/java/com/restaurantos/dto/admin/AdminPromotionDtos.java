@@ -63,10 +63,16 @@ public final class AdminPromotionDtos {
 
     public record EvaluatePromotionRequest(
             @NotNull @Min(0) Long orderSubtotalVnd,
-            List<String> categories
+            List<String> categories,
+            UUID orderId,
+            String idempotencyKey
     ) {
         public EvaluatePromotionRequest(Long orderSubtotalVnd) {
-            this(orderSubtotalVnd, List.of());
+            this(orderSubtotalVnd, List.of(), null, null);
+        }
+
+        public EvaluatePromotionRequest(Long orderSubtotalVnd, List<String> categories) {
+            this(orderSubtotalVnd, categories, null, null);
         }
     }
 

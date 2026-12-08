@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restaurantos.dto.admin.AdminPromotionDtos;
 import com.restaurantos.entity.PromotionEntity;
+import com.restaurantos.entity.PromotionRedemptionEntity;
+import com.restaurantos.repository.PromotionRedemptionRepository;
 import com.restaurantos.repository.PromotionRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -36,6 +38,7 @@ public class AdminPromotionService {
     private static final Set<String> VALID_DAYS = Set.of("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN");
 
     private final PromotionRepository promotionRepository;
+    private final PromotionRedemptionRepository redemptionRepository;
     private final ObjectMapper objectMapper;
 
     @Transactional(readOnly = true)
@@ -177,14 +180,45 @@ public class AdminPromotionService {
     }
 
     /**
-     * Áp dụng và ghi nhận trừ ngân sách khuyến mãi nguyên tử (PESSIMISTIC_WRITE) khi chốt đơn POS.
+     * Áp dụng và ghi nhận trừ ngân sách khuyến mãi nguyên tử (PESSIMISTIC_WRITE + Idempotency) khi chốt đơn POS.
+     * Bắt buộc idempotencyKey và kiểm tra trùng (promotionId, orderId) để chặn gọi lặp làm cạn ngân sách.
      */
     @Transactional
     public AdminPromotionDtos.EvaluatePromotionResponse consumePromotion(
             UUID promotionId,
             long orderSubtotalVnd,
-            List<String> orderCategories
+            List<String> orderCategories,
+            UUID orderId,
+            String idempotencyKey
     ) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Bắt buộc truyền X-Idempotency-Key khi áp dụng khuyến mãi để tránh trừ trùng ngân sách.");
+        }
+        String normalizedKey = idempotencyKey.trim();
+
+        // 1. Idempotency replay -> trả đúng kết quả đã áp dụng, tuyệt đối không trừ thêm ngân sách
+        var existingByKey = redemptionRepository.findByIdempotencyKey(normalizedKey);
+        if (existingByKey.isPresent()) {
+            PromotionRedemptionEntity r = existingByKey.get();
+            PromotionEntity p = promotionRepository.findById(r.getPromotionId()).orElse(null);
+            return new AdminPromotionDtos.EvaluatePromotionResponse(
+                    true,
+                    r.getPromotionId(),
+                    p != null ? p.getCode() : null,
+                    p != null ? p.getName() : null,
+                    r.getDiscountAmountVnd(),
+                    r.getFinalSubtotalVnd());
+        }
+
+        // 2. Chống áp dụng cùng khuyến mãi 2 lần cho cùng 1 đơn hàng
+        if (orderId != null && redemptionRepository.findByPromotionIdAndOrderId(promotionId, orderId).isPresent()) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Khuyến mãi này đã được áp dụng cho đơn hàng " + orderId + " trước đó.");
+        }
+
         PromotionEntity promo = promotionRepository.findByIdForUpdate(promotionId)
                 .or(() -> promotionRepository.findById(promotionId))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy chương trình khuyến mãi."));
@@ -203,9 +237,25 @@ public class AdminPromotionService {
         promo.setUpdatedAt(nowZoned.toInstant());
         promotionRepository.save(promo);
 
+        long finalSubtotal = Math.max(0L, orderSubtotalVnd - discount);
+        try {
+            redemptionRepository.save(PromotionRedemptionEntity.builder()
+                    .id(UUID.randomUUID())
+                    .promotionId(promo.getId())
+                    .orderId(orderId)
+                    .discountAmountVnd(discount)
+                    .finalSubtotalVnd(finalSubtotal)
+                    .idempotencyKey(normalizedKey)
+                    .createdAt(nowZoned.toInstant())
+                    .build());
+        } catch (DataIntegrityViolationException ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Khóa chống trùng lặp hoặc khuyến mãi cho đơn hàng này đã được xử lý đồng thời.");
+        }
+
         return new AdminPromotionDtos.EvaluatePromotionResponse(
-                true, promo.getId(), promo.getCode(), promo.getName(),
-                discount, Math.max(0L, orderSubtotalVnd - discount));
+                true, promo.getId(), promo.getCode(), promo.getName(), discount, finalSubtotal);
     }
 
     /**

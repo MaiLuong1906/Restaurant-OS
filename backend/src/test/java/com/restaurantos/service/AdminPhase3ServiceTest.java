@@ -10,6 +10,7 @@ import com.restaurantos.entity.InventoryItemEntity;
 import com.restaurantos.entity.OrderItemEntity;
 import com.restaurantos.entity.PayslipEntity;
 import com.restaurantos.entity.PromotionEntity;
+import com.restaurantos.entity.PromotionRedemptionEntity;
 import com.restaurantos.repository.BillRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
@@ -19,6 +20,7 @@ import com.restaurantos.repository.OperatingExpenseRepository;
 import com.restaurantos.repository.OrderItemRepository;
 import com.restaurantos.repository.OrderRepository;
 import com.restaurantos.repository.PayslipRepository;
+import com.restaurantos.repository.PromotionRedemptionRepository;
 import com.restaurantos.repository.PromotionRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -45,6 +47,7 @@ import static org.mockito.Mockito.when;
 class AdminPhase3ServiceTest {
 
     @Mock private PromotionRepository promotionRepository;
+    @Mock private PromotionRedemptionRepository redemptionRepository;
     @Mock private BillRepository billRepository;
     @Mock private OrderRepository orderRepository;
     @Mock private OrderItemRepository orderItemRepository;
@@ -63,7 +66,7 @@ class AdminPhase3ServiceTest {
     }
 
     private AdminPromotionService newPromoService() {
-        return new AdminPromotionService(promotionRepository, new ObjectMapper());
+        return new AdminPromotionService(promotionRepository, redemptionRepository, new ObjectMapper());
     }
 
     @Test
@@ -86,15 +89,40 @@ class AdminPhase3ServiceTest {
         assertThat(res.discountAmountVnd()).isEqualTo(150_000L);
         assertThat(res.finalSubtotalVnd()).isEqualTo(850_000L);
 
+        // Missing idempotencyKey -> 400 Bad Request
+        assertThatThrownBy(() -> service.consumePromotion(promoId, 1_000_000L, List.of(), null, " "))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+
         // Consume atomically increments budgetUsedVnd to 1,000,000
+        UUID orderId = UUID.randomUUID();
+        when(redemptionRepository.findByIdempotencyKey("idem-promo-1")).thenReturn(Optional.empty());
+        when(redemptionRepository.findByPromotionIdAndOrderId(promoId, orderId)).thenReturn(Optional.empty());
         when(promotionRepository.findByIdForUpdate(promoId)).thenReturn(Optional.of(promo));
         when(promotionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        AdminPromotionDtos.EvaluatePromotionResponse consumed = service.consumePromotion(promoId, 1_000_000L, List.of());
+        when(redemptionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        AdminPromotionDtos.EvaluatePromotionResponse consumed = service.consumePromotion(
+                promoId, 1_000_000L, List.of(), orderId, "idem-promo-1");
         assertThat(consumed.discountAmountVnd()).isEqualTo(150_000L);
         assertThat(promo.getBudgetUsedVnd()).isEqualTo(1_000_000L);
 
-        // Next consume throws 409 because budget is exhausted
-        assertThatThrownBy(() -> service.consumePromotion(promoId, 1_000_000L, List.of()))
+        // Idempotent replay with same key returns cached discount without deducting budget again
+        when(redemptionRepository.findByIdempotencyKey("idem-promo-1")).thenReturn(Optional.of(
+                PromotionRedemptionEntity.builder()
+                        .id(UUID.randomUUID()).promotionId(promoId).orderId(orderId)
+                        .discountAmountVnd(150_000L).finalSubtotalVnd(850_000L)
+                        .idempotencyKey("idem-promo-1").createdAt(Instant.now()).build()));
+        when(promotionRepository.findById(promoId)).thenReturn(Optional.of(promo));
+        AdminPromotionDtos.EvaluatePromotionResponse replayed = service.consumePromotion(
+                promoId, 1_000_000L, List.of(), orderId, "idem-promo-1");
+        assertThat(replayed.discountAmountVnd()).isEqualTo(150_000L);
+        assertThat(promo.getBudgetUsedVnd()).isEqualTo(1_000_000L);
+
+        // Next consume with a new key throws 409 because budget is exhausted
+        when(redemptionRepository.findByIdempotencyKey("idem-promo-2")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.consumePromotion(promoId, 1_000_000L, List.of(), null, "idem-promo-2"))
                 .isInstanceOf(ResponseStatusException.class)
                 .extracting(e -> ((ResponseStatusException) e).getStatusCode())
                 .isEqualTo(HttpStatus.CONFLICT);

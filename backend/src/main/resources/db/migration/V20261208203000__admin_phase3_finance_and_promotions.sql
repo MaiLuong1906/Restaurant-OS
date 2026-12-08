@@ -49,3 +49,18 @@ CREATE TABLE IF NOT EXISTS promotions (
 
 CREATE INDEX IF NOT EXISTS idx_promotions_active
     ON promotions(is_active, campaign_type);
+
+-- 3. Bảng Lịch sử áp dụng khuyến mãi (chống gọi lặp đốt ngân sách budget_used_vnd)
+CREATE TABLE IF NOT EXISTS promotion_redemptions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    promotion_id UUID NOT NULL REFERENCES promotions(id) ON DELETE CASCADE,
+    order_id UUID REFERENCES orders(id) ON DELETE SET NULL,
+    discount_amount_vnd BIGINT NOT NULL CHECK (discount_amount_vnd >= 0),
+    final_subtotal_vnd BIGINT NOT NULL CHECK (final_subtotal_vnd >= 0),
+    idempotency_key VARCHAR(100) NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_promotion_redemptions_promo_order
+    ON promotion_redemptions(promotion_id, order_id)
+    WHERE order_id IS NOT NULL;
