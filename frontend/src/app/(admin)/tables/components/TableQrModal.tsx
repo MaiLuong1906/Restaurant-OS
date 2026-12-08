@@ -1,7 +1,8 @@
 'use client';
 
 import * as React from 'react';
-import { QrCode, Copy, Check, Printer, RefreshCw, ExternalLink, X } from 'lucide-react';
+import QRCode from 'qrcode';
+import { QrCode, Copy, Check, Printer, RefreshCw, ExternalLink, X, Loader2 } from 'lucide-react';
 import type { AdminTableDto } from '@/services/adminFloorPlanService';
 import { buildCustomerQrUrl } from '../tables-helpers';
 
@@ -21,15 +22,48 @@ export function TableQrModal({
   onRegenerateQr,
 }: TableQrModalProps) {
   const [copied, setCopied] = React.useState(false);
-
-  if (!table) return null;
+  const [qrDataUrl, setQrDataUrl] = React.useState<string | null>(null);
+  const [qrError, setQrError] = React.useState<string | null>(null);
 
   const origin =
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
-  const qrUrl = buildCustomerQrUrl(origin, table.id, table.qrCodeToken);
-  const qrImageSrc = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=12&data=${encodeURIComponent(
-    qrUrl
-  )}`;
+  const qrUrl = table ? buildCustomerQrUrl(origin, table.id, table.qrCodeToken) : '';
+
+  React.useEffect(() => {
+    if (!table || !qrUrl) {
+      setQrDataUrl(null);
+      setQrError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setQrError(null);
+
+    QRCode.toDataURL(qrUrl, {
+      width: 240,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#1C1917',
+        light: '#FFFFFF',
+      },
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setQrDataUrl(null);
+          setQrError('Không thể tạo ảnh mã QR cục bộ.');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [table, qrUrl]);
+
+  if (!table) return null;
 
   const handleCopy = async () => {
     try {
@@ -42,6 +76,7 @@ export function TableQrModal({
   };
 
   const handlePrint = () => {
+    if (!qrDataUrl) return;
     const win = window.open('', '_blank', 'width=420,height=560');
     if (!win) return;
     win.document.write(`
@@ -56,15 +91,13 @@ export function TableQrModal({
             h1 { margin: 0 0 4px; font-size: 24px; }
             p { margin: 0 0 16px; color: #57534e; font-size: 13px; }
             img { width: 220px; height: 220px; border: 1px solid #e7e5e4; border-radius: 12px; }
-            .token { margin-top: 12px; font-family: monospace; font-size: 12px; color: #78716c; }
           </style>
         </head>
         <body>
           <div class="card">
             <h1>${table.tableNumber}</h1>
             <p>${table.zoneName ?? 'Khu vực chung'} · ${table.capacity} chỗ · Quét QR để gọi món</p>
-            <img src="${qrImageSrc}" alt="QR ${table.tableNumber}" />
-            <div class="token">${table.qrCodeToken ?? ''}</div>
+            <img src="${qrDataUrl}" alt="QR ${table.tableNumber}" />
           </div>
           <script>window.onload = () => { window.print(); };</script>
         </body>
@@ -103,20 +136,26 @@ export function TableQrModal({
           </button>
         </div>
 
-        <div className="flex flex-col items-center gap-3 py-2">
-          <div className="p-3 bg-white border-2 border-stone-200 rounded-xl shadow-2xs">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={qrImageSrc}
-              alt={`QR code cho ${table.tableNumber}`}
-              width={216}
-              height={216}
-              className="rounded-lg"
-            />
+        <div className="flex flex-col items-center gap-2 py-2">
+          <div className="p-3 bg-white border-2 border-stone-200 rounded-xl shadow-2xs w-[244px] h-[244px] flex items-center justify-center">
+            {qrError ? (
+              <span className="text-xs text-rose-700 text-center px-3">{qrError}</span>
+            ) : !qrDataUrl ? (
+              <Loader2 className="w-6 h-6 animate-spin text-ops-brand" />
+            ) : (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={qrDataUrl}
+                alt={`QR code cho ${table.tableNumber}`}
+                width={216}
+                height={216}
+                className="rounded-lg"
+              />
+            )}
           </div>
-          <span className="font-mono text-xs px-2.5 py-1 rounded bg-stone-100 border border-stone-200 text-stone-700 font-bold">
-            Token: {table.qrCodeToken ?? 'N/A'}
-          </span>
+          <p className="text-[11px] text-stone-500 text-center">
+            Mã QR được tạo trực tiếp trên trình duyệt — không gửi mã bảo mật ra máy chủ ngoài.
+          </p>
         </div>
 
         <div className="space-y-1.5">
@@ -143,8 +182,9 @@ export function TableQrModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={!qrDataUrl}
               onClick={handlePrint}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white text-xs font-bold rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-ops-brand hover:bg-ops-brand-dark disabled:opacity-50 text-white text-xs font-bold rounded-lg cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>In Phiếu QR</span>

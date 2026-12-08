@@ -36,6 +36,7 @@ interface TableDetailDrawerProps {
   nowMs: number;
   canManageLayout: boolean;
   canUpdateState: boolean;
+  canMergeSplit: boolean;
   onClose: () => void;
   onUpdateStatus: (tableId: string, status: BackendTableStatus) => Promise<void>;
   onOpenQr: (table: AdminTableDto) => void;
@@ -61,6 +62,7 @@ export function TableDetailDrawer({
   nowMs,
   canManageLayout,
   canUpdateState,
+  canMergeSplit,
   onClose,
   onUpdateStatus,
   onOpenQr,
@@ -155,7 +157,7 @@ export function TableDetailDrawer({
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white border border-stone-200 font-mono text-[11px] font-bold text-stone-800"
                   >
                     <span>{m.tableNumber}</span>
-                    {canUpdateState && (
+                    {canMergeSplit && (
                       <button
                         type="button"
                         disabled={isSubmitting}
@@ -238,7 +240,7 @@ export function TableDetailDrawer({
                         <span className="font-mono font-bold text-stone-800">
                           {formatVND(group.subtotal)}
                         </span>
-                        {!group.isMaster && canUpdateState && (
+                        {!group.isMaster && canMergeSplit && (
                           <button
                             type="button"
                             disabled={isSubmitting}
@@ -323,16 +325,18 @@ export function TableDetailDrawer({
         {/* Footer Actions */}
         <div className="p-4 border-t border-ops-border bg-white space-y-2">
           <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => onOpenQr(table)}
-              className="py-2.5 px-3 bg-ops-bg border border-ops-border hover:bg-stone-200 text-ops-ink text-xs font-mono uppercase rounded-lg font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <QrCode className="w-4 h-4 text-ops-brand" />
-              <span>Mã QR Bàn</span>
-            </button>
+            {(canManageLayout || Boolean(table.qrCodeToken)) && (
+              <button
+                type="button"
+                onClick={() => onOpenQr(table)}
+                className="py-2.5 px-3 bg-ops-bg border border-ops-border hover:bg-stone-200 text-ops-ink text-xs font-mono uppercase rounded-lg font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <QrCode className="w-4 h-4 text-ops-brand" />
+                <span>Mã QR Bàn</span>
+              </button>
+            )}
 
-            {canUpdateState && (
+            {canMergeSplit && (
               <button
                 type="button"
                 onClick={() => onOpenMerge(table.id)}

@@ -29,6 +29,7 @@ import {
 } from '@/services/adminFloorPlanService';
 import { ApiError } from '@/lib/api-client';
 import { createStaffStompClient } from '@/lib/stomp';
+import { generateIdempotencyKey } from '@/lib/utils';
 import { useAuthStore } from '@/stores/useAuthStore';
 import {
   TABLE_STATUS_META,
@@ -63,6 +64,7 @@ export default function AdminTablesPage() {
   const accessToken = useAuthStore((s) => s.staffToken);
   const canManageLayout = useAuthStore((s) => s.hasPermission('TABLE:FLOOR_LAYOUT:UPDATE'));
   const canUpdateState = useAuthStore((s) => s.hasPermission('TABLE:STATE:UPDATE'));
+  const canMergeSplit = useAuthStore((s) => s.hasPermission('POS:BILL_SPLIT_MERGE:EXECUTE'));
 
   const [zones, setZones] = React.useState<AdminZoneDto[]>([]);
   const [tables, setTables] = React.useState<AdminTableDto[]>([]);
@@ -108,10 +110,23 @@ export default function AdminTablesPage() {
     notes: '',
   });
 
-  // Toast
+  // Toast & Stable Idempotency Keys (giữ nguyên key qua các lần retry cùng thao tác)
   const [toast, setToast] = React.useState<{ msg: string; tone: 'info' | 'error' } | null>(null);
   const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const syncDebounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingOpKeysRef = React.useRef<Map<string, string>>(new Map());
+
+  const getOrCreateStableKey = React.useCallback((signature: string): string => {
+    const existing = pendingOpKeysRef.current.get(signature);
+    if (existing) return existing;
+    const created = generateIdempotencyKey();
+    pendingOpKeysRef.current.set(signature, created);
+    return created;
+  }, []);
+
+  const clearStableKey = React.useCallback((signature: string) => {
+    pendingOpKeysRef.current.delete(signature);
+  }, []);
 
   const showToast = React.useCallback((msg: string, tone: 'info' | 'error' = 'info') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -386,9 +401,12 @@ export default function AdminTablesPage() {
       showToast('Vui lòng chọn 2 bàn khác nhau để gộp', 'error');
       return;
     }
+    const opSignature = `MERGE:${mergeSourceId}->${mergeTargetId}`;
+    const idempotencyKey = getOrCreateStableKey(opSignature);
     setIsSubmitting(true);
     try {
-      await adminFloorPlanService.mergeTables([mergeSourceId], mergeTargetId);
+      await adminFloorPlanService.mergeTables([mergeSourceId], mergeTargetId, idempotencyKey);
+      clearStableKey(opSignature);
       setMergeModalOpen(false);
       await syncFloorPlan(true);
       showToast('Đã gộp bàn thành công và đồng bộ tới POS!');
@@ -400,9 +418,12 @@ export default function AdminTablesPage() {
   };
 
   const handleSplitMember = async (masterTableId: string, memberTableId: string) => {
+    const opSignature = `SPLIT:${masterTableId}:${memberTableId}`;
+    const idempotencyKey = getOrCreateStableKey(opSignature);
     setIsSubmitting(true);
     try {
-      await adminFloorPlanService.splitMergedTables(masterTableId, [memberTableId]);
+      await adminFloorPlanService.splitMergedTables(masterTableId, [memberTableId], idempotencyKey);
+      clearStableKey(opSignature);
       await syncFloorPlan(true);
       showToast('Đã tách bàn khỏi nhóm gộp thành công');
     } catch (err) {
@@ -425,16 +446,22 @@ export default function AdminTablesPage() {
       return;
     }
 
+    const opSignature = `BOOKING:${newBooking.tableId}:${newBooking.customerPhone.trim()}:${newBooking.date}:${newBooking.time}`;
+    const idempotencyKey = getOrCreateStableKey(opSignature);
     setIsSubmitting(true);
     try {
-      await adminFloorPlanService.createReservation({
-        customerName: newBooking.customerName.trim(),
-        customerPhone: newBooking.customerPhone.trim(),
-        guestCount: Number(newBooking.guestCount) || 2,
-        reservationTime: reservationDate.toISOString(),
-        tableId: newBooking.tableId,
-        notes: newBooking.notes.trim() || undefined,
-      });
+      await adminFloorPlanService.createReservation(
+        {
+          customerName: newBooking.customerName.trim(),
+          customerPhone: newBooking.customerPhone.trim(),
+          guestCount: Number(newBooking.guestCount) || 2,
+          reservationTime: reservationDate.toISOString(),
+          tableId: newBooking.tableId,
+          notes: newBooking.notes.trim() || undefined,
+        },
+        idempotencyKey
+      );
+      clearStableKey(opSignature);
       setBookingModalOpen(false);
       setNewBooking((prev) => ({
         ...prev,
@@ -514,7 +541,7 @@ export default function AdminTablesPage() {
               </>
             )}
 
-            {canUpdateState && (
+            {canMergeSplit && (
               <button
                 type="button"
                 disabled={tables.length < 2}
@@ -615,7 +642,7 @@ export default function AdminTablesPage() {
               { key: 'RESERVED', label: 'Đã đặt', count: statusCounts.RESERVED, dot: 'bg-sky-600' },
               { key: 'SERVING', label: 'Đang phục vụ', count: statusCounts.SERVING, dot: 'bg-amber-500' },
               { key: 'BILLING', label: 'Chờ TT', count: statusCounts.BILLING, dot: 'bg-ops-brand' },
-              { key: 'OVERDUE', label: 'Quá 90p', count: statusCounts.OVERDUE, dot: 'bg-rose-600 animate-pulse' },
+              { key: 'OVERDUE', label: 'Quá 90p', count: statusCounts.OVERDUE, dot: 'bg-rose-600' },
               { key: 'CLEANING', label: 'Đang dọn', count: statusCounts.CLEANING, dot: 'bg-stone-400' },
             ] as const
           ).map((item) => {
@@ -710,7 +737,7 @@ export default function AdminTablesPage() {
                     <div className="flex items-center gap-1.5">
                       <span
                         className={`w-2.5 h-2.5 rounded-full ${
-                          overdue ? 'bg-rose-600 animate-pulse' : meta.dotClass
+                          overdue ? 'bg-rose-600' : meta.dotClass
                         }`}
                       />
                       <span className="text-xs font-bold text-stone-900">
@@ -718,17 +745,19 @@ export default function AdminTablesPage() {
                       </span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setQrTableId(t.id);
-                      }}
-                      className="p-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 cursor-pointer"
-                      title="Xem / In mã QR bàn"
-                    >
-                      <QrCode className="w-3.5 h-3.5" />
-                    </button>
+                    {(canManageLayout || Boolean(t.qrCodeToken)) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setQrTableId(t.id);
+                        }}
+                        className="p-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 cursor-pointer"
+                        title="Xem / In mã QR bàn"
+                      >
+                        <QrCode className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
 
                   <div className="pt-2 border-t border-stone-100 flex items-center justify-between text-[11px] text-stone-500 font-medium">
@@ -773,6 +802,7 @@ export default function AdminTablesPage() {
         nowMs={nowMs}
         canManageLayout={canManageLayout}
         canUpdateState={canUpdateState}
+        canMergeSplit={canMergeSplit}
         onClose={() => setSelectedTableId(null)}
         onUpdateStatus={handleUpdateStatus}
         onOpenQr={(t) => setQrTableId(t.id)}
