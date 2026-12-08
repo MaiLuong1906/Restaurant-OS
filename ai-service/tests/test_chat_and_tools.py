@@ -397,3 +397,38 @@ def test_extract_phone_with_plus84_prefix():
     slots = engine._extract_slots_from_message("tên An, SĐT +84901234567")
     assert slots["name"] == "An"
     assert slots["phone"] == "0901234567"
+
+
+def test_cancel_intent_ignores_keyword_inside_customer_name():
+    engine = ChatEngine(force_mock_llm=True)
+
+    msg = "đặt bàn 21/12 lúc 19:00 cho 2 người, tên Test Hủy, SĐT 0901234567"
+    assert engine._is_cancel_intent(msg.lower()) is False
+    decision = engine._simulate_tool_decision(msg, update_state=False)
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["name"] == "Test Hủy"
+    assert engine._is_cancel_intent("hủy bàn mã 00000000-0000-0000-0000-000000000000") is True
+
+
+def test_extract_party_size_vietnamese_word_numbers():
+    engine = ChatEngine(force_mock_llm=True)
+
+    assert engine._extract_slots_from_message("đặt bàn cho hai người lớn")["party_size"] == 2
+    assert engine._extract_slots_from_message("ba người lớn hai trẻ em")["party_size"] == 5
+    assert engine._extract_slots_from_message("một khách")["party_size"] == 1
+    assert engine._extract_slots_from_message("bốn người")["party_size"] == 4
+
+
+def test_extract_customer_name_strips_intro_phrases():
+    engine = ChatEngine(force_mock_llm=True)
+
+    s1 = engine._extract_slots_from_message("đặt bàn 21/12 lúc 19:00 cho 2 người, tên tôi là An, SĐT 0901234567")
+    assert s1["name"] == "An"
+    assert s1["phone"] == "0901234567"
+
+    s2 = engine._extract_slots_from_message("tôi tên là Lan, SĐT 0901234567")
+    assert s2["name"] == "Lan"
+
+    s3 = engine._extract_slots_from_message("mình là Minh, SĐT 0901234567")
+    assert s3["name"] == "Minh"

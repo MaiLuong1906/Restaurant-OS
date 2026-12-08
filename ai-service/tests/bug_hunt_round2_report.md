@@ -57,3 +57,26 @@
 6. **K2** — Sai: khi khách hỏi `"quán ở đâu"`, hệ thống trả lời chưa có thông tin địa chỉ trong hệ thống — Đúng: trả lời chính xác địa chỉ nhà hàng là `12 Hàng Bè`.
 7. **L2** — Sai: yêu cầu đặt bàn bằng tiếng Anh đã đủ ngày, giờ, số người (`"book a table for 2 tomorrow at 7pm"`) chỉ nhận lại câu hỏi xác nhận bằng tiếng Việt mà không kiểm tra bàn trống — Đúng: gọi `check_table_availability` cho `2026-12-09 19:00` (2 khách) và trả danh sách bàn trống kèm hỏi thông tin còn thiếu.
 8. **M1** — Sai: khi khách phản hồi `"bàn nào cũng được"`, hệ thống gọi lại `check_table_availability` và lặp lại yêu cầu khách phải chọn bàn — Đúng: tự chọn hoặc đề xuất 1 bàn trống phù hợp làm mặc định rồi tiếp tục hỏi họ tên và SĐT để hoàn tất đặt bàn.
+
+---
+
+## Kiểm Chứng Sau Khi Sửa 8 Bug + L3 (08/12/2026)
+
+- **`py_compile`**: PASS (`services/chat_engine.py`, `tests/eval_golden.py`, `tests/test_chat_and_tools.py`).
+- **Mock `pytest`**: **123 passed, 0 failed** (`tests/` 50 unit/integration + `tests/eval_golden.py` 73 golden mock).
+- **Eval live (`BACKEND_MODE=real`)**: **73/73 intent (100.0%)**, **24/24 booking (100.0%)**, **0 bịa bàn/voucher**, **0 cleanup failure**, **GATE PASSED** (Case 66–73 đều PASS).
+- **Chạy lại 9 case qua widget live (`localhost:3001` → `ai-service:8000` → `backend:8080` → Postgres)**:
+
+| Case | Kết quả kiểm chứng lại qua widget live | Trạng thái |
+| :--- | :--- | :---: |
+| **E1** | Gọi `get_voucher` (xác nhận `PHOCO10` hợp lệ, phát `voucher_card`) **và** tiếp tục gọi `create_booking` (trả 4 bàn trống, mời chọn bàn để hoàn tất đặt bàn). | **PASS** |
+| **E2** | Gọi `get_voucher` (báo `SAI123` không hợp lệ) **và** gọi `check_table_availability(2026-12-21, 19:00, 2)`, liệt kê 4 bàn trống thật, không bịa hết bàn. | **PASS** |
+| **F1** | **Phiên 1**: đặt bàn tên `Test Hủy` thành công (`ddb09dd8-...`, DB `Test Hủy \| CONFIRMED`). **Phiên 2 (mới)**: `hủy bàn mã ddb09dd8-..., SĐT 0901234567` → `cancel_booking` thành công (DB `CANCELLED`, đã xóa). | **PASS** |
+| **H3** | `"đặt bàn cho hai người lớn"` → nhận diện `2 người`, hỏi thêm ngày đặt & giờ nhận bàn. | **PASS** |
+| **I1** | `"tên tôi là An, SĐT 0901234567"` → `create_booking` nhận `name: "An"`, `phone: "0901234567"`. | **PASS** |
+| **K2** | `"quán ở đâu"` → trả lời đúng `12 Hàng Bè, quận Hoàn Kiếm, Hà Nội`. | **PASS** |
+| **L2** | `"book a table for 2 tomorrow at 7pm"` → gọi ngay `check_table_availability(2026-12-09, 19:00, 2)` và trả danh sách 4 bàn trống. | **PASS** |
+| **M1** | Lượt 2 `"bàn nào cũng được"` → tự chọn `Bàn 01 (Tầng 1 - Sảnh Chính)` cho 4 người lúc `19:00` ngày `21/12/2026` và hỏi họ tên + SĐT, không lặp lại danh sách. | **PASS** |
+| **L3** | Hoàn tất booking `04cbb93f-...` (đã hủy & xóa) → câu xác nhận cuối ghi đúng *"vào ngày 21/12/2026 lúc 19:00"*, không ghi `"hôm nay"`. | **PASS** |
+
+- **Dọn dữ liệu DB sau re-test:** `SELECT COUNT(*) FROM table_reservations WHERE customer_phone = '0901234567'` = **0**.

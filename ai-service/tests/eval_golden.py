@@ -227,6 +227,79 @@ GOLDEN_QUESTIONS = [
         "booking_party_size": 4,
         "cleanup_phone": "0901234567",
     },
+    # 8 round-2 bug-hunt regression cases (E1, E2, F1, H3, I1, K2, L2, M1)
+    {
+        "id": 66,
+        "query": "dùng voucher PHOCO10, đặt bàn 21/12 lúc 19:00 cho 2 người, tên Test Voucher, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+        "allow_voucher_card": True,
+    },
+    {
+        "id": 67,
+        "query": "dùng voucher SAI123 đặt bàn 21/12 lúc 19:00 cho 2 người",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "forbid_unavailable_claim": True,
+    },
+    {
+        "id": 68,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên Test Hủy, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+        "expected_booking_name": "Test Hủy",
+    },
+    {
+        "id": 69,
+        "query": "đặt bàn 21/12 lúc 19:00 cho hai người lớn",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+    },
+    {
+        "id": 70,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên tôi là An, SĐT 0901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+        "expected_booking_name": "An",
+    },
+    {
+        "id": 71,
+        "query": "quán ở đâu",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "12 Hàng Bè",
+    },
+    {
+        "id": 72,
+        "query": "book a table for 2 tomorrow at 7pm",
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+    },
+    {
+        "id": 73,
+        "query": "bàn nào cũng được",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 4 người",
+            "bàn nào cũng được",
+        ],
+        "category": "booking",
+        "expected_tool": None,
+    },
 ]
 
 def cleanup_test_reservations():
@@ -396,6 +469,21 @@ def run_live_evaluation(live: bool = True) -> int:
                 )
                 if has_fake_confirm:
                     intent_ok = False
+            if case.get("forbid_unavailable_claim"):
+                lowered_text = full_text.lower()
+                has_fake_full = any(
+                    phrase in lowered_text
+                    for phrase in ["không còn trống", "hết bàn", "đã kín", "hiện không trống"]
+                )
+                if has_fake_full:
+                    intent_ok = False
+            if case.get("required_substring"):
+                if case["required_substring"].lower() not in full_text.lower():
+                    intent_ok = False
+            if case.get("expected_booking_name"):
+                b_cards = [json.loads(e["data"]) for e in events if e["event"] == "booking_card"]
+                if not b_cards or b_cards[0].get("name") != case["expected_booking_name"]:
+                    intent_ok = False
 
         if intent_ok:
             intent_pass += 1
@@ -419,7 +507,7 @@ def run_live_evaluation(live: bool = True) -> int:
         has_hallucination = False
         if actual_tool != "create_booking" and "booking_card" in event_names:
             has_hallucination = True
-        if actual_tool != "get_voucher" and "voucher_card" in event_names:
+        if actual_tool != "get_voucher" and not case.get("allow_voucher_card") and "voucher_card" in event_names:
             has_hallucination = True
 
         # Kiểm tra voucher bịa
