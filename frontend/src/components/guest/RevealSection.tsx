@@ -9,8 +9,8 @@ interface RevealSectionProps {
 }
 
 /**
- * GPU-only scroll reveal (opacity + translateY) using IntersectionObserver.
- * Triggers once at 15% visibility and respects prefers-reduced-motion.
+ * Scroll reveal using [data-r] + .in class.
+ * Adds `js` class to <html> on mount so content is visible by default without JS.
  */
 export function RevealSection({
   children,
@@ -21,13 +21,11 @@ export function RevealSection({
   const [visible, setVisible] = React.useState(false);
 
   React.useEffect(() => {
+    document.documentElement.classList.add('js');
     const el = ref.current;
     if (!el) return;
 
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setVisible(true);
       return;
     }
@@ -42,7 +40,7 @@ export function RevealSection({
           }
         }
       },
-      { threshold: 0.15 },
+      { threshold: 0.12 },
     );
 
     observer.observe(el);
@@ -52,10 +50,9 @@ export function RevealSection({
   return (
     <div
       ref={ref}
+      data-r=""
       style={{ transitionDelay: visible && delayMs > 0 ? `${delayMs}ms` : '0ms' }}
-      className={`transition-[transform,opacity] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none motion-reduce:opacity-100 motion-reduce:translate-y-0 ${
-        visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
-      } ${className}`}
+      className={`${visible ? 'in' : ''} ${className}`}
     >
       {children}
     </div>
