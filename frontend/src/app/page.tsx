@@ -200,9 +200,16 @@ export default function GuestHomePage() {
         {/* 3. Link nhanh (1 hàng, 4 ô nút thật): Thực đơn | Đặt bàn | Giao hàng & Mang về | Khám phá */}
         <section
           aria-label="Liên kết nhanh"
-          className="bg-white border-b border-[#E9E4DC] py-6 px-4 sm:px-6 lg:px-8"
+          className="relative overflow-hidden bg-[#141210] border-b border-[#E9E4DC] py-6 px-4 sm:px-6 lg:px-8"
         >
-          <div className="max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <HomepageSectionBg
+            desktopSrc="/images/homepage/desktop-02-noi-that-hoi-an-sense.png"
+            desktopAlt="Không gian Phố Cổ"
+            mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
+            mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
+            mobileAlt="Hàng đèn lồng Phố Cổ"
+          />
+          <div className="relative z-10 max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <Link
               href="/menu"
               className="min-h-[56px] px-5 py-3.5 rounded-lg border border-[#E9E4DC] bg-[#F5F2EA] hover:bg-[#8C1D2C] hover:border-[#8C1D2C] hover:text-white text-[#141210] font-bold text-sm tracking-wide flex items-center justify-center text-center transition-colors active:scale-[0.98]"
@@ -302,6 +309,9 @@ export default function GuestHomePage() {
           <HomepageSectionBg
             desktopSrc="/images/homepage/desktop-03-khong-gian-bep.png"
             desktopAlt="Không gian bếp Phố Cổ"
+            mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
+            mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
+            mobileAlt="Hàng đèn lồng Phố Cổ"
           />
           <div className="relative z-10 max-w-7xl mx-auto">
           {/* 6.1. Tiêu đề "Câu chuyện ẩm thực" + 1 câu ngắn */}
@@ -392,6 +402,9 @@ export default function GuestHomePage() {
           <HomepageSectionBg
             desktopSrc="/images/homepage/desktop-04-song-hoai-den-hoa-dang.png"
             desktopAlt="Sông Hoài đèn hoa đăng"
+            mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
+            mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
+            mobileAlt="Hàng đèn lồng Phố Cổ"
           />
           <div className="relative z-10 max-w-7xl mx-auto">
           <div className="rounded-lg bg-[#141210]/70 backdrop-blur-sm border border-[#F5F2EA]/20 p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 shadow-xs">
@@ -430,6 +443,9 @@ export default function GuestHomePage() {
           <HomepageSectionBg
             desktopSrc="/images/homepage/desktop-05-pho-den-long-chieu.png"
             desktopAlt="Phố đèn lồng chiều Phố Cổ"
+            mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
+            mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
+            mobileAlt="Hàng đèn lồng Phố Cổ"
           />
           <div className="relative z-10 max-w-7xl mx-auto">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 items-start">

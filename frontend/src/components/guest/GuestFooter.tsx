@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { HomepageSectionBg } from './HomepageSectionBg';
 
 const MOCK_HOURS = [
   { day: 'Thứ Hai', lunch: '12-3:00pm', dinner: '6-10pm' },
@@ -72,9 +73,17 @@ export function SocialIconRow({ className = '' }: { className?: string }) {
 
 export function GuestFooter() {
   return (
-    <footer className="bg-[#F5F2EA] border-t border-[#E9E4DC] text-[#141210]">
+    <footer className="relative overflow-hidden bg-[#141210] border-t border-[#E9E4DC] text-[#F5F2EA]">
+      <HomepageSectionBg
+        desktopSrc="/images/homepage/desktop-01-pho-den-long.png"
+        desktopAlt="Phố đèn lồng Phố Cổ"
+        mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
+        mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
+        mobileAlt="Hàng đèn lồng Phố Cổ"
+      />
       {/* MOCK — thay bằng dữ liệu thật của Phố Cổ */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-16">
+      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-16 rounded-lg">
+        <div className="bg-[#141210]/60 backdrop-blur-xs border border-[#F5F2EA]/15 rounded-lg p-6 sm:p-10">
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-12 items-start">
           {/* Cột trái — CONTACT */}
           <div className="flex flex-col items-center text-center space-y-4">
@@ -158,6 +167,7 @@ export function GuestFooter() {
           <p>© 2026 Phố Cổ. Bảo lưu mọi quyền.</p>
           <p>Ẩm thực truyền thống Hà Nội · Mở cửa 10:00 – 22:30 hàng ngày</p>
         </div>
+      </div>
       </div>
     </footer>
   );

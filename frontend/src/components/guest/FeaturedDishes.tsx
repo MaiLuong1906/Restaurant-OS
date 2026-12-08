@@ -4,6 +4,7 @@ import * as React from 'react';
 import Link from 'next/link';
 import { PHO_CO_DISHES, FALLBACK_DISH_IMAGE, CustomerDish } from '@/lib/customer-menu-data';
 import { formatVnd } from '@/lib/formatMoney';
+import { HomepageSectionBg } from './HomepageSectionBg';
 
 const LOCAL_DISH_IMAGES: Record<string, string> = {
   'dish-goi-ngo-sen': '/images/dishes/d2.jpg',
@@ -73,15 +74,23 @@ export function FeaturedDishes() {
   const dishes = PHO_CO_DISHES.filter((d) => featuredIds.includes(d.id));
 
   return (
-    <section id="featured" className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]">
+    <section id="featured" className="relative overflow-hidden py-16 border-t border-[#E9E4DC] bg-[#141210] text-[#F5F2EA]">
+      <HomepageSectionBg
+        desktopSrc="/images/homepage/desktop-04-song-hoai-den-hoa-dang.png"
+        desktopAlt="Sông Hoài đèn hoa đăng"
+        mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
+        mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
+        mobileAlt="Hàng đèn lồng Phố Cổ"
+      />
+      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
       <div className="text-center max-w-2xl mx-auto mb-10">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E9E4DC]/60 text-xs font-semibold text-[#8C1D2C] mb-3">
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#8C1D2C] text-xs font-semibold text-[#F5F2EA] mb-3">
           Tinh Hoa Thực Đơn Phố Cổ
         </div>
-        <h2 className="text-2xl sm:text-3xl font-bold text-[#141210] tracking-tight">
+        <h2 className="text-2xl sm:text-3xl font-bold text-[#F5F2EA] tracking-tight">
           Món Nổi Bật
         </h2>
-        <p className="mt-2 text-sm text-[#7A6A58]">
+        <p className="mt-2 text-sm text-[#F5F2EA]/85">
           Những hương vị gia truyền trứ danh được thực khách yêu thích nhất tại Phố Cổ.
         </p>
       </div>
@@ -101,6 +110,7 @@ export function FeaturedDishes() {
         >
           Xem toàn bộ thực đơn
         </Link>
+      </div>
       </div>
     </section>
   );

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { HomepageSectionBg } from './HomepageSectionBg';
 import { ShieldCheck, Flame, HeartHandshake } from 'lucide-react';
 
 export function AboutSection() {
@@ -21,17 +22,25 @@ export function AboutSection() {
   ];
 
   return (
-    <section id="about" className="py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#E9E4DC]">
+    <section id="about" className="relative overflow-hidden py-20 border-t border-[#E9E4DC] bg-[#141210] text-[#F5F2EA]">
+      <HomepageSectionBg
+        desktopSrc="/images/homepage/desktop-03-khong-gian-bep.png"
+        desktopAlt="Không gian bếp Phố Cổ"
+        mobileSharpSrc="/images/homepage/mobile-01-hang-den-long.png"
+        mobileBlurSrc="/images/homepage/mobile-02-cau-den-long-dem.png"
+        mobileAlt="Hàng đèn lồng Phố Cổ"
+      />
+      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16 items-center">
         {/* Left Column: The Story */}
         <div className="space-y-6">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E9E4DC]/60 text-xs font-semibold text-[#8C1D2C]">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#8C1D2C] text-xs font-semibold text-[#F5F2EA]">
             Về Quán Phố Cổ
           </div>
-          <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#141210] leading-tight">
+          <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#F5F2EA] leading-tight">
             Gìn giữ tinh hoa ẩm thực truyền thống giữa lòng phố thị
           </h2>
-          <div className="space-y-4 text-sm sm:text-base text-[#7A6A58] leading-relaxed">
+          <div className="space-y-4 text-sm sm:text-base text-[#F5F2EA]/85 leading-relaxed">
             <p>
               Khởi nguồn từ niềm đam mê sâu sắc với ẩm thực Hà Nội xưa, Phố Cổ mang đến trải nghiệm thưởng vị chuẩn mực, nơi từng nguyên liệu tươi mới mỗi ngày được chọn lọc kỹ lưỡng để giữ trọn vị ngon ngọt nguyên bản.
             </p>
@@ -66,6 +75,7 @@ export function AboutSection() {
             );
           })}
         </div>
+      </div>
       </div>
     </section>
   );
