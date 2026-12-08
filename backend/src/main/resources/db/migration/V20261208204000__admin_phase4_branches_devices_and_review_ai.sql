@@ -5,6 +5,10 @@
 -- ============================================================================
 
 -- 1. Mở rộng bảng restaurant_profile cho quản lý mạng lưới chi nhánh & GPS Geofencing
+-- Bỏ ràng buộc singleton từ V3 để hỗ trợ khởi tạo nhiều chi nhánh trong mạng lưới chuỗi (UC_OWN_01)
+ALTER TABLE restaurant_profile
+    DROP CONSTRAINT IF EXISTS uq_restaurant_profile_singleton;
+
 ALTER TABLE restaurant_profile
     ADD COLUMN IF NOT EXISTS branch_code VARCHAR(40),
     ADD COLUMN IF NOT EXISTS latitude NUMERIC(10, 7),
