@@ -162,13 +162,17 @@ class ChatEngine:
             return True
         if has_pending_extra:
             cleaned = re.sub(r'[.,!?…]+$', '', msg.strip()).strip()
-            if cleaned in {
+            short_affirmatives = {
                 "đúng rồi", "dung roi", "đúng", "dung", "đúng ạ", "dung a",
                 "vâng", "vang", "dạ vâng", "da vang", "dạ đúng", "da dung", "dạ đúng rồi", "da dung roi",
                 "ok", "ok ạ", "oke", "okay", "có", "co", "ừ", "u", "uh",
                 "xác nhận", "xac nhan", "đồng ý", "dong y", "yes", "chắc chắn", "chac chan",
-            }:
+            }
+            if cleaned in short_affirmatives:
                 return True
+            if re.match(r'^(?:đúng\s*rồi|dung\s*roi|vâng|vang|dạ\s*vâng|da\s*vang|ok|oke|xác\s*nhận|xac\s*nhan|đồng\s*ý|dong\s*y|yes)\s*[,.!]?\s+', cleaned):
+                if not any(neg in cleaned for neg in ["không", "khong", "thôi", "thoi", "hủy", "huy"]):
+                    return True
         return False
 
     def _is_decline_extra_booking_intent(self, msg: str) -> bool:
@@ -176,12 +180,15 @@ class ChatEngine:
         if cleaned in {
             "không", "khong", "không ạ", "khong a", "thôi", "thoi", "thôi ạ", "thoi a",
             "no", "nope", "bỏ qua", "bo qua", "hủy", "huy",
+            "không, cảm ơn", "khong, cam on", "không cảm ơn", "khong cam on",
+            "thôi cảm ơn", "thoi cam on", "thôi, cảm ơn", "thoi, cam on",
         }:
             return True
         return any(kw in msg for kw in [
             "thôi không cần", "thoi khong can", "không cần nữa", "khong can nua",
             "không đặt thêm", "khong dat them", "thôi không đặt", "thoi khong dat",
             "không muốn đặt thêm", "khong muon dat them", "hủy yêu cầu", "huy yeu cau",
+            "không, cảm ơn", "khong, cam on", "không cảm ơn", "khong cam on",
         ])
 
     def _is_availability_check_intent(self, msg: str) -> bool:
@@ -219,6 +226,12 @@ class ChatEngine:
         if any(kw in msg for kw in ["ngoài trời", "ngoai troi", "outdoor", "sân thượng", "san thuong", "rooftop", "ban công", "ban cong", "vỉa hè", "via he"]):
             if not any(kw in chunk_blob for kw in ["ngoài trời", "ngoai troi", "outdoor", "sân thượng", "rooftop"]):
                 return "outdoor_seating"
+        if any(kw in msg for kw in ["bàn vip", "ban vip", "phòng vip", "phong vip"]):
+            if not any(kw in chunk_blob for kw in ["bàn vip", "phòng vip"]):
+                return "vip_table"
+        if any(kw in msg for kw in ["view đẹp", "view dep", "có view", "co view", "khung cảnh", "khung canh", "cảnh đẹp", "canh dep", "góc đẹp", "goc dep"]):
+            if not any(kw in chunk_blob for kw in ["view", "khung cảnh", "cảnh đẹp"]):
+                return "table_view"
         return None
 
     def _get_max_single_table_capacity(self) -> int:
@@ -699,6 +712,8 @@ class ChatEngine:
                         current_slots[rk] = rebook_slots[rk]
 
         merged_slots = {**prior_slots, **{k: v for k, v in current_slots.items() if v is not None}}
+        if current_slots.get("requested_table_capacity") and not merged_slots.get("party_size"):
+            merged_slots["party_size"] = current_slots["requested_table_capacity"]
 
         booking_slot_keys = ("date", "time", "party_size", "table_id", "name", "phone", "area_preference", "note")
         is_party_delta = current_slots.get("party_size_delta") is not None
@@ -742,9 +757,13 @@ class ChatEngine:
                 )
                 extra_tables = avail_extra.get("available_tables", [])
                 if extra_tables:
-                    non_dup = [t for t in extra_tables if str(t.get("table_id") or "") != prev_tid]
-                    picked = non_dup[0] if non_dup else extra_tables[0]
-                    chosen_tid = str(picked.get("table_id") or "")
+                    named_tid = self._resolve_table_id_by_name(message, extra_tables)
+                    if named_tid and named_tid != prev_tid:
+                        chosen_tid = named_tid
+                    else:
+                        non_dup = [t for t in extra_tables if str(t.get("table_id") or "") != prev_tid]
+                        picked = non_dup[0] if non_dup else extra_tables[0]
+                        chosen_tid = str(picked.get("table_id") or "")
             except Exception:
                 pass
             if session_id and update_state:
@@ -2168,6 +2187,16 @@ class ChatEngine:
                             final_text = (
                                 "Dạ hiện tại hệ thống chưa có thông tin về khu vực chỗ ngồi ngoài trời tại Nhà hàng Phố Cổ ạ. "
                                 "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận giúp bạn nhé!"
+                            )
+                        elif unmatched_topic == "vip_table":
+                            final_text = (
+                                "Dạ hiện tại hệ thống chưa có thông tin chi tiết về bàn VIP / phòng VIP tại Nhà hàng Phố Cổ ạ. "
+                                "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên tư vấn và xác nhận giúp bạn nhé!"
+                            )
+                        elif unmatched_topic == "table_view":
+                            final_text = (
+                                "Dạ hiện tại hệ thống chưa có thông tin về view / khung cảnh cụ thể của từng bàn tại Nhà hàng Phố Cổ ạ. "
+                                "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** hoặc trao đổi với nhân viên khi đến quán để được sắp xếp vị trí phù hợp nhé!"
                             )
                         else:
                             live_reply = self._generate_live_reply(

@@ -823,3 +823,28 @@ def test_decline_extra_booking_cancels_pending_and_keeps_original():
     assert decision is None
     assert "pending_extra_booking" not in engine._session_slots[sid]
     assert engine._session_slots[sid].get("declined_extra_booking") is True
+
+
+def test_table_capacity_availability_infers_party_size():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision(
+        "bàn 6 chỗ còn trống không lúc 19:00 ngày 21/12",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "check_table_availability"
+    assert decision["arguments"]["party_size"] == 6
+    assert decision["arguments"]["time"] == "19:00"
+
+
+def test_decline_extra_booking_polite_no_thanks():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_decline_extra_booking_intent("không, cảm ơn") is True
+    assert engine._is_decline_extra_booking_intent("không cảm ơn") is True
+
+
+def test_confirm_extra_booking_with_named_table():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_confirm_extra_booking_intent("đúng rồi, chọn bàn 01", has_pending_extra=True) is True
+    assert engine._is_confirm_extra_booking_intent("đúng rồi, không cần nữa", has_pending_extra=True) is False
