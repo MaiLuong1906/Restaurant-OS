@@ -10,6 +10,7 @@ import { AboutSection } from '@/components/guest/AboutSection';
 import { GuestFooter, SocialIconRow } from '@/components/guest/GuestFooter';
 import { AiChatWidget } from '@/components/guest/AiChatWidget';
 import { HomepageSectionBg } from '@/components/guest/HomepageSectionBg';
+import { RevealSection } from '@/components/guest/RevealSection';
 import { FALLBACK_DISH_IMAGE } from '@/lib/customer-menu-data';
 
 const interTight = localFont({
@@ -258,6 +259,7 @@ export default function GuestHomePage() {
             mobileAlt="Cầu đèn lồng đêm Phố Cổ"
           />
           <div className="relative z-10 max-w-7xl mx-auto">
+          <RevealSection>
           <div className="text-center max-w-2xl mx-auto mb-10">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#8C1D2C] text-xs font-semibold text-[#F5F2EA] mb-3">
               Khám Phá Không Gian &amp; Hương Vị
@@ -298,6 +300,7 @@ export default function GuestHomePage() {
               </figure>
             ))}
           </div>
+          </RevealSection>
           </div>
         </section>
 
@@ -314,6 +317,7 @@ export default function GuestHomePage() {
             mobileAlt="Hàng đèn lồng Phố Cổ"
           />
           <div className="relative z-10 max-w-7xl mx-auto">
+          <RevealSection>
           {/* 6.1. Tiêu đề "Câu chuyện ẩm thực" + 1 câu ngắn */}
           <div className="text-center max-w-2xl mx-auto mb-12">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#8C1D2C] text-xs font-semibold text-[#F5F2EA] mb-3">
@@ -394,6 +398,7 @@ export default function GuestHomePage() {
               </div>
             </div>
           </div>
+          </RevealSection>
           </div>
         </section>
 
@@ -407,6 +412,7 @@ export default function GuestHomePage() {
             mobileAlt="Hàng đèn lồng Phố Cổ"
           />
           <div className="relative z-10 max-w-7xl mx-auto">
+          <RevealSection>
           <div className="rounded-lg bg-[#141210]/70 backdrop-blur-sm border border-[#F5F2EA]/20 p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 shadow-xs">
             <div className="space-y-3 max-w-2xl">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#8C1D2C] text-xs font-semibold text-[#F5F2EA]">
@@ -435,6 +441,7 @@ export default function GuestHomePage() {
               </Link>
             </div>
           </div>
+          </RevealSection>
           </div>
         </section>
 
@@ -448,6 +455,7 @@ export default function GuestHomePage() {
             mobileAlt="Hàng đèn lồng Phố Cổ"
           />
           <div className="relative z-10 max-w-7xl mx-auto">
+          <RevealSection>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 items-start">
             {/* Cột Liên hệ & Tiện ích */}
             <div className="bg-white border border-[#E9E4DC] rounded-lg p-6 sm:p-8 space-y-6 shadow-xs">
@@ -555,6 +563,7 @@ export default function GuestHomePage() {
               </div>
             </div>
           </div>
+          </RevealSection>
           </div>
         </section>
       </main>

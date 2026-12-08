@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { PHO_CO_DISHES, FALLBACK_DISH_IMAGE, CustomerDish } from '@/lib/customer-menu-data';
 import { formatVnd } from '@/lib/formatMoney';
 import { HomepageSectionBg } from './HomepageSectionBg';
+import { RevealSection } from './RevealSection';
 
 const LOCAL_DISH_IMAGES: Record<string, string> = {
   'dish-goi-ngo-sen': '/images/dishes/d2.jpg',
@@ -97,8 +98,10 @@ export function FeaturedDishes() {
 
       {/* Grid: 1 col on mobile 390px, 2 on tablet, 4 on desktop 1440px */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-        {dishes.map((dish) => (
-          <DishCard key={dish.id} dish={dish} />
+        {dishes.map((dish, idx) => (
+          <RevealSection key={dish.id} delayMs={idx * 100}>
+            <DishCard dish={dish} />
+          </RevealSection>
         ))}
       </div>
 
