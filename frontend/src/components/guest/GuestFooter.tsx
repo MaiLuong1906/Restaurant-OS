@@ -62,7 +62,7 @@ export function SocialIconRow({ className = '' }: { className?: string }) {
           key={item.label}
           href="#"
           aria-label={item.label}
-          className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center rounded-lg text-[#141210] hover:text-[#8C1D2C] hover:bg-[#E9E4DC]/50 transition-colors"
+          className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center rounded-lg hover:text-[#8C1D2C] hover:bg-[#E9E4DC]/50 transition-colors"
         >
           {item.svg}
         </a>
@@ -87,10 +87,10 @@ export function GuestFooter() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-12 items-start">
           {/* Cột trái — CONTACT */}
           <div className="flex flex-col items-center text-center space-y-4">
-            <h4 className="font-display text-lg sm:text-xl font-bold uppercase tracking-[0.2em] text-[#141210]">
+            <h4 className="font-display text-lg sm:text-xl font-bold uppercase tracking-[0.2em] text-[#F5F2EA]">
               CONTACT
             </h4>
-            <p className="text-sm leading-relaxed text-[#141210]">
+            <p className="text-sm leading-relaxed text-[#F5F2EA]">
               50 Connaught Street
               <br />
               London W2 2AA
@@ -98,14 +98,14 @@ export function GuestFooter() {
             <p className="text-sm leading-relaxed">
               <a
                 href="#"
-                className="text-[#8C1D2C] underline hover:text-[#6F1623] transition-colors"
+                className="text-[#F5F2EA] underline hover:text-[#F5F2EA]/80 transition-colors"
               >
                 info@bombay-palace.co.uk
               </a>
               <br />
               <a
                 href="#"
-                className="text-[#8C1D2C] underline hover:text-[#6F1623] transition-colors"
+                className="text-[#F5F2EA] underline hover:text-[#F5F2EA]/80 transition-colors"
               >
                 +44 20 7723 8855
               </a>
@@ -113,7 +113,7 @@ export function GuestFooter() {
             <div className="pt-2">
               <a
                 href="#"
-                className="inline-flex items-center justify-center min-h-[48px] px-7 py-2.5 rounded-lg border-2 border-[#8C1D2C] bg-transparent text-[#8C1D2C] hover:bg-[#8C1D2C] hover:text-white text-sm font-semibold transition-colors active:scale-[0.98]"
+                className="inline-flex items-center justify-center min-h-[48px] px-7 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-[#F5F2EA] text-sm font-semibold transition-colors active:scale-[0.98]"
               >
                 Để lại đánh giá
               </a>
@@ -122,21 +122,21 @@ export function GuestFooter() {
 
           {/* Cột giữa — Social + chi nhánh */}
           <div className="flex flex-col items-center justify-center text-center space-y-6 lg:pt-2">
-            <SocialIconRow />
-            <p className="text-xs sm:text-sm text-[#7A6A58] leading-relaxed max-w-xs">
+            <SocialIconRow className="text-[#F5F2EA]" />
+            <p className="text-xs sm:text-sm text-[#F5F2EA]/75 leading-relaxed max-w-xs">
               London / Beverley Hills / Kuala Lumpur / Toronto / Brampton
             </p>
           </div>
 
           {/* Cột phải — HOURS (Bảng 3 cột Day | Lunch | Dinner, đủ 7 ngày Thứ Hai–Chủ Nhật) */}
           <div className="flex flex-col items-center text-center space-y-4">
-            <h4 className="font-display text-lg sm:text-xl font-bold uppercase tracking-[0.2em] text-[#141210]">
+            <h4 className="font-display text-lg sm:text-xl font-bold uppercase tracking-[0.2em] text-[#F5F2EA]">
               HOURS
             </h4>
             <div className="w-full max-w-sm overflow-x-auto">
               <table className="w-full text-xs sm:text-sm border-collapse">
                 <thead>
-                  <tr className="border-b border-[#E9E4DC] text-[#141210]">
+                  <tr className="border-b border-[#F5F2EA]/25 text-[#F5F2EA]">
                     <th scope="col" className="py-2 px-2 text-left font-bold">
                       Day
                     </th>
@@ -148,12 +148,12 @@ export function GuestFooter() {
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E9E4DC]/60">
+                <tbody className="divide-y divide-[#F5F2EA]/15">
                   {MOCK_HOURS.map((row) => (
                     <tr key={row.day}>
-                      <td className="py-2 px-2 text-left font-medium text-[#141210]">{row.day}</td>
-                      <td className="py-2 px-2 text-center text-[#7A6A58] ops-nums">{row.lunch}</td>
-                      <td className="py-2 px-2 text-right text-[#7A6A58] ops-nums">{row.dinner}</td>
+                      <td className="py-2 px-2 text-left font-medium text-[#F5F2EA]">{row.day}</td>
+                      <td className="py-2 px-2 text-center text-[#F5F2EA]/75 ops-nums">{row.lunch}</td>
+                      <td className="py-2 px-2 text-right text-[#F5F2EA]/75 ops-nums">{row.dinner}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -163,7 +163,7 @@ export function GuestFooter() {
         </div>
 
         {/* Dòng bản quyền tối giản dưới cùng */}
-        <div className="mt-12 pt-6 border-t border-[#E9E4DC] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#7A6A58]">
+        <div className="mt-12 pt-6 border-t border-[#F5F2EA]/20 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#F5F2EA]/75">
           <p>© 2026 Phố Cổ. Bảo lưu mọi quyền.</p>
           <p>Ẩm thực truyền thống Hà Nội · Mở cửa 10:00 – 22:30 hàng ngày</p>
         </div>
