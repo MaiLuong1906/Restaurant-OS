@@ -53,6 +53,18 @@ public class ReviewEntity {
     @Column(name = "idempotency_key", unique = true, length = 100)
     private String idempotencyKey;
 
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+    @Column(name = "ai_topics_json", columnDefinition = "jsonb")
+    @Builder.Default
+    private String aiTopicsJson = "[]";
+
+    @Builder.Default
+    @Column(name = "is_red_alert", nullable = false)
+    private Boolean isRedAlert = false;
+
+    @Column(name = "resolved_at")
+    private Instant resolvedAt;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 }
