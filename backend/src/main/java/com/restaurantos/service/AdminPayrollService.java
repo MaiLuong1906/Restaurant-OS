@@ -63,7 +63,7 @@ public class AdminPayrollService {
                 .map(p -> toEntryDto(p, userMap.get(p.getStaffId())))
                 .toList();
 
-        boolean isLocked = !existing.isEmpty() && existing.stream().allMatch(p -> "FINALIZED".equalsIgnoreCase(p.getStatus()));
+        boolean isLocked = !existing.isEmpty() && existing.stream().allMatch(p -> "FINAL".equalsIgnoreCase(p.getStatus()));
         int totalHours = entries.stream().mapToInt(e -> e.workedHours() != null ? e.workedHours() : 0).sum();
         long totalBase = entries.stream().mapToLong(e -> safeLong(e.baseSalary()) + safeLong(e.allowance())).sum();
         long totalTips = entries.stream().mapToLong(e -> safeLong(e.tipAmount())).sum();
@@ -84,7 +84,7 @@ public class AdminPayrollService {
         LocalDate end = ym.atEndOfMonth();
 
         List<PayslipEntity> existing = payslipRepository.findByMonthOrderByStaffNameAsc(month);
-        if (!existing.isEmpty() && existing.stream().allMatch(p -> "FINALIZED".equalsIgnoreCase(p.getStatus()))) {
+        if (!existing.isEmpty() && existing.stream().allMatch(p -> "FINAL".equalsIgnoreCase(p.getStatus()))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Bảng lương tháng " + month + " đã được khóa/phê duyệt.");
         }
 
@@ -171,6 +171,8 @@ public class AdminPayrollService {
         }
 
         payslipRepository.saveAll(toSave);
+        // Xóa các bản ghi tip UNPAID cũ của kỳ để tránh nhân đôi khi bấm tính lại lương
+        tipRecordRepository.deleteByMonthKeyAndPaymentStatus(month, "UNPAID");
         if (!tipsToSave.isEmpty()) {
             tipRecordRepository.saveAll(tipsToSave);
         }
@@ -200,7 +202,7 @@ public class AdminPayrollService {
 
         OffsetDateTime now = OffsetDateTime.now();
         for (PayslipEntity p : payslips) {
-            p.setStatus("FINALIZED");
+            p.setStatus("FINAL");
             p.setPaymentStatus("PAID");
             p.setPaidAt(now);
             p.setPaymentNote(request.note() != null && !request.note().isBlank()

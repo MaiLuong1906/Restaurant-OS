@@ -223,13 +223,13 @@ export default function AdminPayrollPage() {
                   <td className="py-3 px-3">
                     <span
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
-                        e.status === 'FINALIZED'
+                        e.status === 'FINAL'
                           ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                           : 'bg-amber-50 text-amber-800 border-amber-300'
                       }`}
                     >
-                      {e.status === 'FINALIZED' && <CheckCircle2 className="h-3 w-3" />}
-                      {e.status === 'FINALIZED' ? 'Đã chốt' : 'Dự tính'}
+                      {e.status === 'FINAL' && <CheckCircle2 className="h-3 w-3" />}
+                      {e.status === 'FINAL' ? 'Đã chốt' : 'Dự tính'}
                     </span>
                   </td>
                 </tr>

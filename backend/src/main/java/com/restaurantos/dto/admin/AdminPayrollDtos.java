@@ -21,7 +21,7 @@ public final class AdminPayrollDtos {
             String staffName,
             String roleCode,
             String month,
-            String status, // PROVISIONAL, FINALIZED
+            String status, // PROVISIONAL, FINAL
             String paymentStatus, // EXPECTED, PAID
             Integer workedHours,
             Long hourlyRate,

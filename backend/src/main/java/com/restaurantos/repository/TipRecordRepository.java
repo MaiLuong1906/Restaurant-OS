@@ -12,4 +12,5 @@ public interface TipRecordRepository extends JpaRepository<TipRecordEntity, UUID
     List<TipRecordEntity> findByStaffIdOrderByTipDateDesc(UUID staffId);
     List<TipRecordEntity> findByStaffIdAndTipDateBetweenOrderByTipDateDesc(UUID staffId, LocalDate from, LocalDate to);
     List<TipRecordEntity> findByMonthKeyOrderByTipDateDesc(String monthKey);
+    void deleteByMonthKeyAndPaymentStatus(String monthKey, String paymentStatus);
 }
