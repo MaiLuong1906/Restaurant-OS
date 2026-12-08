@@ -101,7 +101,7 @@ public class AdminDashboardService {
         List<TableEntity> allTables = tableRepository.findAll();
         int totalTables = allTables.size();
         int occupiedTables = (int) allTables.stream()
-                .filter(t -> "OCCUPIED".equalsIgnoreCase(t.getStatus()) || "BILLING".equalsIgnoreCase(t.getStatus()))
+                .filter(t -> "SERVING".equalsIgnoreCase(t.getStatus()) || "BILLING".equalsIgnoreCase(t.getStatus()))
                 .count();
 
         // Tổng hợp hàng chờ phê duyệt thực tế từ các bảng

@@ -1,5 +1,6 @@
 package com.restaurantos.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restaurantos.common.dto.auth.VerifyManagerPinRequest;
 import com.restaurantos.common.dto.auth.VerifyManagerPinResponse;
 import com.restaurantos.common.enums.Permission;
@@ -67,6 +68,7 @@ public class AdminBillService {
     private final UserRepository userRepository;
     private final AdminAuditLogRepository auditLogRepository;
     private final AuthService authService;
+    private final ObjectMapper objectMapper;
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
 
     @Transactional(readOnly = true)
@@ -219,7 +221,10 @@ public class AdminBillService {
                 .actorId(actorUserId)
                 .approverId(pinVerification.approverId())
                 .reason(request.reason().trim())
-                .metadata("{\"billCode\":\"" + saved.getBillCode() + "\",\"refundAmount\":" + refundAmount + "}")
+                .metadata(toJson(Map.of(
+                        "billCode", saved.getBillCode() != null ? saved.getBillCode() : "",
+                        "refundAmount", refundAmount
+                )))
                 .createdAt(now)
                 .build());
 
@@ -240,6 +245,28 @@ public class AdminBillService {
             String headerIdempotencyKey,
             UUID actorUserId
     ) {
+        String idempotencyKey = resolveIdempotencyKey(headerIdempotencyKey, request.idempotencyKey());
+        if (idempotencyKey != null) {
+            Optional<OrderItemVoidEntity> replayOpt = orderItemVoidRepository.findByIdempotencyKey(idempotencyKey);
+            if (replayOpt.isPresent()) {
+                OrderItemVoidEntity existing = replayOpt.get();
+                OrderItemEntity existingItem = orderItemRepository.findById(existing.getOrderItemId()).orElse(null);
+                String approverName = existing.getApprovedBy() != null
+                        ? userRepository.findById(existing.getApprovedBy()).map(UserEntity::getFullName).orElse("Quản lý")
+                        : "Quản lý";
+                return new AdminBillDtos.VoidItemResponse(
+                        existing.getId(),
+                        existing.getOrderItemId(),
+                        existingItem != null ? existingItem.getDishNameSnapshot() : "Món ăn",
+                        existing.getQuantityVoided(),
+                        existing.getWasted(),
+                        existing.getReason(),
+                        approverName,
+                        existing.getApprovedAt()
+                );
+            }
+        }
+
         VerifyManagerPinResponse pinVerification = authService.verifyManagerPin(
                 new VerifyManagerPinRequest(
                         request.managerPin(),
@@ -256,8 +283,15 @@ public class AdminBillService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Món ăn này đã bị hủy trước đó.");
         }
 
-        int currentQty = item.getQuantity() != null ? item.getQuantity() : 0;
-        int voidQty = Math.min(request.quantityVoided(), currentQty);
+        int originalQty = item.getQuantity() != null ? item.getQuantity() : 0;
+        int alreadyVoided = orderItemVoidRepository.findByOrderItemId(item.getId()).stream()
+                .mapToInt(v -> v.getQuantityVoided() != null ? v.getQuantityVoided() : 0)
+                .sum();
+        int remainingQty = Math.max(0, originalQty - alreadyVoided);
+        if (remainingQty <= 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Toàn bộ số lượng món này đã được hủy trước đó.");
+        }
+        int voidQty = Math.min(request.quantityVoided(), remainingQty);
         if (voidQty <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số lượng hủy phải lớn hơn 0.");
         }
@@ -265,7 +299,6 @@ public class AdminBillService {
         Instant now = Instant.now();
         boolean isPostCooking = !"WAITING".equalsIgnoreCase(item.getStatus());
         boolean wasted = request.wasted() != null ? request.wasted() : isPostCooking;
-        String idempotencyKey = resolveIdempotencyKey(headerIdempotencyKey, request.idempotencyKey());
 
         OrderItemVoidEntity voidEntity = orderItemVoidRepository.save(OrderItemVoidEntity.builder()
                 .id(UUID.randomUUID())
@@ -280,19 +313,33 @@ public class AdminBillService {
                 .isPostCooking(isPostCooking)
                 .build());
 
-        if (voidQty >= currentQty) {
+        // Bảo toàn order_items.quantity gốc để tương thích trigger fn_prevent_double_void (V3);
+        // chỉ chuyển status = 'REJECTED' khi toàn bộ suất đã bị hủy.
+        if (alreadyVoided + voidQty >= originalQty) {
             item.setStatus("REJECTED");
-        } else {
-            item.setQuantity(currentQty - voidQty);
         }
         item.setUpdatedAt(now);
         orderItemRepository.save(item);
 
-        // Cập nhật lại tổng tiền đơn hàng
+        // Cập nhật lại tổng tiền đơn hàng dựa trên số lượng hiệu lực (quantity - tổng quantity_voided)
         orderRepository.findById(item.getOrderId()).ifPresent(order -> {
-            long newTotal = orderItemRepository.findByOrderId(order.getId()).stream()
+            List<OrderItemEntity> orderItems = orderItemRepository.findByOrderId(order.getId());
+            Set<UUID> oiIds = orderItems.stream().map(OrderItemEntity::getId).collect(Collectors.toSet());
+            Map<UUID, Integer> voidedByItem = oiIds.isEmpty()
+                    ? Map.of()
+                    : orderItemVoidRepository.findByOrderItemIdIn(oiIds).stream()
+                            .collect(Collectors.groupingBy(
+                                    OrderItemVoidEntity::getOrderItemId,
+                                    Collectors.summingInt(v -> v.getQuantityVoided() != null ? v.getQuantityVoided() : 0)
+                            ));
+            long newTotal = orderItems.stream()
                     .filter(oi -> !"REJECTED".equalsIgnoreCase(oi.getStatus()))
-                    .mapToLong(oi -> safeLong(oi.getUnitPrice()) * (oi.getQuantity() != null ? oi.getQuantity() : 0))
+                    .mapToLong(oi -> {
+                        int qty = oi.getQuantity() != null ? oi.getQuantity() : 0;
+                        int voided = voidedByItem.getOrDefault(oi.getId(), 0);
+                        int effective = Math.max(0, qty - voided);
+                        return safeLong(oi.getUnitPrice()) * effective;
+                    })
                     .sum();
             order.setTotalAmount(newTotal);
             order.setUpdatedAt(now);
@@ -323,7 +370,10 @@ public class AdminBillService {
                 .actorId(actorUserId)
                 .approverId(pinVerification.approverId())
                 .reason(request.reason().trim())
-                .metadata("{\"dishName\":\"" + item.getDishNameSnapshot() + "\",\"quantityVoided\":" + voidQty + "}")
+                .metadata(toJson(Map.of(
+                        "dishName", item.getDishNameSnapshot() != null ? item.getDishNameSnapshot() : "",
+                        "quantityVoided", voidQty
+                )))
                 .createdAt(now)
                 .build());
 
@@ -474,5 +524,13 @@ public class AdminBillService {
 
     private long safeLong(Long value) {
         return value != null ? value : 0L;
+    }
+
+    private String toJson(Object obj) {
+        try {
+            return objectMapper.writeValueAsString(obj);
+        } catch (Exception e) {
+            return "{}";
+        }
     }
 }

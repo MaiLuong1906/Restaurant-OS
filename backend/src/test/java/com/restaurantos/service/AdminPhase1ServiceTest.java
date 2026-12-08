@@ -1,5 +1,6 @@
 package com.restaurantos.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restaurantos.common.dto.auth.VerifyManagerPinResponse;
 import com.restaurantos.dto.admin.AdminBillDtos;
 import com.restaurantos.dto.admin.AdminDashboardDtos;
@@ -157,7 +158,7 @@ class AdminPhase1ServiceTest {
         AdminBillService service = new AdminBillService(
                 billRepository, paymentRepository, orderRepository, orderItemRepository,
                 orderItemVoidRepository, kitchenWastageRepository, tableRepository,
-                userRepository, auditLogRepository, authService, messagingTemplateProvider);
+                userRepository, auditLogRepository, authService, new ObjectMapper(), messagingTemplateProvider);
 
         AdminBillDtos.AdminBillResponse res = service.voidOrRefundBill(
                 billId,
@@ -187,7 +188,7 @@ class AdminPhase1ServiceTest {
                 .createdAt(now.minus(20, ChronoUnit.MINUTES))
                 .updatedAt(now)
                 .build();
-        TableEntity table = TableEntity.builder().id(tableId).tableNumber("VIP-01").status("OCCUPIED").build();
+        TableEntity table = TableEntity.builder().id(tableId).tableNumber("VIP-01").status("SERVING").build();
 
         OrderItemEntity redItem = OrderItemEntity.builder()
                 .id(UUID.randomUUID())
