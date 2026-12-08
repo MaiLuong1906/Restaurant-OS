@@ -291,6 +291,7 @@ export const ROUTE_REQUIRED_PERMISSIONS: { prefix: string; anyOf: PermissionCode
   // Khối Owner-only
   { prefix: '/pnl', anyOf: [PERMISSIONS.REPORT_FINANCE_PNL_BCG_VIEW] },
   { prefix: '/bcg', anyOf: [PERMISSIONS.REPORT_FINANCE_PNL_BCG_VIEW] },
+  { prefix: '/promotions', anyOf: [PERMISSIONS.MENU_CATALOG_CREATE_UPDATE, PERMISSIONS.REPORT_FINANCE_PNL_BCG_VIEW] },
   { prefix: '/payroll', anyOf: [PERMISSIONS.HR_PAYROLL_TIP_POOL_APPROVE] },
   { prefix: '/ai-hub', anyOf: [PERMISSIONS.SYS_STORE_PROFILE_LAN_UPDATE] },
   { prefix: '/users', anyOf: [PERMISSIONS.USER_ACCOUNT_VIEW] },
