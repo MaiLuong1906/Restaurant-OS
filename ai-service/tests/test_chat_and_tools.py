@@ -775,3 +775,51 @@ def test_confirm_extra_booking_short_affirmative():
     engine = ChatEngine(force_mock_llm=True)
     assert engine._is_confirm_extra_booking_intent("đúng rồi", has_pending_extra=True) is True
     assert engine._is_confirm_extra_booking_intent("đúng rồi", has_pending_extra=False) is False
+
+
+def test_price_range_filter_extracts_min_and_max():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision("món nào từ 40.000 đến 60.000", session_id=str(uuid.uuid4()), update_state=False)
+    assert decision is not None
+    assert decision["name"] == "search_menu"
+    assert decision.get("budget_min") == 40000
+    assert decision["arguments"].get("budget_max") == 60000
+    assert decision.get("strict_over") is False
+    assert decision.get("strict_under") is False
+
+
+def test_bare_voucher_code_triggers_get_voucher():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._extract_voucher_code("WELCOME15 dùng được cho đơn bao nhiêu") == "WELCOME15"
+    decision = engine._simulate_tool_decision("WELCOME15 dùng được cho đơn bao nhiêu", session_id=str(uuid.uuid4()), update_state=False)
+    assert decision is not None
+    assert decision["name"] == "get_voucher"
+
+
+def test_decline_extra_booking_cancels_pending_and_keeps_original():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_decline_extra_booking_intent("thôi không cần nữa") is True
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+        "last_booking_snapshot": {
+            "booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "table_id": "Bàn 02 (Tầng 1 - Sảnh Chính)",
+            "phone": "0901234567",
+        },
+        "last_booking_cancelled": False,
+        "pending_extra_booking": {
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "name": "An",
+            "phone": "0901234567",
+        },
+    }
+    decision = engine._simulate_tool_decision("thôi không cần nữa", session_id=sid, update_state=True)
+    assert decision is None
+    assert "pending_extra_booking" not in engine._session_slots[sid]
+    assert engine._session_slots[sid].get("declined_extra_booking") is True

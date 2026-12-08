@@ -171,6 +171,19 @@ class ChatEngine:
                 return True
         return False
 
+    def _is_decline_extra_booking_intent(self, msg: str) -> bool:
+        cleaned = re.sub(r'[.,!?…]+$', '', msg.strip()).strip()
+        if cleaned in {
+            "không", "khong", "không ạ", "khong a", "thôi", "thoi", "thôi ạ", "thoi a",
+            "no", "nope", "bỏ qua", "bo qua", "hủy", "huy",
+        }:
+            return True
+        return any(kw in msg for kw in [
+            "thôi không cần", "thoi khong can", "không cần nữa", "khong can nua",
+            "không đặt thêm", "khong dat them", "thôi không đặt", "thoi khong dat",
+            "không muốn đặt thêm", "khong muon dat them", "hủy yêu cầu", "huy yeu cau",
+        ])
+
     def _is_availability_check_intent(self, msg: str) -> bool:
         return any(kw in msg for kw in [
             "xem bàn trống", "xem ban trong",
@@ -257,6 +270,9 @@ class ChatEngine:
             re.IGNORECASE,
         )
         if not match:
+            bare_match = re.search(r'(?<![A-Za-z0-9_-])([A-Z]{4,12}\d{1,4})(?![A-Za-z0-9_-])', user_message)
+            if bare_match:
+                return bare_match.group(1)
             return None
         trigger = match.group(1).lower()
         token = match.group(2)
@@ -707,6 +723,14 @@ class ChatEngine:
                     merged_slots["time"] = shifted
                     is_time_shift = True
 
+        # BR3: Từ chối đặt thêm bàn thứ 2 khi đang chờ xác nhận -> hủy yêu cầu đặt thêm, giữ nguyên đơn đầu
+        if prior_slots.get("pending_extra_booking") and self._is_decline_extra_booking_intent(msg):
+            if session_id and update_state:
+                slot_ref = self._session_slots.setdefault(session_id, {})
+                slot_ref.pop("pending_extra_booking", None)
+                slot_ref["declined_extra_booking"] = True
+            return None
+
         # AU2 / BM5: Xác nhận đặt thêm bàn thứ 2 đã lưu ở lượt trước
         if prior_slots.get("pending_extra_booking") and self._is_confirm_extra_booking_intent(msg, has_pending_extra=True):
             pending_extra = dict(prior_slots["pending_extra_booking"])
@@ -864,7 +888,7 @@ class ChatEngine:
             "ưu đãi", "uu dai", "mã giảm", "ma giam", "áp mã", "ap ma",
             "mã khuyến mãi", "code",
         ]
-        has_voucher_keyword = any(kw in msg for kw in voucher_keywords)
+        has_voucher_keyword = any(kw in msg for kw in voucher_keywords) or bool(self._extract_voucher_code(message))
         can_proceed_booking = (
             has_booking_keyword
             and bool(merged_slots.get("date"))
@@ -936,26 +960,43 @@ class ChatEngine:
             budget_min = None
             strict_under = bool(re.search(r'\b(?:dưới|duoi|<)\b', msg))
             strict_over = bool(re.search(r'\b(?:trên|tren|>)\b', msg))
-            min_k_match = re.search(r'(?:trên|tren|từ|tu|tối\s*thiểu|toi\s*thieu|>)\s*(\d+)\s*k\b', msg)
-            min_vnd_match = re.search(
-                r'(?:trên|tren|từ|tu|tối\s*thiểu|toi\s*thieu|>)\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b',
+
+            def _parse_vnd_token(raw_tok: str) -> int:
+                t = raw_tok.strip().lower()
+                if t.endswith("k"):
+                    return int(re.sub(r'[.,k\s]', '', t)) * 1000
+                return int(re.sub(r'[.,\s]', '', t))
+
+            range_match = re.search(
+                r'(?:từ|tu)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\s*(?:đến|den|tới|toi|-|~)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b',
                 msg,
             )
-            if min_k_match:
-                budget_min = int(min_k_match.group(1)) * 1000
-            elif min_vnd_match:
-                budget_min = int(re.sub(r'[.,]', '', min_vnd_match.group(1)))
-
-            if budget_min is None:
-                budget_k_match = re.search(r'(\d+)\s*k\b', msg)
-                budget_vnd_match = re.search(
-                    r'(?:dưới|duoi|tối\s*đa|toi\s*da|tầm|tam|khoảng|khoang|<)\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b',
+            if range_match:
+                budget_min = _parse_vnd_token(range_match.group(1))
+                budget = _parse_vnd_token(range_match.group(2))
+                strict_over = False
+                strict_under = False
+            else:
+                min_k_match = re.search(r'(?:trên|tren|từ|tu|tối\s*thiểu|toi\s*thieu|>)\s*(\d+)\s*k\b', msg)
+                min_vnd_match = re.search(
+                    r'(?:trên|tren|từ|tu|tối\s*thiểu|toi\s*thieu|>)\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b',
                     msg,
                 )
-                if budget_k_match:
-                    budget = int(budget_k_match.group(1)) * 1000
-                elif budget_vnd_match:
-                    budget = int(re.sub(r'[.,]', '', budget_vnd_match.group(1)))
+                if min_k_match:
+                    budget_min = int(min_k_match.group(1)) * 1000
+                elif min_vnd_match:
+                    budget_min = int(re.sub(r'[.,]', '', min_vnd_match.group(1)))
+
+                if budget_min is None:
+                    budget_k_match = re.search(r'(\d+)\s*k\b', msg)
+                    budget_vnd_match = re.search(
+                        r'(?:dưới|duoi|tối\s*đa|toi\s*da|tầm|tam|khoảng|khoang|<)\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b',
+                        msg,
+                    )
+                    if budget_k_match:
+                        budget = int(budget_k_match.group(1)) * 1000
+                    elif budget_vnd_match:
+                        budget = int(re.sub(r'[.,]', '', budget_vnd_match.group(1)))
 
             is_allergy_exclusion = any(kw in msg for kw in [
                 "dị ứng", "di ung", "không có", "khong co", "không chứa", "khong chua",
@@ -1985,6 +2026,15 @@ class ChatEngine:
                                 "Dạ để kiểm tra thông tin bàn đã đặt, bạn vui lòng cung cấp **mã đặt bàn** "
                                 "(hoặc liên hệ hotline **0979880454** nếu bạn không nhớ mã) giúp mình nhé?"
                             )
+                    elif session_slots.pop("declined_extra_booking", False):
+                        snap = session_slots.get("last_booking_snapshot") or {}
+                        b_code = snap.get("booking_code") or session_slots.get("last_booking_code") or ""
+                        b_date = str(snap.get("date") or "")
+                        if re.match(r'^\d{4}-\d{2}-\d{2}$', b_date):
+                            y, m, d = b_date.split("-")
+                            b_date = f"{d}/{m}/{y}"
+                        keep_note = f" Đơn đặt bàn ban đầu của bạn (mã **{b_code}**, ngày **{b_date}** lúc **{snap.get('time', '')}**) vẫn được giữ nguyên ạ!" if b_code else " Đơn đặt bàn ban đầu của bạn vẫn được giữ nguyên ạ!"
+                        final_text = f"Dạ mình đã hủy yêu cầu đặt thêm bàn rồi ạ.{keep_note}"
                     elif session_slots.pop("confirm_extra_booking_prompt", False):
                         pe = session_slots.get("pending_extra_booking") or {}
                         b_date = str(pe.get("date") or "")
@@ -2060,7 +2110,16 @@ class ChatEngine:
                         final_text = "Dạ ngày bạn chọn đã qua rồi ạ. Bạn vui lòng chọn ngày từ hôm nay trở đi để mình kiểm tra bàn trống giúp bạn nhé?"
                     elif has_booking_kw and req_time and (req_time < "10:00" or req_time > "22:30"):
                         final_text = "Dạ nhà hàng Phố Cổ chỉ mở cửa từ 10:00 đến 22:30 hàng ngày ạ. Bạn vui lòng chọn khung giờ trong khoảng 10:00 – 22:30 giúp mình nhé?"
-                    elif has_booking_kw and (not session_slots.get("date") or not session_slots.get("time") or not session_slots.get("party_size")):
+                    elif (
+                        has_booking_kw
+                        and (not session_slots.get("date") or not session_slots.get("time") or not session_slots.get("party_size"))
+                        and not (
+                            self._detect_unmatched_policy_topic(msg_lower, chunks)
+                            and not session_slots.get("date")
+                            and not session_slots.get("time")
+                            and not session_slots.get("party_size")
+                        )
+                    ):
                         known_parts = []
                         if session_slots.get("party_size"):
                             known_parts.append(f"cho {session_slots['party_size']} người")
