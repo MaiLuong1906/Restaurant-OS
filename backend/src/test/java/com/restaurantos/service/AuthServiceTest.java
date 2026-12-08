@@ -211,39 +211,105 @@ class AuthServiceTest {
     }
 
     @Test
-    @DisplayName("Đăng nhập sai 5 lần liên tiếp -> lần thứ 6 bị khóa tạm 429 Too Many Requests")
-    void loginStaff_rateLimitAfter5FailedAttempts_throws429() {
+    @DisplayName("loginStaff với password null trả về 401 thay vì 500 NullPointerException")
+    void loginStaff_nullPasswordInput_throws401() {
+        assertThatThrownBy(() -> authService.loginStaff(new LoginRequest("0908888888", null), "10.0.0.9"))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    @DisplayName("Đăng nhập sai 3 lần liên tiếp từ cùng IP -> lần thứ 4 bị khóa tạm 429, không khóa nhân viên ở IP khác")
+    void loginStaff_rateLimitAfter3FailedAttempts_throws429_andDoesNotLockOtherIp() {
         UserEntity waiter = buildUser("WAITER", "waiter1", "0907777777", "secret123", null, true);
         when(userRepository.findByPhoneAndDeletedAtIsNull("0907777777")).thenReturn(Optional.of(waiter));
 
-        for (int i = 0; i < 5; i++) {
-            assertThatThrownBy(() -> authService.loginStaff(new LoginRequest("0907777777", "wrongpass")))
+        for (int i = 0; i < 3; i++) {
+            assertThatThrownBy(() -> authService.loginStaff(new LoginRequest("0907777777", "wrongpass"), "10.0.0.1"))
                     .isInstanceOf(ResponseStatusException.class)
                     .extracting(e -> ((ResponseStatusException) e).getStatusCode())
                     .isEqualTo(HttpStatus.UNAUTHORIZED);
         }
 
-        assertThatThrownBy(() -> authService.loginStaff(new LoginRequest("0907777777", "secret123")))
+        // Cùng IP 10.0.0.1 bị khóa 429 kể cả khi nhập đúng mật khẩu
+        assertThatThrownBy(() -> authService.loginStaff(new LoginRequest("0907777777", "secret123"), "10.0.0.1"))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+
+        // Nhân viên thật đăng nhập từ IP khác 10.0.0.2 không bị DoS khóa SĐT
+        LoginResponse okFromOtherIp = authService.loginStaff(new LoginRequest("0907777777", "secret123"), "10.0.0.2");
+        assertThat(okFromOtherIp.accessToken()).isNotBlank();
+    }
+
+    @Test
+    @DisplayName("Staff login: tài khoản không tồn tại chỉ khóa theo IP nguồn, không khóa SĐT")
+    void loginStaff_unknownAccount_rateLimitsByIpOnly() {
+        when(userRepository.findByPhoneAndDeletedAtIsNull("0999999999")).thenReturn(Optional.empty());
+        when(userRepository.findByUsernameAndDeletedAtIsNull("0999999999")).thenReturn(Optional.empty());
+        when(userRepository.findByEmployeeCodeIgnoreCaseAndDeletedAtIsNull("0999999999")).thenReturn(Optional.empty());
+
+        for (int i = 0; i < 3; i++) {
+            assertThatThrownBy(() -> authService.loginStaff(new LoginRequest("0999999999", "wrong"), "10.0.0.50"))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                    .isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+
+        // IP 10.0.0.50 bị chặn 429
+        assertThatThrownBy(() -> authService.loginStaff(new LoginRequest("0999999999", "wrong"), "10.0.0.50"))
                 .isInstanceOf(ResponseStatusException.class)
                 .extracting(e -> ((ResponseStatusException) e).getStatusCode())
                 .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
     }
 
     @Test
-    @DisplayName("KDS PIN sai 5 lần liên tiếp trên cùng tablet -> lần thứ 6 bị khóa tạm 429")
-    void loginKdsPin_rateLimitAfter5FailedAttempts_throws429() {
+    @DisplayName("KDS PIN sai 3 lần liên tiếp từ cùng IP (dù đổi tabletId) -> lần thứ 4 bị khóa tạm 429")
+    void loginKdsPin_rateLimitByIpPreventsTabletIdBypass_throws429() {
         UserEntity chef = buildUser("CHEF", "chef1", "0902222222", "pass", "2222", true);
         when(userRepository.findActiveUsersWithPinByRoleCodes(List.of("CHEF", "MANAGER", "OWNER")))
                 .thenReturn(List.of(chef));
 
-        for (int i = 0; i < 5; i++) {
-            assertThatThrownBy(() -> authService.loginKdsPin(new KdsPinLoginRequest("9999", "tablet-rate")))
+        String[] rotatingTablets = {"tablet-a", "tablet-b", "tablet-c"};
+        for (String tablet : rotatingTablets) {
+            assertThatThrownBy(() -> authService.loginKdsPin(new KdsPinLoginRequest("9999", tablet), "192.168.1.50"))
                     .isInstanceOf(ResponseStatusException.class)
                     .extracting(e -> ((ResponseStatusException) e).getStatusCode())
                     .isEqualTo(HttpStatus.UNAUTHORIZED);
         }
 
-        assertThatThrownBy(() -> authService.loginKdsPin(new KdsPinLoginRequest("2222", "tablet-rate")))
+        // Đổi sang tablet-d và nhập đúng PIN từ cùng IP vẫn bị khóa 429
+        assertThatThrownBy(() -> authService.loginKdsPin(new KdsPinLoginRequest("2222", "tablet-d"), "192.168.1.50"))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+
+        // Trạm KDS thật ở IP khác vẫn hoạt động bình thường
+        KdsSessionResponse okFromRealTablet = authService.loginKdsPin(new KdsPinLoginRequest("2222", "tablet-main-kitchen"), "192.168.1.51");
+        assertThat(okFromRealTablet.accessToken()).isNotBlank();
+    }
+
+    @Test
+    @DisplayName("Verify Manager PIN sai 3 lần liên tiếp từ cùng IP -> lần thứ 4 bị khóa tạm 429")
+    void verifyManagerPin_rateLimitAfter3FailedAttempts_throws429() {
+        UserEntity manager = buildUser("MANAGER", "mgr1", "0903333333", "pass", "8841", true);
+        when(userRepository.findActiveUsersWithPinByRoleCodes(List.of("MANAGER", "OWNER")))
+                .thenReturn(List.of(manager));
+
+        for (int i = 0; i < 3; i++) {
+            assertThatThrownBy(() -> authService.verifyManagerPin(
+                    new VerifyManagerPinRequest("0000", Permission.POS_DISCOUNT_OVERRIDE_APPROVE.getAuthority(), 10),
+                    "192.168.1.80"))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                    .isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+
+        // Lần thứ 4 kể cả nhập đúng PIN vẫn bị khóa 429
+        assertThatThrownBy(() -> authService.verifyManagerPin(
+                new VerifyManagerPinRequest("8841", Permission.POS_DISCOUNT_OVERRIDE_APPROVE.getAuthority(), 10),
+                "192.168.1.80"))
                 .isInstanceOf(ResponseStatusException.class)
                 .extracting(e -> ((ResponseStatusException) e).getStatusCode())
                 .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);

@@ -90,8 +90,8 @@ function StaffLoginContent() {
       setPasswordError('Vui lòng nhập mật khẩu');
       return;
     }
-    if (password.length < 4) {
-      setPasswordError('Mật khẩu phải có ít nhất 4 ký tự.');
+    if (password.length < 6) {
+      setPasswordError('Mật khẩu có ít nhất 6 ký tự.');
       return;
     }
 
