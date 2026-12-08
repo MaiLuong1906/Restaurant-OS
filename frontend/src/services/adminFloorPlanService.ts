@@ -111,8 +111,8 @@ export const adminFloorPlanService = {
     });
   },
 
-  getTables(): Promise<AdminTableDto[]> {
-    return fetchApi<AdminTableDto[]>('/tables');
+  getTables(includeAdminQr = false): Promise<AdminTableDto[]> {
+    return fetchApi<AdminTableDto[]>(includeAdminQr ? '/admin/tables' : '/tables');
   },
 
   getOrderDetail(orderId: string): Promise<AdminOrderDetailDto> {

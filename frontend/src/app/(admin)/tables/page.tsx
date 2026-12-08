@@ -154,7 +154,7 @@ export default function AdminTablesPage() {
     try {
       const [fetchedZones, fetchedTables] = await Promise.all([
         adminFloorPlanService.getZones(),
-        adminFloorPlanService.getTables(),
+        adminFloorPlanService.getTables(canManageLayout),
       ]);
       setZones(fetchedZones);
       setTables(fetchedTables);
@@ -165,7 +165,7 @@ export default function AdminTablesPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [canManageLayout]);
 
   React.useEffect(() => {
     void syncFloorPlan(false);
