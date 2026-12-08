@@ -13,9 +13,9 @@ import com.restaurantos.repository.DiningZoneRepository;
 import com.restaurantos.repository.OrderRepository;
 import com.restaurantos.repository.RestaurantTableRepository;
 import com.restaurantos.repository.TableReservationRepository;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
@@ -40,7 +40,6 @@ import java.util.UUID;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class AdminFloorPlanService {
 
     private static final Set<String> ALLOWED_SHAPES = Set.of("RECTANGLE", "CIRCLE", "ROUND_VIP", "SQUARE");
@@ -59,6 +58,45 @@ public class AdminFloorPlanService {
     private final TableReservationRepository tableReservationRepository;
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
     private final ObjectProvider<ObjectMapper> objectMapperProvider;
+    private final ObjectProvider<TableService> tableServiceProvider;
+
+    public AdminFloorPlanService(
+            DiningZoneRepository diningZoneRepository,
+            RestaurantTableRepository restaurantTableRepository,
+            OrderRepository orderRepository,
+            TableReservationRepository tableReservationRepository,
+            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider,
+            ObjectProvider<ObjectMapper> objectMapperProvider
+    ) {
+        this(
+                diningZoneRepository,
+                restaurantTableRepository,
+                orderRepository,
+                tableReservationRepository,
+                messagingTemplateProvider,
+                objectMapperProvider,
+                null
+        );
+    }
+
+    @Autowired
+    public AdminFloorPlanService(
+            DiningZoneRepository diningZoneRepository,
+            RestaurantTableRepository restaurantTableRepository,
+            OrderRepository orderRepository,
+            TableReservationRepository tableReservationRepository,
+            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider,
+            ObjectProvider<ObjectMapper> objectMapperProvider,
+            ObjectProvider<TableService> tableServiceProvider
+    ) {
+        this.diningZoneRepository = diningZoneRepository;
+        this.restaurantTableRepository = restaurantTableRepository;
+        this.orderRepository = orderRepository;
+        this.tableReservationRepository = tableReservationRepository;
+        this.messagingTemplateProvider = messagingTemplateProvider;
+        this.objectMapperProvider = objectMapperProvider;
+        this.tableServiceProvider = tableServiceProvider;
+    }
 
     // ─── Zones CRUD ───────────────────────────────────────────────────────────
 
@@ -96,7 +134,13 @@ public class AdminFloorPlanService {
                 .name(normalizedName)
                 .displayOrder(displayOrder)
                 .build();
-        DiningZoneEntity saved = diningZoneRepository.save(entity);
+        DiningZoneEntity saved;
+        try {
+            saved = diningZoneRepository.save(entity);
+            diningZoneRepository.flush();
+        } catch (DataIntegrityViolationException ex) {
+            throw BusinessException.conflict("ZONE_NAME_DUPLICATE", "Tên khu vực đã tồn tại: " + normalizedName);
+        }
 
         publishFloorPlanEventAfterCommit("FLOOR_PLAN_UPDATED", List.of());
         return new AdminFloorPlanDtos.AdminZoneResponse(saved.getId(), saved.getName(), saved.getDisplayOrder(), 0L);
@@ -116,7 +160,13 @@ public class AdminFloorPlanService {
         if (request.displayOrder() != null) {
             zone.setDisplayOrder(request.displayOrder());
         }
-        DiningZoneEntity saved = diningZoneRepository.save(zone);
+        DiningZoneEntity saved;
+        try {
+            saved = diningZoneRepository.save(zone);
+            diningZoneRepository.flush();
+        } catch (DataIntegrityViolationException ex) {
+            throw BusinessException.conflict("ZONE_NAME_DUPLICATE", "Tên khu vực đã tồn tại: " + normalizedName);
+        }
         long tableCount = restaurantTableRepository.countByZone_Id(zoneId);
 
         publishFloorPlanEventAfterCommit("FLOOR_PLAN_UPDATED", List.of());
@@ -141,6 +191,42 @@ public class AdminFloorPlanService {
 
     // ─── Tables CRUD & Layout ─────────────────────────────────────────────────
 
+    @Transactional(readOnly = true)
+    public List<OrderDtos.TableResponse> listTables() {
+        Map<UUID, String> qrByTableId = new HashMap<>();
+        List<RestaurantTableEntity> allEntities = restaurantTableRepository.findAll();
+        for (RestaurantTableEntity entity : allEntities) {
+            if (entity.getId() != null) {
+                qrByTableId.put(entity.getId(), entity.getQrCodeToken());
+            }
+        }
+
+        TableService tableService = tableServiceProvider != null ? tableServiceProvider.getIfAvailable() : null;
+        if (tableService != null) {
+            return tableService.getAllTables().stream()
+                    .map(t -> new OrderDtos.TableResponse(
+                            t.id(),
+                            t.tableNumber(),
+                            t.capacity(),
+                            t.status(),
+                            t.currentOrderId(),
+                            t.zoneId(),
+                            t.zoneName(),
+                            t.occupiedAt(),
+                            t.mergedIntoTableId(),
+                            t.mergedIntoTableNumber(),
+                            t.mergedMemberTables(),
+                            qrByTableId.get(t.id()),
+                            t.layoutCoordinates()
+                    ))
+                    .toList();
+        }
+
+        return allEntities.stream()
+                .map(t -> toTableResponse(t, parseCoordinates(t.getLayoutCoordinates())))
+                .toList();
+    }
+
     @Transactional
     public OrderDtos.TableResponse createTable(AdminFloorPlanDtos.CreateTableRequest request) {
         String normalizedNumber = request.tableNumber().trim();
@@ -163,7 +249,13 @@ public class AdminFloorPlanService {
                 .layoutCoordinates(serializeCoordinates(coords))
                 .build();
 
-        RestaurantTableEntity saved = restaurantTableRepository.save(entity);
+        RestaurantTableEntity saved;
+        try {
+            saved = restaurantTableRepository.save(entity);
+            restaurantTableRepository.flush();
+        } catch (DataIntegrityViolationException ex) {
+            throw BusinessException.conflict("TABLE_NUMBER_DUPLICATE", "Mã bàn đã tồn tại: " + normalizedNumber);
+        }
         publishFloorPlanEventAfterCommit("FLOOR_PLAN_UPDATED", List.of(saved.getId()));
         return toTableResponse(saved, coords);
     }
@@ -190,7 +282,13 @@ public class AdminFloorPlanService {
                 : parseCoordinates(table.getLayoutCoordinates());
         table.setLayoutCoordinates(serializeCoordinates(coords));
 
-        RestaurantTableEntity saved = restaurantTableRepository.save(table);
+        RestaurantTableEntity saved;
+        try {
+            saved = restaurantTableRepository.save(table);
+            restaurantTableRepository.flush();
+        } catch (DataIntegrityViolationException ex) {
+            throw BusinessException.conflict("TABLE_NUMBER_DUPLICATE", "Mã bàn đã tồn tại: " + normalizedNumber);
+        }
         publishFloorPlanEventAfterCommit("FLOOR_PLAN_UPDATED", List.of(saved.getId()));
         return toTableResponse(saved, coords);
     }
@@ -346,6 +444,7 @@ public class AdminFloorPlanService {
             OrderDtos.TableLayoutCoordinates parsed = getObjectMapper().readValue(rawJson, OrderDtos.TableLayoutCoordinates.class);
             return parsed != null ? sanitizeCoordinates(parsed) : OrderDtos.TableLayoutCoordinates.defaultCoordinates();
         } catch (Exception ex) {
+            log.warn("Không thể parse layout_coordinates JSON '{}': {}", rawJson, ex.getMessage());
             return OrderDtos.TableLayoutCoordinates.defaultCoordinates();
         }
     }

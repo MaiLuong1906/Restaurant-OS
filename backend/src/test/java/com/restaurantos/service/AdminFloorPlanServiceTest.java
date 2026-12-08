@@ -357,7 +357,7 @@ class AdminFloorPlanServiceTest {
 
         service.deleteTable(tableId);
         verify(restaurantTableRepository).delete(table);
-        verify(restaurantTableRepository).flush();
+        verify(restaurantTableRepository, org.mockito.Mockito.atLeastOnce()).flush();
     }
 
     @Test
@@ -374,5 +374,41 @@ class AdminFloorPlanServiceTest {
         assertThatThrownBy(() -> service.batchUpdateLayout(req))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode()).isEqualTo("DUPLICATE_TABLE_IN_LAYOUT"));
+    }
+
+    @Test
+    void createZone_raceConditionConstraintViolation_throws409ZoneNameDuplicate() {
+        when(diningZoneRepository.existsByNameIgnoreCase("Tầng 3")).thenReturn(false);
+        when(diningZoneRepository.save(any(DiningZoneEntity.class)))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("duplicate key"));
+
+        assertThatThrownBy(() -> service.createZone(new AdminFloorPlanDtos.CreateZoneRequest("Tầng 3", 3)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(be.getErrorCode()).isEqualTo("ZONE_NAME_DUPLICATE");
+                });
+    }
+
+    @Test
+    void createTable_raceConditionConstraintViolation_throws409TableNumberDuplicate() {
+        UUID zoneId = UUID.randomUUID();
+        DiningZoneEntity zone = DiningZoneEntity.builder().id(zoneId).name("Tầng 1").displayOrder(1).build();
+        when(restaurantTableRepository.existsByTableNumberIgnoreCase("A99")).thenReturn(false);
+        when(diningZoneRepository.findById(zoneId)).thenReturn(Optional.of(zone));
+        when(restaurantTableRepository.existsByQrCodeToken(any())).thenReturn(false);
+        when(restaurantTableRepository.save(any(RestaurantTableEntity.class)))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("duplicate key"));
+
+        assertThatThrownBy(() -> service.createTable(
+                new AdminFloorPlanDtos.CreateTableRequest("A99", zoneId, 4, null)
+        ))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(be.getErrorCode()).isEqualTo("TABLE_NUMBER_DUPLICATE");
+                });
     }
 }

@@ -72,6 +72,13 @@ public class AdminFloorPlanController {
 
     // ─── Tables & Layout ──────────────────────────────────────────────────────
 
+    @GetMapping("/tables")
+    @PreAuthorize("hasAuthority('TABLE:FLOOR_LAYOUT:UPDATE')")
+    @Operation(summary = "Lấy danh sách bàn đầy đủ (kèm qrCodeToken & layoutCoordinates) cho Quản lý/Chủ quán")
+    public ResponseEntity<ApiResponse<List<OrderDtos.TableResponse>>> listTablesForAdmin() {
+        return ResponseEntity.ok(ApiResponse.success(adminFloorPlanService.listTables()));
+    }
+
     @PostMapping("/tables")
     @PreAuthorize("hasAuthority('TABLE:FLOOR_LAYOUT:UPDATE')")
     @Operation(summary = "Thêm bàn ăn mới vào sơ đồ")

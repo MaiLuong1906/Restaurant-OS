@@ -182,4 +182,29 @@ class AdminFloorPlanControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
     }
+
+    @Test
+    @WithMockUser(authorities = {"TABLE:FLOOR_PLAN:VIEW"})
+    void listTablesForAdmin_withoutLayoutUpdateAuthority_returns403() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/tables"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(authorities = {"TABLE:FLOOR_LAYOUT:UPDATE"})
+    void listTablesForAdmin_withLayoutUpdateAuthority_returns200WithQrCodeToken() throws Exception {
+        UUID tableId = UUID.randomUUID();
+        UUID zoneId = UUID.randomUUID();
+        when(adminFloorPlanService.listTables()).thenReturn(List.of(
+                new OrderDtos.TableResponse(
+                        tableId, "A01", 4, "VACANT", null, zoneId, "Tầng 1", null, null, null, null,
+                        "TBL-ADMIN-SECRET", OrderDtos.TableLayoutCoordinates.defaultCoordinates()
+                )
+        ));
+
+        mockMvc.perform(get("/api/v1/admin/tables"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data[0].qrCodeToken").value("TBL-ADMIN-SECRET"));
+    }
 }

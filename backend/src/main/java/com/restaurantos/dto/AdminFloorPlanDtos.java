@@ -79,6 +79,7 @@ public final class AdminFloorPlanDtos {
 
     public record BatchUpdateTableLayoutRequest(
             @NotEmpty(message = "Danh sách bàn cập nhật tọa độ không được để trống")
+            @Size(max = 200, message = "Tối đa 200 bàn trong một lần cập nhật sơ đồ")
             List<@Valid TableLayoutItem> tables
     ) {}
 }

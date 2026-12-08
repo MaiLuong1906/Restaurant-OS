@@ -1259,7 +1259,7 @@ public class TableService {
                 mergedIntoTableId,
                 mergedIntoTableNumber,
                 mergedMemberTables,
-                t.getQrCodeToken(),
+                null,
                 parseLayoutCoordinates(t.getLayoutCoordinates())
         );
     }
