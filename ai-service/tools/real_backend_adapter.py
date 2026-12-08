@@ -51,7 +51,7 @@ class RealBackendAdapter:
         try:
             resp = self._client.get(url)
             if resp.status_code != 200:
-                logger.error(f"Failed to fetch dishes from BE: {resp.status_code} - {resp.text}")
+                logger.error("Failed to fetch dishes from BE: status=%d", resp.status_code)
                 return {"is_mock": False, "status": "failed", "dishes": []}
 
             body = resp.json()
@@ -151,7 +151,7 @@ class RealBackendAdapter:
         try:
             resp = self._client.get(url, params=params)
             if resp.status_code != 200:
-                logger.error(f"BE error checking available tables: {resp.status_code} - {resp.text}")
+                logger.error("BE error checking available tables: status=%d", resp.status_code)
                 return {"is_mock": False, "status": "failed", "available_tables": []}
 
             tables_data = resp.json().get("data", [])
@@ -215,16 +215,35 @@ class RealBackendAdapter:
         try:
             resp = self._client.post(url, json=payload, headers=headers)
             if resp.status_code not in (200, 201):
-                err_msg = resp.text
+                logger.error("BE error creating reservation: status=%d", resp.status_code)
+                if resp.status_code >= 500:
+                    return {
+                        "is_mock": False,
+                        "status": "failed",
+                        "message": "Hệ thống đặt bàn hiện đang gặp sự cố, quý khách vui lòng thử lại sau giây lát ạ."
+                    }
+
+                # Chỉ lấy message nghiệp vụ ngắn từ JSON 4xx; tuyệt đối không lộ resp.text hay stacktrace
+                safe_msg = None
                 try:
-                    err_msg = resp.json().get("message", err_msg)
+                    raw_msg = resp.json().get("message")
+                    if isinstance(raw_msg, str):
+                        cleaned = raw_msg.strip()
+                        lowered = cleaned.lower()
+                        unsafe_markers = ("exception", "traceback", "<html", "sql", "jdbc", "org.springframework")
+                        if cleaned and len(cleaned) <= 200 and not any(m in lowered for m in unsafe_markers):
+                            safe_msg = cleaned
                 except Exception:
-                    pass
-                logger.error(f"BE error creating reservation: {resp.status_code} - {err_msg}")
+                    safe_msg = None
+
                 return {
                     "is_mock": False,
                     "status": "failed",
-                    "message": f"Đặt bàn không thành công: {err_msg}"
+                    "message": (
+                        f"Đặt bàn không thành công: {safe_msg}"
+                        if safe_msg
+                        else "Rất tiếc không thể hoàn tất đặt bàn lúc này, quý khách vui lòng chọn bàn hoặc khung giờ khác ạ."
+                    ),
                 }
 
             res_data = resp.json().get("data", {})
@@ -302,11 +321,11 @@ class RealBackendAdapter:
                     "message": f"Không thể hủy đặt bàn {clean_code}. Quý khách vui lòng kiểm tra lại mã đặt bàn và số điện thoại ạ."
                 }
         except Exception as e:
-            logger.error(f"Error cancelling booking on BE: {e}")
+            logger.error("Error cancelling booking on BE: %s", type(e).__name__)
             return {
                 "is_mock": False,
                 "status": "failed",
-                "message": f"Lỗi kết nối khi hủy đặt bàn {clean_code}"
+                "message": "Hệ thống hủy đặt bàn tạm thời gặp sự cố kết nối, quý khách vui lòng thử lại sau giây lát ạ."
             }
 
     def get_voucher(self, phone: Optional[str] = None, booking_code: Optional[str] = None) -> Dict[str, Any]:

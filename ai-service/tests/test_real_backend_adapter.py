@@ -276,3 +276,31 @@ def test_cancel_without_booking_code_returns_none():
     engine = ChatEngine()
     decision = engine._simulate_tool_decision("Hủy bàn vừa đặt giúp mình")
     assert decision is None, "Không được sinh tool call với mã giả khi chưa có mã đặt bàn"
+
+
+def test_create_booking_backend_500_returns_friendly_message_without_leak():
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            500,
+            text="org.springframework.dao.DataAccessException: JDBC connection refused for 0901234567",
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(mock_handler))
+    adapter = RealBackendAdapter(base_url="http://localhost:8080/api/v1", client=client)
+
+    res = adapter.create_booking(
+        name="Nguyễn Văn C",
+        phone="0901234567",
+        date="2026-12-20",
+        time="19:00",
+        party_size=4,
+        table_id="e8f7a6b5-0000-1111-2222-333344445555",
+    )
+
+    assert res["status"] == "failed"
+    assert "booking" not in res
+    msg = res["message"]
+    assert "vui lòng thử lại" in msg.lower()
+    assert "DataAccessException" not in msg
+    assert "JDBC" not in msg
+    assert "0901234567" not in msg

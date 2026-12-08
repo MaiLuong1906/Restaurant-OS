@@ -147,20 +147,28 @@ export function DishFormModal({
     }
   };
 
-  // Khi chuyển isCombo = false → xóa comboItems
+  // Loại bỏ chính món đang chỉnh sửa khỏi danh sách món con để tránh tự chứa chính nó
+  const selectableDishes = React.useMemo(
+    () => availableDishes.filter((d) => !dish || d.id !== dish.id),
+    [availableDishes, dish]
+  );
+
+  // Khi chuyển isCombo = false → xóa comboItems; khi bật isCombo = true → lọc bỏ chính nó nếu có
   const handleIsComboChange = (checked: boolean) => {
     setForm((prev) => ({
       ...prev,
       isCombo: checked,
       category: checked ? 'COMBO' : (prev.category === 'COMBO' ? 'MAIN' : prev.category),
-      comboItems: checked ? prev.comboItems : [],
+      comboItems: checked
+        ? prev.comboItems.filter((ci) => !dish || ci.dishId !== dish.id)
+        : [],
     }));
   };
 
   const handleAddComboItem = () => {
-    // Thêm item trống đầu tiên chưa có trong danh sách
+    // Thêm item trống đầu tiên chưa có trong danh sách (đã loại trừ chính món đang sửa)
     const usedIds = new Set(form.comboItems.map((ci) => ci.dishId));
-    const nextDish = availableDishes.find((d) => !usedIds.has(d.id));
+    const nextDish = selectableDishes.find((d) => !usedIds.has(d.id));
     if (!nextDish) return;
     setForm((prev) => ({
       ...prev,
@@ -195,12 +203,8 @@ export function DishFormModal({
       newErrors.price = 'Giá phải là số nguyên VND không âm';
     }
     if (form.isCombo) {
-      if (form.comboItems.length < 2) {
-        newErrors.combo = 'Combo phải có ít nhất 2 món thành phần';
-      } else {
-        const validation = dishService.validateComboItems(form.comboItems);
-        if (!validation.valid) newErrors.combo = validation.error;
-      }
+      const validation = dishService.validateComboItems(form.comboItems, dish?.id);
+      if (!validation.valid) newErrors.combo = validation.error;
     }
 
     // Validate Option Groups
@@ -544,7 +548,7 @@ export function DishFormModal({
               <button
                 type="button"
                 onClick={handleAddComboItem}
-                disabled={form.comboItems.length >= availableDishes.length}
+                disabled={form.comboItems.length >= selectableDishes.length}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-200 rounded-lg font-mono text-xs font-bold uppercase cursor-pointer transition-colors disabled:opacity-40"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -565,7 +569,7 @@ export function DishFormModal({
             <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
               {form.comboItems.map((item, index) => {
                 const usedIds = new Set(form.comboItems.map((ci, i) => i !== index ? ci.dishId : ''));
-                const selectedDish = availableDishes.find((d) => d.id === item.dishId);
+                const selectedDish = selectableDishes.find((d) => d.id === item.dishId);
 
                 return (
                   <div
@@ -578,7 +582,7 @@ export function DishFormModal({
                       onChange={(e) => handleComboItemChange(index, 'dishId', e.target.value)}
                       className="flex-1 px-2.5 py-1.5 bg-white border border-stone-200 rounded-lg text-stone-900 text-xs font-medium focus:outline-none focus:border-ops-brand transition-colors min-w-0"
                     >
-                      {availableDishes
+                      {selectableDishes
                         .filter((d) => d.id === item.dishId || !usedIds.has(d.id))
                         .map((d) => (
                           <option key={d.id} value={d.id}>

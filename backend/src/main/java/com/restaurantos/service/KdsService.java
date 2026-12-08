@@ -14,8 +14,8 @@ import com.restaurantos.entity.UserEntity;
 import com.restaurantos.repository.OrderItemRepository;
 import com.restaurantos.repository.OrderItemVoidRepository;
 import com.restaurantos.repository.OrderRepository;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.core.Authentication;
@@ -41,7 +41,6 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 @Transactional(readOnly = true)
 public class KdsService {
@@ -66,6 +65,29 @@ public class KdsService {
     private final OrderItemRepository orderItemRepository;
     private final OrderItemVoidRepository orderItemVoidRepository;
     private final SimpMessagingTemplate messagingTemplate;
+    private final BomStockDeductionService bomStockDeductionService;
+
+    public KdsService(
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            OrderItemVoidRepository orderItemVoidRepository,
+            SimpMessagingTemplate messagingTemplate) {
+        this(orderRepository, orderItemRepository, orderItemVoidRepository, messagingTemplate, null);
+    }
+
+    @Autowired
+    public KdsService(
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            OrderItemVoidRepository orderItemVoidRepository,
+            SimpMessagingTemplate messagingTemplate,
+            BomStockDeductionService bomStockDeductionService) {
+        this.orderRepository = orderRepository;
+        this.orderItemRepository = orderItemRepository;
+        this.orderItemVoidRepository = orderItemVoidRepository;
+        this.messagingTemplate = messagingTemplate;
+        this.bomStockDeductionService = bomStockDeductionService;
+    }
 
     /**
      * K1: Lấy danh sách ticket còn việc hiển thị trên KDS.
@@ -126,11 +148,13 @@ public class KdsService {
                     UUID tableId = order.getTableId();
                     String orderCode = order.getOrderCode();
 
+                    List<OrderItemEntity> transitionedItems = new ArrayList<>();
                     for (OrderItemEntity item : items) {
                         if ("WAITING".equalsIgnoreCase(item.getStatus())) {
                             item.setStatus("READY");
                             item.setUpdatedAt(now);
                             hasWaiting = true;
+                            transitionedItems.add(item);
                             transitions.add(new ItemStatusTransition(
                                     item.getId(), "READY", tableId, order.getId(), orderCode, null, now));
                         }
@@ -138,6 +162,9 @@ public class KdsService {
 
                     if (hasWaiting) {
                         orderItemRepository.saveAll(items);
+                        if (bomStockDeductionService != null) {
+                            bomStockDeductionService.deductForOrderItems(transitionedItems);
+                        }
                         publishTransitionsAfterCommit(transitions);
                     }
 
@@ -193,6 +220,10 @@ public class KdsService {
         item.setStatus(targetStatus);
         item.setUpdatedAt(now);
         OrderItemEntity saved = orderItemRepository.save(item);
+
+        if ("READY".equals(targetStatus) && bomStockDeductionService != null) {
+            bomStockDeductionService.deductForOrderItems(List.of(saved));
+        }
 
         OrderEntity order = resolveOrderForItem(saved);
         Long updatedOrderTotal = null;
@@ -278,6 +309,9 @@ public class KdsService {
 
         if (hasWaiting) {
             orderItemRepository.saveAll(foundItems);
+            if (bomStockDeductionService != null) {
+                bomStockDeductionService.deductForOrderItems(transitionedItems);
+            }
         }
 
         List<UUID> distinctOrderIds = foundItems.stream()

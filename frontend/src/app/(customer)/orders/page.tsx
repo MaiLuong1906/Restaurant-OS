@@ -65,6 +65,7 @@ export default function CustomerOrdersTrackingPage() {
     connectSharedCart,
     syncOrder,
     applyRealtimeOrderItemStatus,
+    completeOrderPayment,
     recordItemNudge,
     registerDishImages,
     clearPlacedBatches,
@@ -217,6 +218,23 @@ export default function CustomerOrdersTrackingPage() {
               ) {
                 triggerHaptic(35);
               }
+            } else if (
+              payload?.type === 'ORDER_PAID' &&
+              (!payload.orderId || payload.orderId === activeOrderId)
+            ) {
+              triggerHaptic(35);
+              completeOrderPayment({
+                orderId: payload.orderId || activeOrderId,
+                orderCode: payload.orderCode || activeOrderCode,
+                billCode: payload.billCode ?? null,
+                finalAmount:
+                  typeof payload.finalAmount === 'number'
+                    ? payload.finalAmount
+                    : displayTotalAmount,
+                paymentMethod: payload.paymentMethod ?? 'VIETQR',
+                paidAt: payload.timestamp ?? null,
+              });
+              router.replace('/payment-success');
             }
           } catch {
             // Bỏ qua frame STOMP không hợp lệ
@@ -255,8 +273,12 @@ export default function CustomerOrdersTrackingPage() {
     tableId,
     tableToken,
     activeOrderId,
+    activeOrderCode,
+    displayTotalAmount,
     fetchOrderDetails,
     applyRealtimeOrderItemStatus,
+    completeOrderPayment,
+    router,
   ]);
 
   // Smart Polling fallback (AC-06 & Rule 04: Chu kỳ 15s, tự ngắt khi 100% SERVED, tạm dừng khi ẩn tab)

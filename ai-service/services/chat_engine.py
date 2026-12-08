@@ -2,6 +2,7 @@ from typing import Iterator, Dict, Any, List, Optional
 import datetime
 import json
 import os
+import time
 import uuid
 import re
 import unicodedata
@@ -167,10 +168,6 @@ class ChatEngine:
                 slots["time"] = f"{hour:02d}:{minute:02d}"
         elif "trưa" in msg or "trua" in msg:
             slots["time"] = "12:00"
-
-        # Nếu khách nói "7h tối" / "buổi tối" mà chưa ghi rõ ngày thì mặc định là tối hôm nay
-        if "date" not in slots and ("tối" in msg or "toi" in msg) and "time" in slots:
-            slots["date"] = today.strftime("%Y-%m-%d")
 
         # 4. Party size
         if "3 người lớn 2 trẻ em" in msg:
@@ -445,10 +442,13 @@ class ChatEngine:
             else:
                 messages.append({"role": "user", "content": user_message})
             return self.llm_provider.chat(messages)
+        except TimeoutError:
+            raise
         except Exception:
             return None
 
     def process_chat_stream(self, session_id: str, user_message: str) -> Iterator[Dict[str, Any]]:
+        start_ts = time.perf_counter()
         user_message = unicodedata.normalize("NFC", user_message)
 
         # 1. Đọc lịch sử hội thoại của session trước khi ghi tin nhắn mới (tối đa 12 lượt gần nhất, cũ -> mới)
@@ -474,162 +474,175 @@ class ChatEngine:
         # 4. Log incoming user message sau khi đã lấy history trước đó
         self.chat_logger.log_message(session_id, "user", user_message)
 
-        while loop_count < max_loops:
-            loop_count += 1
-            if tool_call and loop_count == 1:
-                tool_name = tool_call["name"]
-                args = tool_call["arguments"]
-                yield {"event": "text", "data": "Dạ, để mình kiểm tra hệ thống giúp bạn ngay nhé...\n"}
-                tool_result = self.tool_executor.execute(tool_name, args)
-                executed_tools.append({"tool": tool_name, "args": args, "result": tool_result})
+        try:
+            while loop_count < max_loops:
+                loop_count += 1
+                if tool_call and loop_count == 1:
+                    tool_name = tool_call["name"]
+                    args = tool_call["arguments"]
+                    yield {"event": "text", "data": "Dạ, để mình kiểm tra hệ thống giúp bạn ngay nhé...\n"}
+                    tool_result = self.tool_executor.execute(tool_name, args)
+                    executed_tools.append({"tool": tool_name, "args": args, "result": tool_result})
 
-                if tool_name == "create_booking" and tool_result.get("status") == "success":
-                    booking = tool_result.get("booking", {})
-                    slot_entry = self._session_slots.setdefault(session_id, {})
-                    slot_entry["last_booking_code"] = booking.get("booking_code")
-                    if args.get("phone"):
-                        slot_entry["phone"] = args.get("phone")
-                    yield {"event": "booking_card", "data": json.dumps(booking, ensure_ascii=False)}
-                    live_reply = self._generate_live_reply(
-                        full_system, user_message, executed_tools, history=history, session_slots=session_slots
-                    )
-                    final_text = live_reply or (
-                        f"Nhà hàng Phố Cổ đã xác nhận giữ bàn {booking.get('table_id')} thành công "
-                        f"cho {booking.get('party_size')} người vào lúc {booking.get('time')} ngày {booking.get('date')}! "
-                        f"Mã đặt bàn của bạn là {booking.get('booking_code')}."
-                    )
-                    yield {"event": "text", "data": final_text}
-                    break
-                elif tool_name == "create_booking":
-                    live_reply = self._generate_live_reply(
-                        full_system, user_message, executed_tools, history=history, session_slots=session_slots
-                    )
-                    final_text = live_reply or tool_result.get(
-                        "message", "Hiện chưa thể hoàn tất đặt bàn, quý khách vui lòng chọn bàn trống phù hợp ạ."
-                    )
-                    yield {"event": "text", "data": final_text}
-                    break
-                elif tool_name == "check_table_availability":
-                    tables = tool_result.get("available_tables", [])
-                    live_reply = self._generate_live_reply(
-                        full_system, user_message, executed_tools, history=history, session_slots=session_slots
-                    )
-                    final_text = live_reply or (
-                        f"Hiện tại quán còn {len(tables)} bàn trống phù hợp cho {args.get('party_size')} người "
-                        f"vào lúc {args.get('time')} ngày {args.get('date')}. Bạn muốn chọn bàn nào và cho mình xin tên cùng số điện thoại nhé?"
-                    )
-                    yield {"event": "text", "data": final_text}
-                    break
-                elif tool_name == "get_voucher":
-                    vouchers = tool_result.get("vouchers", [])
-                    req_code = self._extract_voucher_code(user_message)
-                    if req_code:
-                        matched = [v for v in vouchers if str(v.get("code", "")).upper() == req_code]
-                        if matched:
-                            for v in matched:
-                                yield {"event": "voucher_card", "data": json.dumps(v, ensure_ascii=False)}
-                            v0 = matched[0]
-                            final_text = (
-                                f"Dạ mã **{req_code}** hợp lệ ạ! Giảm {int(v0.get('discount_vnd', 0)):,} VND "
-                                f"(áp dụng cho đơn tối thiểu {int(v0.get('min_order_vnd', 0)):,} VND, HSD: {v0.get('expiry', '31/12/2026')})."
-                            )
-                        else:
-                            final_text = f"Dạ mã voucher **{req_code}** không tồn tại hoặc không hợp lệ trong hệ thống ạ. Bạn có thể kiểm tra lại mã hoặc hỏi mình các ưu đãi hiện có của quán nhé!"
-                    else:
-                        for v in vouchers:
-                            yield {"event": "voucher_card", "data": json.dumps(v, ensure_ascii=False)}
+                    if tool_name == "create_booking" and tool_result.get("status") == "success":
+                        booking = tool_result.get("booking", {})
+                        slot_entry = self._session_slots.setdefault(session_id, {})
+                        slot_entry["last_booking_code"] = booking.get("booking_code")
+                        if args.get("phone"):
+                            slot_entry["phone"] = args.get("phone")
+                        yield {"event": "booking_card", "data": json.dumps(booking, ensure_ascii=False)}
                         live_reply = self._generate_live_reply(
                             full_system, user_message, executed_tools, history=history, session_slots=session_slots
                         )
-                        final_text = live_reply or "Dạ đây là các ưu đãi voucher hiện có của quán dành cho bạn ạ!"
-                    yield {"event": "text", "data": final_text}
-                    break
-                elif tool_name == "search_menu":
-                    dishes = tool_result.get("dishes", [])
-                    diet_pref = (args.get("diet_preference") or "").lower()
-                    if diet_pref and diet_pref != "chay":
-                        dishes = [
-                            d for d in dishes
-                            if diet_pref not in (d.get("name", "") + " " + (d.get("description") or "")).lower()
-                        ]
-                    for d in dishes:
-                        yield {"event": "dish_card", "data": json.dumps(d, ensure_ascii=False)}
-                    live_reply = self._generate_live_reply(
-                        full_system, user_message, executed_tools, history=history, session_slots=session_slots
-                    )
-                    if live_reply:
-                        final_text = live_reply
-                    else:
-                        dish_names = ", ".join([f"{d.get('name')} ({int(d.get('price', 0)):,} VND)" for d in dishes if d.get("name")])
-                        prev_user_msgs = [h.get("content", "") for h in history if h.get("role") == "user" and h.get("content")]
-                        if prev_user_msgs and ("tương tự" in user_message.lower() or "tuong tu" in user_message.lower()):
-                            final_text = (
-                                f"Dạ tiếp nối câu hỏi trước của bạn ('{prev_user_msgs[-1]}'), "
-                                f"quán gợi ý các món tương tự trong thực đơn gồm: {dish_names} ạ!"
-                            )
-                        else:
-                            final_text = f"Quán gửi bạn danh sách món ăn tham khảo: {dish_names} ạ!" if dish_names else "Quán gửi bạn danh sách món ăn tham khảo ạ!"
-                    yield {"event": "text", "data": final_text}
-                    break
-                elif tool_name == "cancel_booking":
-                    live_reply = self._generate_live_reply(
-                        full_system, user_message, executed_tools, history=history, session_slots=session_slots
-                    )
-                    if live_reply:
-                        final_text = live_reply
-                    elif tool_result.get("status") == "success":
-                        final_text = f"Đã ghi nhận yêu cầu hủy đặt bàn {args.get('booking_code')}. Bàn đã được hoàn lại vào hệ thống ạ."
-                    else:
-                        final_text = tool_result.get("message") or (
-                            f"Dạ hiện chưa thể hủy đặt bàn {args.get('booking_code')} ạ. "
-                            "Bạn vui lòng kiểm tra lại mã đặt bàn và số điện thoại giúp mình nhé!"
+                        final_text = live_reply or (
+                            f"Nhà hàng Phố Cổ đã xác nhận giữ bàn {booking.get('table_id')} thành công "
+                            f"cho {booking.get('party_size')} người vào lúc {booking.get('time')} ngày {booking.get('date')}! "
+                            f"Mã đặt bàn của bạn là {booking.get('booking_code')}."
                         )
+                        yield {"event": "text", "data": final_text}
+                        break
+                    elif tool_name == "create_booking":
+                        live_reply = self._generate_live_reply(
+                            full_system, user_message, executed_tools, history=history, session_slots=session_slots
+                        )
+                        final_text = live_reply or tool_result.get(
+                            "message", "Hiện chưa thể hoàn tất đặt bàn, quý khách vui lòng chọn bàn trống phù hợp ạ."
+                        )
+                        yield {"event": "text", "data": final_text}
+                        break
+                    elif tool_name == "check_table_availability":
+                        tables = tool_result.get("available_tables", [])
+                        live_reply = self._generate_live_reply(
+                            full_system, user_message, executed_tools, history=history, session_slots=session_slots
+                        )
+                        final_text = live_reply or (
+                            f"Hiện tại quán còn {len(tables)} bàn trống phù hợp cho {args.get('party_size')} người "
+                            f"vào lúc {args.get('time')} ngày {args.get('date')}. Bạn muốn chọn bàn nào và cho mình xin tên cùng số điện thoại nhé?"
+                        )
+                        yield {"event": "text", "data": final_text}
+                        break
+                    elif tool_name == "get_voucher":
+                        vouchers = tool_result.get("vouchers", [])
+                        req_code = self._extract_voucher_code(user_message)
+                        if req_code:
+                            matched = [v for v in vouchers if str(v.get("code", "")).upper() == req_code]
+                            if matched:
+                                for v in matched:
+                                    yield {"event": "voucher_card", "data": json.dumps(v, ensure_ascii=False)}
+                                v0 = matched[0]
+                                final_text = (
+                                    f"Dạ mã **{req_code}** hợp lệ ạ! Giảm {int(v0.get('discount_vnd', 0)):,} VND "
+                                    f"(áp dụng cho đơn tối thiểu {int(v0.get('min_order_vnd', 0)):,} VND, HSD: {v0.get('expiry', '31/12/2026')})."
+                                )
+                            else:
+                                final_text = f"Dạ mã voucher **{req_code}** không tồn tại hoặc không hợp lệ trong hệ thống ạ. Bạn có thể kiểm tra lại mã hoặc hỏi mình các ưu đãi hiện có của quán nhé!"
+                        else:
+                            for v in vouchers:
+                                yield {"event": "voucher_card", "data": json.dumps(v, ensure_ascii=False)}
+                            live_reply = self._generate_live_reply(
+                                full_system, user_message, executed_tools, history=history, session_slots=session_slots
+                            )
+                            final_text = live_reply or "Dạ đây là các ưu đãi voucher hiện có của quán dành cho bạn ạ!"
+                        yield {"event": "text", "data": final_text}
+                        break
+                    elif tool_name == "search_menu":
+                        dishes = tool_result.get("dishes", [])
+                        diet_pref = (args.get("diet_preference") or "").lower()
+                        if diet_pref and diet_pref != "chay":
+                            dishes = [
+                                d for d in dishes
+                                if diet_pref not in (d.get("name", "") + " " + (d.get("description") or "")).lower()
+                            ]
+                        for d in dishes:
+                            yield {"event": "dish_card", "data": json.dumps(d, ensure_ascii=False)}
+                        live_reply = self._generate_live_reply(
+                            full_system, user_message, executed_tools, history=history, session_slots=session_slots
+                        )
+                        if live_reply:
+                            final_text = live_reply
+                        else:
+                            dish_names = ", ".join([f"{d.get('name')} ({int(d.get('price', 0)):,} VND)" for d in dishes if d.get("name")])
+                            prev_user_msgs = [h.get("content", "") for h in history if h.get("role") == "user" and h.get("content")]
+                            if prev_user_msgs and ("tương tự" in user_message.lower() or "tuong tu" in user_message.lower()):
+                                final_text = (
+                                    f"Dạ tiếp nối câu hỏi trước của bạn ('{prev_user_msgs[-1]}'), "
+                                    f"quán gợi ý các món tương tự trong thực đơn gồm: {dish_names} ạ!"
+                                )
+                            else:
+                                final_text = f"Quán gửi bạn danh sách món ăn tham khảo: {dish_names} ạ!" if dish_names else "Quán gửi bạn danh sách món ăn tham khảo ạ!"
+                        yield {"event": "text", "data": final_text}
+                        break
+                    elif tool_name == "cancel_booking":
+                        live_reply = self._generate_live_reply(
+                            full_system, user_message, executed_tools, history=history, session_slots=session_slots
+                        )
+                        if live_reply:
+                            final_text = live_reply
+                        elif tool_result.get("status") == "success":
+                            final_text = f"Đã ghi nhận yêu cầu hủy đặt bàn {args.get('booking_code')}. Bàn đã được hoàn lại vào hệ thống ạ."
+                        else:
+                            final_text = tool_result.get("message") or (
+                                f"Dạ hiện chưa thể hủy đặt bàn {args.get('booking_code')} ạ. "
+                                "Bạn vui lòng kiểm tra lại mã đặt bàn và số điện thoại giúp mình nhé!"
+                            )
+                        yield {"event": "text", "data": final_text}
+                        break
+                else:
+                    msg_lower = user_message.lower()
+                    today_str = datetime.date.today().strftime("%Y-%m-%d")
+                    req_date = session_slots.get("date")
+                    req_time = session_slots.get("time")
+                    has_booking_kw = any(kw in msg_lower for kw in ["đặt bàn", "dat ban", "giữ bàn", "giu ban", "đổi bàn", "doi ban"]) or bool(re.search(r'\b(?:bàn|ban|tb-\d+)\b', msg_lower))
+
+                    if self._is_complaint_intent(msg_lower):
+                        final_text = (
+                            "Dạ nhà hàng Phố Cổ rất xin lỗi vì trải nghiệm chưa hài lòng của bạn ạ. "
+                            "Bạn vui lòng chia sẻ thêm chi tiết món ăn hoặc vấn đề bạn gặp phải và để lại số điện thoại để quản lý nhà hàng liên hệ hỗ trợ bạn ngay nhé!"
+                        )
+                    elif self._is_cancel_intent(msg_lower):
+                        final_text = (
+                            "Dạ để mình hỗ trợ kiểm tra và hủy đặt bàn, bạn vui lòng cung cấp **mã đặt bàn** "
+                            "(và **số điện thoại** đặt bàn nếu có) để mình xác nhận trước khi hủy giúp bạn nhé?"
+                        )
+                    elif has_booking_kw and req_date and req_date < today_str:
+                        final_text = "Dạ ngày bạn chọn đã qua rồi ạ. Bạn vui lòng chọn ngày từ hôm nay trở đi để mình kiểm tra bàn trống giúp bạn nhé?"
+                    elif has_booking_kw and req_time and (req_time < "10:00" or req_time > "22:30"):
+                        final_text = "Dạ nhà hàng Phố Cổ chỉ mở cửa từ 10:00 đến 22:30 hàng ngày ạ. Bạn vui lòng chọn khung giờ trong khoảng 10:00 – 22:30 giúp mình nhé?"
+                    elif has_booking_kw and (not session_slots.get("date") or not session_slots.get("time") or not session_slots.get("party_size")):
+                        missing = []
+                        if not session_slots.get("date"):
+                            missing.append("ngày đặt")
+                        if not session_slots.get("time"):
+                            missing.append("giờ nhận bàn")
+                        if not session_slots.get("party_size"):
+                            missing.append("số lượng khách")
+                        missing_str = ", ".join(missing)
+                        final_text = f"Dạ để mình hỗ trợ đặt bàn chính xác, bạn vui lòng cho mình biết thêm {missing_str} được không ạ?"
+                    else:
+                        live_reply = self._generate_live_reply(
+                            full_system, user_message, executed_tools, history=history, session_slots=session_slots
+                        )
+                        if live_reply:
+                            final_text = live_reply
+                        elif knowledge_context:
+                            final_text = f"Dạ quán xin thông tin tới bạn:\n{chunks[0]['chunk_text']}"
+                        else:
+                            final_text = "Chào bạn, mình là trợ lý AI Phố Cổ. Mình có thể hỗ trợ bạn xem thực đơn, kiểm tra bàn trống, đặt bàn và lấy voucher ạ!"
                     yield {"event": "text", "data": final_text}
                     break
-            else:
-                msg_lower = user_message.lower()
-                today_str = datetime.date.today().strftime("%Y-%m-%d")
-                req_date = session_slots.get("date")
-                req_time = session_slots.get("time")
-                has_booking_kw = any(kw in msg_lower for kw in ["đặt bàn", "dat ban", "giữ bàn", "giu ban", "đổi bàn", "doi ban"]) or bool(re.search(r'\b(?:bàn|ban|tb-\d+)\b', msg_lower))
 
-                if self._is_complaint_intent(msg_lower):
-                    final_text = (
-                        "Dạ nhà hàng Phố Cổ rất xin lỗi vì trải nghiệm chưa hài lòng của bạn ạ. "
-                        "Bạn vui lòng chia sẻ thêm chi tiết món ăn hoặc vấn đề bạn gặp phải và để lại số điện thoại để quản lý nhà hàng liên hệ hỗ trợ bạn ngay nhé!"
-                    )
-                elif self._is_cancel_intent(msg_lower):
-                    final_text = (
-                        "Dạ để mình hỗ trợ kiểm tra và hủy đặt bàn, bạn vui lòng cung cấp **mã đặt bàn** "
-                        "(và **số điện thoại** đặt bàn nếu có) để mình xác nhận trước khi hủy giúp bạn nhé?"
-                    )
-                elif has_booking_kw and req_date and req_date < today_str:
-                    final_text = "Dạ ngày bạn chọn đã qua rồi ạ. Bạn vui lòng chọn ngày từ hôm nay trở đi để mình kiểm tra bàn trống giúp bạn nhé?"
-                elif has_booking_kw and req_time and (req_time < "10:00" or req_time > "22:30"):
-                    final_text = "Dạ nhà hàng Phố Cổ chỉ mở cửa từ 10:00 đến 22:30 hàng ngày ạ. Bạn vui lòng chọn khung giờ trong khoảng 10:00 – 22:30 giúp mình nhé?"
-                elif has_booking_kw and (not session_slots.get("date") or not session_slots.get("time") or not session_slots.get("party_size")):
-                    missing = []
-                    if not session_slots.get("date"):
-                        missing.append("ngày đặt")
-                    if not session_slots.get("time"):
-                        missing.append("giờ nhận bàn")
-                    if not session_slots.get("party_size"):
-                        missing.append("số lượng khách")
-                    missing_str = ", ".join(missing)
-                    final_text = f"Dạ để mình hỗ trợ đặt bàn chính xác, bạn vui lòng cho mình biết thêm {missing_str} được không ạ?"
-                else:
-                    live_reply = self._generate_live_reply(
-                        full_system, user_message, executed_tools, history=history, session_slots=session_slots
-                    )
-                    if live_reply:
-                        final_text = live_reply
-                    elif knowledge_context:
-                        final_text = f"Dạ quán xin thông tin tới bạn:\n{chunks[0]['chunk_text']}"
-                    else:
-                        final_text = "Chào bạn, mình là trợ lý AI Phố Cổ. Mình có thể hỗ trợ bạn xem thực đơn, kiểm tra bàn trống, đặt bàn và lấy voucher ạ!"
-                yield {"event": "text", "data": final_text}
-                break
+        except TimeoutError:
+            latency_ms = int((time.perf_counter() - start_ts) * 1000)
+            timeout_msg = "Dạ hệ thống AI đang phản hồi hơi chậm, quý khách vui lòng thử lại sau giây lát ạ!"
+            self.chat_logger.log_message(
+                session_id, "assistant", timeout_msg, tool_calls=executed_tools, latency_ms=latency_ms
+            )
+            yield {"event": "error", "data": timeout_msg}
+            return
 
-        # 5. Log assistant message
-        self.chat_logger.log_message(session_id, "assistant", final_text or "Response finished", tool_calls=executed_tools)
+        # 5. Log assistant message kèm latency_ms (không đổi schema DB)
+        latency_ms = int((time.perf_counter() - start_ts) * 1000)
+        self.chat_logger.log_message(
+            session_id, "assistant", final_text or "Response finished", tool_calls=executed_tools, latency_ms=latency_ms
+        )
         yield {"event": "done", "data": json.dumps({"status": "completed", "session_id": session_id})}
