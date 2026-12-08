@@ -1,0 +1,79 @@
+package com.restaurantos.controller;
+
+import com.restaurantos.common.dto.ApiResponse;
+import com.restaurantos.dto.admin.AdminInventoryControlDtos;
+import com.restaurantos.entity.UserEntity;
+import com.restaurantos.service.AdminInventoryControlService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/v1/admin/inventory")
+@RequiredArgsConstructor
+@Tag(name = "Admin Inventory Audit & PO Return", description = "Kiểm kê kho định kỳ (>2% lập biên bản) & Trả hàng NCC (UC_MGR_07, UC_MGR_08)")
+public class AdminInventoryControlController {
+
+    private final AdminInventoryControlService inventoryControlService;
+
+    @GetMapping("/audits")
+    @PreAuthorize("hasAnyAuthority('INVENTORY:STOCK:VIEW', 'INVENTORY:STOCK_AUDIT:APPROVE')")
+    @Operation(summary = "Danh sách các lần kiểm kê kho nguyên liệu định kỳ")
+    public ResponseEntity<ApiResponse<List<AdminInventoryControlDtos.RawAuditResponse>>> listAudits() {
+        return ResponseEntity.ok(ApiResponse.success(
+                inventoryControlService.listRawAudits(),
+                "Lấy lịch sử kiểm kê kho thành công"));
+    }
+
+    @PostMapping("/audits")
+    @PreAuthorize("hasAnyAuthority('INVENTORY:STOCK_AUDIT:EXECUTE', 'INVENTORY:STOCK_AUDIT:APPROVE')")
+    @Operation(summary = "Tạo phiên kiểm kê kho thực tế & tự động tính chênh lệch BOM (>2% bắt buộc biên bản)")
+    public ResponseEntity<ApiResponse<AdminInventoryControlDtos.RawAuditResponse>> createAudit(
+            @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody AdminInventoryControlDtos.CreateRawAuditRequest request,
+            @AuthenticationPrincipal UserEntity currentUser
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(
+                inventoryControlService.createRawAudit(request, idempotencyKey, currentUser != null ? currentUser.getId() : null),
+                "Đã ghi nhận kiểm kê kho thành công"));
+    }
+
+    @GetMapping("/po-returns")
+    @PreAuthorize("hasAnyAuthority('INVENTORY:STOCK:VIEW', 'INVENTORY:PO_INBOUND:APPROVE')")
+    @Operation(summary = "Danh sách biên bản trả hàng & cấn trừ công nợ Nhà cung cấp")
+    public ResponseEntity<ApiResponse<List<AdminInventoryControlDtos.PoReturnNoteResponse>>> listPoReturns(
+            @RequestParam(required = false) UUID purchaseOrderId
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                inventoryControlService.listPoReturnNotes(purchaseOrderId),
+                "Lấy danh sách biên bản trả hàng thành công"));
+    }
+
+    @PostMapping("/po-returns")
+    @PreAuthorize("hasAuthority('INVENTORY:PO_INBOUND:APPROVE')")
+    @Operation(summary = "Lập biên bản trả hàng lỗi/thiếu cân & cấn trừ công nợ NCC (UC_MGR_07)")
+    public ResponseEntity<ApiResponse<AdminInventoryControlDtos.PoReturnNoteResponse>> createPoReturn(
+            @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody AdminInventoryControlDtos.CreatePoReturnNoteRequest request,
+            @AuthenticationPrincipal UserEntity currentUser
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(
+                inventoryControlService.createPoReturnNote(request, idempotencyKey, currentUser != null ? currentUser.getId() : null),
+                "Đã lập biên bản trả hàng & cấn trừ công nợ NCC"));
+    }
+}

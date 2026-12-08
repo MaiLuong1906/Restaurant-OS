@@ -149,6 +149,14 @@ public class StaffLeaveService {
         return toDto(saved);
     }
 
+    @Transactional(readOnly = true)
+    public List<LeaveRequestDto> listAllLeaveRequests(String status) {
+        List<LeaveRequestEntity> entities = (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status))
+                ? leaveRequestRepository.findByStatusOrderByCreatedAtDesc(status.trim().toUpperCase())
+                : leaveRequestRepository.findAllByOrderByCreatedAtDesc();
+        return entities.stream().map(this::toDto).collect(Collectors.toList());
+    }
+
     /**
      * Phê duyệt đơn xin nghỉ phép (dành cho Quản lý / Chủ nhà hàng - UC_MGR_09).
      */

@@ -2,781 +2,420 @@
 
 import * as React from 'react';
 import {
-  Users,
-  CreditCard,
-  ClipboardList,
-  CheckSquare,
   ChevronLeft,
   ChevronRight,
   Zap,
-  Plus,
-  X,
+  CheckCircle2,
+  XCircle,
+  Send,
+  RefreshCw,
   CalendarDays,
 } from 'lucide-react';
+import { formatVND } from '@/lib/utils';
+import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
+import {
+  adminHrInventoryService,
+  WeeklyRosterDto,
+} from '@/services/adminHrInventoryService';
 
-interface ApprovalItem {
-  id: string;
-  type: 'swap' | 'leave' | 'ot';
-  typeName: string;
-  badgeClass: string;
-  title: string;
-  staff: string;
-  reason: string;
-  time: string;
-  status: 'pending' | 'approved' | 'rejected';
-}
-
-interface StaffRoster {
-  id: string;
-  name: string;
-  role: string;
-  dept: 'BOH' | 'FOH' | 'Cashier';
-  shifts: {
-    mon: string;
-    tue: string;
-    wed: string;
-    thu: string;
-    fri: string;
-    sat: string;
-    sun: string;
-  };
-}
-
-const INITIAL_STAFF_ROSTER: StaffRoster[] = [
-  {
-    id: 'st-1',
-    name: 'Nguyễn Văn Tuấn',
-    role: 'Bếp trưởng',
-    dept: 'BOH',
-    shifts: { mon: 'Sáng', tue: 'OFF', wed: 'Sáng', thu: 'Sáng', fri: 'Gãy', sat: 'Tối', sun: 'OFF' },
-  },
-  {
-    id: 'st-2',
-    name: 'Lê Văn An',
-    role: 'Phụ bếp',
-    dept: 'BOH',
-    shifts: { mon: 'Sáng', tue: 'Sáng', wed: 'Sáng', thu: 'OFF', fri: 'Sáng', sat: 'Tối', sun: 'Xin phép' },
-  },
-  {
-    id: 'st-3',
-    name: 'Mai Thị Hoa',
-    role: 'Phục vụ Lead',
-    dept: 'FOH',
-    shifts: { mon: 'OFF', tue: 'Tối', wed: 'Sáng', thu: 'Tối', fri: 'Tối', sat: 'Đổi ca', sun: 'OFF' },
-  },
-  {
-    id: 'st-4',
-    name: 'Nguyễn Văn Nam',
-    role: 'Phục vụ Runner',
-    dept: 'FOH',
-    shifts: { mon: 'Tối', tue: 'Tối', wed: 'OFF', thu: 'Sáng', fri: 'Tối', sat: 'Tối', sun: 'OFF' },
-  },
-  {
-    id: 'st-5',
-    name: 'Lê Thùy Linh',
-    role: 'Thu ngân Trưởng',
-    dept: 'Cashier',
-    shifts: { mon: 'Tối', tue: 'OFF', wed: 'Tối', thu: 'OFF', fri: 'Tối', sat: 'Tối', sun: 'Tối' },
-  },
+const SHIFT_OPTIONS = [
+  { code: 'OFF', label: 'OFF', style: 'bg-stone-100 text-stone-500 border-stone-200' },
+  { code: 'MORNING', label: 'Sáng (08–14)', style: 'bg-sky-50 text-sky-800 border-sky-200' },
+  { code: 'AFTERNOON', label: 'Chiều (14–22)', style: 'bg-amber-50 text-amber-800 border-amber-200' },
+  { code: 'NIGHT', label: 'Tối (17–23)', style: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
+  { code: 'SPLIT', label: 'Gãy (10–21)', style: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
 ];
 
+const DAY_LABELS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+
+function addDays(dateStr: string, days: number): string {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function getMondayIso(date = new Date()): string {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const day = d.getUTCDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setUTCDate(d.getUTCDate() + diff);
+  return d.toISOString().slice(0, 10);
+}
+
 export default function AdminRosterPage() {
-  const [toastMsg, setToastMsg] = React.useState<string | null>(null);
-  const [roster, setRoster] = React.useState<StaffRoster[]>(INITIAL_STAFF_ROSTER);
-  const [currentWeek, setCurrentWeek] = React.useState(45);
-  const [selectedApproval, setSelectedApproval] = React.useState<ApprovalItem | null>(null);
+  const [weekStart, setWeekStart] = React.useState<string>(() => getMondayIso());
+  const [roster, setRoster] = React.useState<WeeklyRosterDto | null>(null);
+  const [deptFilter, setDeptFilter] = React.useState<string>('ALL');
+  const [loading, setLoading] = React.useState(true);
+  const [busy, setBusy] = React.useState(false);
+  const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const { toastMsg, showToast } = useAdminToast(3500);
 
-  // Edit Single Shift Modal
-  const [editingShift, setEditingShift] = React.useState<{
-    staffId: string;
-    dayKey: keyof StaffRoster['shifts'];
-    dayLabel: string;
-    currentValue: string;
-    staffName: string;
-  } | null>(null);
-
-  // New Shift Assignment Modal
-  const [newShiftModalOpen, setNewShiftModalOpen] = React.useState(false);
-  const [newShiftForm, setNewShiftForm] = React.useState({
-    staffId: 'st-1',
-    dayKey: 'fri' as keyof StaffRoster['shifts'],
-    shiftType: 'Tối',
-  });
-
-  const [approvals, setApprovals] = React.useState<ApprovalItem[]>([
-    {
-      id: 'REQ-01',
-      type: 'swap',
-      typeName: 'ĐỔI CA',
-      badgeClass: 'bg-stone-200 text-ops-ink',
-      title: 'Yêu cầu Đổi Ca Trực',
-      staff: 'NV Mai Thị Hoa ⇄ NV Nguyễn Văn Nam',
-      reason: 'Lịch thi học phần tại đại học · Nam đã đồng ý trực thay',
-      time: 'Ca Tối Thứ 7 (08/11 · 14:30 - 22:30)',
-      status: 'pending',
-    },
-    {
-      id: 'REQ-02',
-      type: 'leave',
-      typeName: 'NGHỈ PHÉP',
-      badgeClass: 'bg-amber-100 text-amber-900 border border-amber-200',
-      title: 'Yêu cầu Nghỉ Phép Năm',
-      staff: 'NV Lê Văn An (Phụ bếp - BOH)',
-      reason: 'Việc gia đình đột xuất · Phép năm còn 8/12 ngày · Bếp trưởng ký duyệt',
-      time: 'Chủ Nhật 09/11 (Ca Tối 14:30 - 22:30)',
-      status: 'pending',
-    },
-    {
-      id: 'REQ-03',
-      type: 'ot',
-      typeName: 'LÀM THÊM (OT)',
-      badgeClass: 'bg-rose-100 text-primary-500 border border-rose-200',
-      title: 'Đăng ký Làm Thêm Ca (OT)',
-      staff: 'NV Đỗ Thu Thảo (Thu ngân FOH)',
-      reason: 'Hỗ trợ tiệc Private Dining VIP Maharaja · Hệ số OT: 150%',
-      time: 'Ca Gãy Thứ 6 (17:30 - 21:30)',
-      status: 'pending',
-    },
-  ]);
-
-  const toastTimerRef = React.useRef<NodeJS.Timeout | null>(null);
+  const loadRoster = React.useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const data = await adminHrInventoryService.getWeeklyRoster(weekStart);
+      setRoster(data);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể tải lịch phân ca.');
+    } finally {
+      setLoading(false);
+    }
+  }, [weekStart]);
 
   React.useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    };
-  }, []);
+    void loadRoster();
+  }, [loadRoster]);
 
-  // Modal a11y: Escape key listener
-  React.useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setEditingShift(null);
-        setNewShiftModalOpen(false);
-        setSelectedApproval(null);
+  const weekDates = React.useMemo(() => {
+    const start = roster?.weekStart ?? weekStart;
+    return Array.from({ length: 7 }, (_, i) => addDays(start, i));
+  }, [roster?.weekStart, weekStart]);
+
+  const handleCycleShift = async (userId: string, shiftDate: string, currentType?: string) => {
+    const currentIdx = SHIFT_OPTIONS.findIndex((o) => o.code === (currentType ?? 'OFF'));
+    const nextOption = SHIFT_OPTIONS[(currentIdx + 1) % SHIFT_OPTIONS.length];
+    try {
+      await adminHrInventoryService.upsertWorkShift({
+        userId,
+        shiftDate,
+        shiftType: nextOption.code,
+      });
+      await loadRoster();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể cập nhật ca.');
+    }
+  };
+
+  const handleAiOptimize = async () => {
+    setBusy(true);
+    try {
+      const res = await adminHrInventoryService.suggestAiRoster(weekStart, true);
+      showToast(
+        `AI đã tối ưu ${res.suggestions.length} ca — ước tính tiết kiệm ${formatVND(res.estimatedLaborSavingsVnd)}!`
+      );
+      await loadRoster();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể chạy tối ưu lịch AI.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePublish = async () => {
+    setBusy(true);
+    try {
+      const res = await adminHrInventoryService.publishRoster(weekStart);
+      showToast(`Đã ban hành lịch tuần (${res.publishedShifts} ca) tới toàn bộ nhân sự!`);
+      await loadRoster();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể ban hành lịch tuần.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLeaveAction = async (id: string, action: 'approve' | 'reject') => {
+    setBusy(true);
+    try {
+      if (action === 'approve') {
+        await adminHrInventoryService.approveLeave(id);
+        showToast('Đã phê duyệt đơn xin nghỉ phép.');
+      } else {
+        await adminHrInventoryService.rejectLeave(id);
+        showToast('Đã từ chối đơn xin nghỉ phép.');
       }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
-
-  const showToast = (msg: string) => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToastMsg(msg);
-    toastTimerRef.current = setTimeout(() => setToastMsg(null), 3000);
-  };
-
-  const handleApprove = (id: string) => {
-    setApprovals((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, status: 'approved' } : item))
-    );
-    showToast(`Đã chấp thuận yêu cầu ${id}`);
-    if (selectedApproval?.id === id) {
-      setSelectedApproval(null);
+      await loadRoster();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Thao tác duyệt đơn thất bại.');
+    } finally {
+      setBusy(false);
     }
   };
 
-  const handleReject = (id: string) => {
-    setApprovals((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, status: 'rejected' } : item))
-    );
-    showToast(`Đã từ chối yêu cầu ${id}`);
-    if (selectedApproval?.id === id) {
-      setSelectedApproval(null);
+  const handleSwapAction = async (id: string, action: 'approve' | 'reject') => {
+    setBusy(true);
+    try {
+      if (action === 'approve') {
+        await adminHrInventoryService.approveShiftSwap(id);
+        showToast('Đã phê duyệt đổi ca & cập nhật lịch tuần.');
+      } else {
+        await adminHrInventoryService.rejectShiftSwap(id);
+        showToast('Đã từ chối yêu cầu đổi ca.');
+      }
+      await loadRoster();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Thao tác đổi ca thất bại.');
+    } finally {
+      setBusy(false);
     }
   };
 
-  const pendingCount = approvals.filter((a) => a.status === 'pending').length;
-
-  const handleSaveShift = (newVal: string) => {
-    if (!editingShift) return;
-    setRoster((prev) =>
-      prev.map((st) => {
-        if (st.id === editingShift.staffId) {
-          return {
-            ...st,
-            shifts: {
-              ...st.shifts,
-              [editingShift.dayKey]: newVal,
-            },
-          };
-        }
-        return st;
-      })
-    );
-    showToast(`Đã cập nhật ca của ${editingShift.staffName} (${editingShift.dayLabel}) thành [${newVal}]`);
-    setEditingShift(null);
-  };
-
-  const handleAssignNewShift = (e: React.FormEvent) => {
-    e.preventDefault();
-    setRoster((prev) =>
-      prev.map((st) => {
-        if (st.id === newShiftForm.staffId) {
-          return {
-            ...st,
-            shifts: {
-              ...st.shifts,
-              [newShiftForm.dayKey]: newShiftForm.shiftType,
-            },
-          };
-        }
-        return st;
-      })
-    );
-    showToast('Đã phân công ca mới thành công vào lịch tuần!');
-    setNewShiftModalOpen(false);
-  };
-
-  const handleSmartShiftAi = () => {
-    showToast('Smart Shift AI: Đã tự động điều chỉnh 3 ca trực để tối ưu 100% định biên đón 72 khách tối!');
-  };
-
-  const getShiftBadgeStyle = (val: string) => {
-    switch (val) {
-      case 'Sáng':
-        return 'bg-amber-100 text-amber-900 border border-amber-200';
-      case 'Tối':
-        return 'bg-primary-500/15 text-primary-500 border border-primary-500/20 font-bold';
-      case 'Gãy':
-        return 'bg-stone-200 text-stone-900 font-semibold';
-      case 'OFF':
-        return 'bg-stone-100 text-stone-400';
-      case 'Đổi ca':
-        return 'bg-rose-50 text-rose-800 border border-rose-200 font-bold';
-      case 'Xin phép':
-        return 'bg-amber-50 text-amber-800 border border-amber-300 font-bold';
-      default:
-        return 'bg-ops-bg text-ops-ink';
-    }
-  };
+  const filteredStaff = React.useMemo(() => {
+    const rows = roster?.staffRows ?? [];
+    if (deptFilter === 'ALL') return rows;
+    return rows.filter((r) => r.department === deptFilter);
+  }, [roster, deptFilter]);
 
   return (
-    <div className="w-full">
-      {/* Toast Alert */}
-      {toastMsg && (
-        <div className="fixed bottom-6 right-6 z-50 bg-ops-ink text-white px-4 py-2.5 rounded-lg shadow-lg border border-ops-border text-xs font-medium animate-in fade-in slide-in-from-bottom-2">
-          {toastMsg}
-        </div>
-      )}
-
-      {/* Top Header */}
-      <div className="px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 sm:space-y-6 max-w-[1600px] mx-auto w-full">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-2 border-b border-stone-200">
-          <div className="space-y-1">
-            <h1 className="font-ops text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-stone-900">
-              Lịch Ca Tuần &amp; Phê Duyệt Nhân Sự
-            </h1>
-            <p className="text-sm font-medium text-stone-600 max-w-2xl">
-              Phân công ca trực tuần 7 ngày, kiểm soát định biên nhân lực và phê duyệt các yêu cầu đổi ca, nghỉ phép, OT
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3 flex-wrap">
-            <button
-              onClick={handleSmartShiftAi}
-              className="flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-stone-50 text-stone-900 border border-stone-200 rounded-lg shadow-2xs transition-colors cursor-pointer"
-            >
-              <Zap className="w-4 h-4 text-amber-600" />
-              <span className="font-mono text-xs tracking-wider font-bold">Smart Shift AI (Gợi Ý)</span>
-            </button>
-            <button
-              onClick={() => setNewShiftModalOpen(true)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg shadow-xs transition-colors cursor-pointer font-bold"
-            >
-              <Plus className="w-4 h-4" />
-              <span className="font-mono text-xs tracking-wider">+ Phân Công Ca Mới</span>
-            </button>
-          </div>
+    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Lịch Phân Ca Tuần & Phê Duyệt Nhân Sự</h1>
+          <p className="text-sm text-ops-muted mt-0.5">
+            Xếp lịch tuần trực tiếp trên DB, duyệt đơn nghỉ phép / đổi ca (UC_MGR_09) & tối ưu phân ca AI (UC_OWN_09)
+          </p>
         </div>
 
-        {/* 4 KPI Metrics */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white rounded-xl p-5 shadow-2xs border border-stone-200 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-xs uppercase tracking-wider text-stone-700 font-bold">
-                Nhân sự trực ca
-              </span>
-              <span className="w-8 h-8 rounded-full bg-stone-100 flex items-center justify-center text-stone-800">
-                <Users className="w-4 h-4" />
-              </span>
-            </div>
-            <div className="flex items-baseline gap-2">
-              <span className="font-ops text-3xl font-extrabold text-stone-900">14</span>
-              <span className="text-xs font-semibold text-stone-600">nhân sự hoạt động</span>
-            </div>
-            <div className="pt-2 flex items-center gap-2 text-xs text-stone-600 font-medium">
-              <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-900 font-mono font-bold text-xs">FOH: 7</span>
-              <span>•</span>
-              <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-900 font-mono font-bold text-xs">BOH: 5</span>
-              <span>•</span>
-              <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-900 font-mono font-bold text-xs">Thu ngân: 2</span>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl p-5 shadow-2xs border border-stone-200 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-xs uppercase tracking-wider text-stone-700 font-bold">
-                FaceID Chấm Công
-              </span>
-              <span className="w-8 h-8 rounded-full bg-amber-50 flex items-center justify-center text-amber-700">
-                <CreditCard className="w-4 h-4" />
-              </span>
-            </div>
-            <div className="flex items-baseline gap-2">
-              <span className="font-ops text-3xl font-extrabold text-stone-900">93%</span>
-              <span className="text-xs font-bold text-emerald-700">Đúng giờ</span>
-            </div>
-            <div className="pt-2 flex items-center justify-between text-xs">
-              <span className="text-stone-600 font-medium">
-                <strong className="text-stone-900 font-bold">13/14</strong> đúng giờ
-              </span>
-              <span className="text-ops-brand font-mono font-bold bg-rose-50 border border-rose-200 px-2 py-0.5 rounded text-xs">
-                1 muộn 12p
-              </span>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl p-5 shadow-2xs border border-stone-200 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-xs uppercase tracking-wider text-stone-700 font-bold">
-                Đơn Chờ Quản Lý Duyệt
-              </span>
-              <span className="w-8 h-8 rounded-full bg-rose-50 flex items-center justify-center text-ops-brand">
-                <ClipboardList className="w-4 h-4" />
-              </span>
-            </div>
-            <div className="flex items-baseline gap-2">
-              <span className="font-ops text-3xl font-extrabold text-ops-brand">{String(pendingCount).padStart(2, '0')}</span>
-              <span className="text-xs font-bold text-ops-brand">Yêu cầu khẩn</span>
-            </div>
-            <div className="pt-2 flex items-center gap-1.5 text-xs text-ops-brand font-bold">
-              <span className="w-1.5 h-1.5 rounded-full bg-ops-brand animate-pulse"></span>
-              <span>Cần xử lý trước ca tối (17:00)</span>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl p-5 shadow-xs border border-ops-border space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-ops-muted font-bold">
-                Định Biên Ca Tối Nay
-              </span>
-              <span className="w-8 h-8 rounded-full bg-ops-bg flex items-center justify-center text-emerald-700">
-                <CheckSquare className="w-4 h-4" />
-              </span>
-            </div>
-            <div className="flex items-baseline gap-2">
-              <span className="font-ops text-3xl font-bold text-ops-ink">8/8</span>
-              <span className="text-xs font-bold text-emerald-700">Đạt 100%</span>
-            </div>
-            <div className="pt-2 flex items-center gap-1.5 text-xs text-emerald-800">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
-              <span>Đủ nhân lực đón 72 khách đặt</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Weekly Roster Section (7-Day Matrix Table) */}
-        <div className="bg-white rounded-xl p-6 shadow-xs border border-ops-border space-y-5">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-3 border-b border-ops-border">
-            <div className="flex items-center gap-4 flex-wrap">
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => {
-                    setCurrentWeek(currentWeek - 1);
-                    showToast(`Chuyển sang Tuần ${currentWeek - 1}`);
-                  }}
-                  className="w-8 h-8 rounded bg-ops-bg hover:bg-stone-200 flex items-center justify-center cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <span className="font-ops text-base font-bold text-ops-ink">
-                  Tuần {currentWeek} · Tháng 11 / 2024
-                </span>
-                <button
-                  onClick={() => {
-                    setCurrentWeek(currentWeek + 1);
-                    showToast(`Chuyển sang Tuần ${currentWeek + 1}`);
-                  }}
-                  className="w-8 h-8 rounded bg-ops-bg hover:bg-stone-200 flex items-center justify-center cursor-pointer"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-              <span className="font-mono text-xs text-ops-muted px-2.5 py-1 bg-ops-bg rounded border border-ops-border">
-                03/11 - 09/11
-              </span>
-            </div>
-
-            {/* Shift Badges Legend */}
-            <div className="flex items-center gap-2 flex-wrap text-xs">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-ops-bg text-ops-muted">
-                <span className="w-2 h-2 rounded-full bg-amber-500"></span> Ca Sáng (06:30 - 14:30)
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-ops-bg text-ops-muted">
-                <span className="w-2 h-2 rounded-full bg-stone-400"></span> Ca Gãy (Split)
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-ops-bg text-ops-muted">
-                <span className="w-2 h-2 rounded-full bg-primary-500"></span> Ca Tối (14:30 - 22:30)
-              </span>
-            </div>
-          </div>
-
-          {/* Matrix Table */}
-          <div className="overflow-x-auto border border-ops-border rounded-lg bg-white">
-            <table className="w-full border-collapse text-left text-xs min-w-[960px]">
-              <thead>
-                <tr className="bg-ops-bg border-b border-ops-border text-ops-muted">
-                  <th className="py-3 px-4 font-mono text-[11px] font-bold uppercase w-56">Nhân viên & Vị trí</th>
-                  <th className="py-3 px-3 font-mono text-[11px] font-semibold text-center">
-                    Thứ 2 <span className="font-mono block text-[10px] opacity-75">03/11</span>
-                  </th>
-                  <th className="py-3 px-3 font-mono text-[11px] font-semibold text-center">
-                    Thứ 3 <span className="font-mono block text-[10px] opacity-75">04/11</span>
-                  </th>
-                  <th className="py-3 px-3 font-mono text-[11px] font-semibold text-center">
-                    Thứ 4 <span className="font-mono block text-[10px] opacity-75">05/11</span>
-                  </th>
-                  <th className="py-3 px-3 font-mono text-[11px] font-semibold text-center">
-                    Thứ 5 <span className="font-mono block text-[10px] opacity-75">06/11</span>
-                  </th>
-                  <th className="py-3 px-3 font-mono text-[11px] font-bold text-center bg-rose-50 text-primary-500 border-x border-rose-200">
-                    <span className="px-1.5 py-0.2 rounded bg-primary-500 text-white text-[9px] font-bold mb-0.5 inline-block">
-                      Hôm nay
-                    </span>
-                    <br />
-                    Thứ 6 <span className="font-mono block text-[10px]">07/11</span>
-                  </th>
-                  <th className="py-3 px-3 font-mono text-[11px] font-semibold text-center">
-                    Thứ 7 <span className="font-mono block text-[10px] opacity-75">08/11</span>
-                  </th>
-                  <th className="py-3 px-3 font-mono text-[11px] font-semibold text-center">
-                    Chủ Nhật <span className="font-mono block text-[10px] opacity-75">09/11</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-ops-border">
-                {roster.map((staff) => (
-                  <tr key={staff.id} className="hover:bg-ops-bg transition-colors">
-                    <td className="py-3 px-4">
-                      <span className="font-bold text-ops-ink block">{staff.name}</span>
-                      <span className="text-[11px] text-ops-muted">
-                        {staff.role} · {staff.dept}
-                      </span>
-                    </td>
-                    {(
-                      [
-                        { key: 'mon', label: 'Thứ 2', isToday: false },
-                        { key: 'tue', label: 'Thứ 3', isToday: false },
-                        { key: 'wed', label: 'Thứ 4', isToday: false },
-                        { key: 'thu', label: 'Thứ 5', isToday: false },
-                        { key: 'fri', label: 'Thứ 6 (Hôm nay)', isToday: true },
-                        { key: 'sat', label: 'Thứ 7', isToday: false },
-                        { key: 'sun', label: 'Chủ Nhật', isToday: false },
-                      ] as const
-                    ).map((d) => {
-                      const val = staff.shifts[d.key];
-                      return (
-                        <td
-                          key={d.key}
-                          onClick={() =>
-                            setEditingShift({
-                              staffId: staff.id,
-                              dayKey: d.key,
-                              dayLabel: d.label,
-                              currentValue: val,
-                              staffName: staff.name,
-                            })
-                          }
-                          className={`py-3 px-2 text-center cursor-pointer hover:bg-stone-200/50 transition-colors ${
-                            d.isToday ? 'bg-rose-50/40 border-x border-rose-200' : ''
-                          }`}
-                        >
-                          <span
-                            className={`px-2 py-1 rounded font-mono text-[11px] inline-block ${getShiftBadgeStyle(
-                              val
-                            )}`}
-                          >
-                            {val}
-                          </span>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Pending Approvals Section */}
-          <div className="pt-4 border-t border-ops-border">
-            <div className="flex items-center justify-between pb-3 flex-wrap gap-2">
-              <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 bg-primary-500 rounded-full"></span>
-                <h3 className="font-ops text-ops-ink text-base font-bold">
-                  Hàng Đợi Phê Duyệt Yêu Cầu Nhân Sự ({pendingCount} Chờ Duyệt)
-                </h3>
-              </div>
-              <button
-                onClick={() => {
-                  setApprovals((prev) => prev.map((item) => ({ ...item, status: 'approved' })));
-                  showToast('Đã phê duyệt nhanh toàn bộ yêu cầu ca trực!');
-                }}
-                className="font-mono text-xs text-primary-500 font-bold hover:underline cursor-pointer"
-              >
-                Duyệt nhanh tất cả ({pendingCount})
-              </button>
-            </div>
-
-            {/* Requests List */}
-            <div className="space-y-3">
-              {approvals.map((req) => (
-                <div
-                  key={req.id}
-                  className="p-3.5 rounded-lg bg-ops-bg border border-ops-border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="flex items-start sm:items-center gap-3">
-                    <span className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold shrink-0 ${req.badgeClass}`}>
-                      {req.typeName}
-                    </span>
-                    <div>
-                      <span className="font-bold text-xs text-ops-ink">{req.staff}</span>
-                      <p className="text-[11px] text-ops-muted">{req.reason}</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                    {req.status === 'pending' ? (
-                      <>
-                        <button
-                          onClick={() => setSelectedApproval(req)}
-                          className="px-3 py-1.5 bg-white border border-ops-border text-ops-muted hover:text-ops-ink text-xs font-mono uppercase rounded cursor-pointer"
-                        >
-                          Xem chi tiết
-                        </button>
-                        <button
-                          onClick={() => handleApprove(req.id)}
-                          className="px-3 py-1.5 bg-primary-500 hover:bg-[#6F1623] text-white text-xs font-mono uppercase rounded font-bold shadow-xs cursor-pointer"
-                        >
-                          Chấp thuận
-                        </button>
-                      </>
-                    ) : req.status === 'approved' ? (
-                      <span className="px-3 py-1 rounded bg-emerald-50 text-emerald-800 font-mono text-xs font-bold border border-emerald-200">
-                        ĐÃ DUYỆT ✓
-                      </span>
-                    ) : (
-                      <span className="px-3 py-1 rounded bg-rose-50 text-rose-800 font-mono text-xs font-bold border border-rose-200">
-                        ĐÃ TỪ CHỐI ✕
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleAiOptimize()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+          >
+            <Zap className="h-3.5 w-3.5" />
+            AI Tối Ưu Lịch Tuần
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handlePublish()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold cursor-pointer"
+          >
+            <Send className="h-3.5 w-3.5" />
+            {roster?.allPublished ? 'Đã Ban Hành' : 'Ban Hành Lịch Tuần'}
+          </button>
         </div>
       </div>
 
-      {/* Modal: Quick Edit Shift */}
-      {editingShift && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Điều Chỉnh Ca Trực"
-          className="fixed inset-0 bg-stone-900/50 z-50 flex items-center justify-center p-4"
-        >
-          <div className="bg-white rounded-xl max-w-sm w-full p-5 shadow-xl border border-ops-border space-y-4 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-2 border-b border-ops-border">
-              <div>
-                <h3 className="font-ops text-sm font-bold text-ops-ink">Điều Chỉnh Ca Trực</h3>
-                <span className="text-xs text-ops-muted">
-                  {editingShift.staffName} · {editingShift.dayLabel}
-                </span>
-              </div>
-              <button
-                onClick={() => setEditingShift(null)}
-                aria-label="Đóng modal"
-                className="w-7 h-7 rounded hover:bg-ops-bg text-ops-muted flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {/* KPIs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <KpiCard title="Tổng Nhân Sự Hoạt Động" value={String(roster?.staffRows.length ?? 0)} />
+        <KpiCard
+          title="Tổng Ca Đã Xếp Trong Tuần"
+          value={String(roster?.totalAssignedShifts ?? 0)}
+          badge={{
+            text: roster?.allPublished ? 'Đã ban hành' : 'Bản nháp',
+            variant: roster?.allPublished ? 'success' : 'warning',
+          }}
+        />
+        <KpiCard
+          title="Đơn Xin Nghỉ Chờ Duyệt"
+          value={String(roster?.pendingLeavesCount ?? 0)}
+          badge={{ text: 'UC_MGR_09', variant: (roster?.pendingLeavesCount ?? 0) > 0 ? 'danger' : 'success' }}
+        />
+        <KpiCard
+          title="Yêu Cầu Đổi Ca Chờ Duyệt"
+          value={String(roster?.pendingSwapsCount ?? 0)}
+          badge={{ text: 'Shift Swap', variant: (roster?.pendingSwapsCount ?? 0) > 0 ? 'warning' : 'success' }}
+        />
+      </div>
 
-            <div className="space-y-2">
-              <span className="font-mono text-[10px] uppercase font-bold text-ops-muted block">
-                Chọn Loại Ca Trực Mới:
-              </span>
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                {['Sáng', 'Tối', 'Gãy', 'OFF', 'Xin phép'].map((shiftType) => (
-                  <button
-                    key={shiftType}
-                    onClick={() => handleSaveShift(shiftType)}
-                    className={`py-2 px-3 rounded-lg border font-mono font-bold text-left cursor-pointer transition-all ${
-                      editingShift.currentValue === shiftType
-                        ? 'bg-primary-500 text-white border-primary-500'
-                        : 'bg-ops-bg hover:bg-stone-200 text-ops-ink border-ops-border'
-                    }`}
-                  >
-                    {shiftType}
-                  </button>
+      {errorMsg && (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">{errorMsg}</div>
+      )}
+
+      {/* Weekly Roster Grid */}
+      <div className="bg-white border border-ops-border rounded-xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setWeekStart((w) => addDays(w, -7))}
+              className="p-1.5 border border-ops-border rounded-lg hover:bg-ops-bg cursor-pointer"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <div className="flex items-center gap-1.5 px-3 py-1.5 bg-ops-bg border border-ops-border rounded-lg text-xs font-mono font-bold">
+              <CalendarDays className="h-3.5 w-3.5 text-ops-brand" />
+              {roster?.weekStart ?? weekStart} → {roster?.weekEnd ?? addDays(weekStart, 6)}
+            </div>
+            <button
+              type="button"
+              onClick={() => setWeekStart((w) => addDays(w, 7))}
+              className="p-1.5 border border-ops-border rounded-lg hover:bg-ops-bg cursor-pointer"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadRoster()}
+              className="p-1.5 border border-ops-border rounded-lg hover:bg-ops-bg cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 text-xs">
+            {['ALL', 'BOH', 'FOH', 'Cashier', 'Management'].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => setDeptFilter(d)}
+                className={`px-2.5 py-1 rounded-lg font-semibold border cursor-pointer ${
+                  deptFilter === d
+                    ? 'bg-ops-ink text-white border-ops-ink'
+                    : 'bg-white text-ops-muted border-ops-border hover:bg-ops-bg'
+                }`}
+              >
+                {d === 'ALL' ? 'Tất cả' : d}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <p className="text-[11px] text-ops-muted">
+          Nhấn trực tiếp vào từng ô ngày để xoay vòng ca làm việc (OFF → Sáng → Chiều → Tối → Gãy).
+        </p>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs min-w-[820px]">
+            <thead>
+              <tr className="border-b border-ops-border text-ops-muted font-mono text-[11px]">
+                <th className="py-2.5 px-3 w-52">Nhân sự</th>
+                {weekDates.map((d, i) => (
+                  <th key={d} className="py-2.5 px-2 text-center">
+                    <div className="font-bold text-ops-ink">{DAY_LABELS[i]}</div>
+                    <div className="text-[10px]">{d.slice(5)}</div>
+                  </th>
                 ))}
-              </div>
-            </div>
-          </div>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-ops-border">
+              {filteredStaff.map((row) => (
+                <tr key={row.userId} className="hover:bg-ops-bg/40">
+                  <td className="py-2.5 px-3">
+                    <div className="font-bold text-ops-ink">{row.fullName}</div>
+                    <div className="text-[11px] text-ops-muted">
+                      {row.roleDisplayName} · {row.department}
+                    </div>
+                  </td>
+                  {weekDates.map((dateStr) => {
+                    const cell = row.shiftsByDate[dateStr];
+                    const opt =
+                      SHIFT_OPTIONS.find((o) => o.code === (cell?.shiftType ?? 'OFF')) ?? SHIFT_OPTIONS[0];
+                    return (
+                      <td key={dateStr} className="py-2 px-1.5 text-center">
+                        <button
+                          type="button"
+                          onClick={() => void handleCycleShift(row.userId, dateStr, cell?.shiftType)}
+                          className={`w-full py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold transition-opacity hover:opacity-80 cursor-pointer ${opt.style}`}
+                        >
+                          {opt.label}
+                        </button>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-      )}
+      </div>
 
-      {/* Modal: Phân Công Ca Mới */}
-      {newShiftModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Phân Công Ca Làm Việc Mới"
-          className="fixed inset-0 bg-stone-900/50 z-50 flex items-center justify-center p-4"
-        >
-          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl border border-ops-border space-y-4 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-2 border-b border-ops-border">
-              <div className="flex items-center gap-2">
-                <CalendarDays className="w-5 h-5 text-primary-500" />
-                <h3 className="font-ops text-base font-bold text-ops-ink">Phân Công Ca Làm Việc Mới</h3>
-              </div>
-              <button
-                onClick={() => setNewShiftModalOpen(false)}
-                aria-label="Đóng modal"
-                className="w-7 h-7 rounded hover:bg-ops-bg text-ops-muted flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+      {/* Approvals: Leaves & Shift Swaps */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Leave Requests */}
+        <div className="bg-white border border-ops-border rounded-xl p-5 space-y-3">
+          <h2 className="text-base font-bold text-ops-ink">Đơn Xin Nghỉ Phép Chi Nhánh</h2>
+          {(roster?.leaveRequests ?? []).length === 0 ? (
+            <p className="text-xs text-ops-muted py-6 text-center">Chưa có đơn xin nghỉ phép nào.</p>
+          ) : (
+            <div className="space-y-2.5 max-h-80 overflow-y-auto">
+              {roster!.leaveRequests.map((l) => (
+                <div key={l.id} className="p-3 rounded-lg border border-ops-border bg-ops-bg/60 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-ops-ink">
+                      {l.staffName} · <span className="font-mono text-ops-brand">{l.type}</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-ops-border">
+                      {l.status}
+                    </span>
+                  </div>
+                  <div className="text-ops-muted">
+                    {l.startDate} → {l.endDate} ({l.calendarDays ?? 1} ngày) · {l.reason}
+                  </div>
+                  {l.status === 'PENDING' && (
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleLeaveAction(l.id, 'reject')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-rose-200 text-rose-700 rounded text-[11px] font-bold cursor-pointer"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        Từ chối
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleLeaveAction(l.id, 'approve')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-700 text-white rounded text-[11px] font-bold cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Duyệt nghỉ
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
-
-            <form onSubmit={handleAssignNewShift} className="space-y-3 text-xs">
-              <div>
-                <label className="font-mono text-[10px] uppercase font-bold text-ops-muted block mb-1">
-                  Nhân Sự Được Phân Công *
-                </label>
-                <select
-                  value={newShiftForm.staffId}
-                  onChange={(e) => setNewShiftForm({ ...newShiftForm, staffId: e.target.value })}
-                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg text-ops-ink focus:outline-none focus:border-primary-500 font-medium"
-                >
-                  {roster.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.name} ({st.role} - {st.dept})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="font-mono text-[10px] uppercase font-bold text-ops-muted block mb-1">
-                  Ngày Trong Tuần *
-                </label>
-                <select
-                  value={newShiftForm.dayKey}
-                  onChange={(e) =>
-                    setNewShiftForm({
-                      ...newShiftForm,
-                      dayKey: e.target.value as keyof StaffRoster['shifts'],
-                    })
-                  }
-                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg text-ops-ink focus:outline-none focus:border-primary-500 font-medium"
-                >
-                  <option value="mon">Thứ 2 (03/11)</option>
-                  <option value="tue">Thứ 3 (04/11)</option>
-                  <option value="wed">Thứ 4 (05/11)</option>
-                  <option value="thu">Thứ 5 (06/11)</option>
-                  <option value="fri">Thứ 6 (07/11 - Hôm nay)</option>
-                  <option value="sat">Thứ 7 (08/11)</option>
-                  <option value="sun">Chủ Nhật (09/11)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="font-mono text-[10px] uppercase font-bold text-ops-muted block mb-1">
-                  Loại Ca Làm Việc *
-                </label>
-                <select
-                  value={newShiftForm.shiftType}
-                  onChange={(e) => setNewShiftForm({ ...newShiftForm, shiftType: e.target.value })}
-                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg text-ops-ink focus:outline-none focus:border-primary-500 font-medium"
-                >
-                  <option value="Sáng">Ca Sáng (06:30 - 14:30)</option>
-                  <option value="Tối">Ca Tối (14:30 - 22:30)</option>
-                  <option value="Gãy">Ca Gãy (10:30 - 14:30 & 17:30 - 21:30)</option>
-                  <option value="OFF">Nghỉ (OFF)</option>
-                </select>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-ops-border">
-                <button
-                  type="button"
-                  onClick={() => setNewShiftModalOpen(false)}
-                  className="px-3 py-1.5 bg-white border border-ops-border text-ops-muted text-xs font-mono uppercase rounded cursor-pointer"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 bg-primary-500 hover:bg-[#6F1623] text-white text-xs font-mono uppercase rounded font-bold cursor-pointer"
-                >
-                  Cập Nhật Lịch Ca
-                </button>
-              </div>
-            </form>
-          </div>
+          )}
         </div>
-      )}
 
-      {/* Detail Approval Modal */}
-      {selectedApproval && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={selectedApproval.title}
-          className="fixed inset-0 bg-stone-900/50 z-50 flex items-center justify-center p-4"
-        >
-          <div className="bg-white rounded-xl max-w-lg w-full p-6 shadow-xl border border-ops-border space-y-4 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-3 border-b border-ops-border">
-              <h3 className="font-ops text-base font-bold text-ops-ink">{selectedApproval.title}</h3>
-              <button
-                onClick={() => setSelectedApproval(null)}
-                aria-label="Đóng modal"
-                className="w-7 h-7 rounded-lg hover:bg-ops-bg text-ops-muted hover:text-ops-ink flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+        {/* Shift Swaps */}
+        <div className="bg-white border border-ops-border rounded-xl p-5 space-y-3">
+          <h2 className="text-base font-bold text-ops-ink">Yêu Cầu Đổi Ca Nội Bộ</h2>
+          {(roster?.shiftSwaps ?? []).length === 0 ? (
+            <p className="text-xs text-ops-muted py-6 text-center">Chưa có yêu cầu đổi ca nào.</p>
+          ) : (
+            <div className="space-y-2.5 max-h-80 overflow-y-auto">
+              {roster!.shiftSwaps.map((s) => (
+                <div key={s.id} className="p-3 rounded-lg border border-ops-border bg-ops-bg/60 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-ops-ink">
+                      {s.requesterName} ⇄ {s.targetUserName}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-ops-border">
+                      {s.status}
+                    </span>
+                  </div>
+                  <div className="text-ops-muted">
+                    {s.requesterShiftDate} ({s.requesterShiftType}) ⇄ {s.targetShiftDate} ({s.targetShiftType})
+                    {s.reason ? ` · ${s.reason}` : ''}
+                  </div>
+                  {(s.status === 'PENDING_MANAGER' || s.status === 'PENDING_PEER') && (
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSwapAction(s.id, 'reject')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-rose-200 text-rose-700 rounded text-[11px] font-bold cursor-pointer"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        Từ chối
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSwapAction(s.id, 'approve')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-700 text-white rounded text-[11px] font-bold cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Duyệt đổi ca
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
-            <div className="space-y-3 text-xs">
-              <div className="p-3 bg-ops-bg rounded-lg space-y-1">
-                <span className="font-mono text-[10px] uppercase text-ops-muted font-bold">Đối tượng áp dụng:</span>
-                <p className="font-bold text-ops-ink text-sm">{selectedApproval.staff}</p>
-              </div>
-              <div className="p-3 bg-ops-bg rounded-lg space-y-1">
-                <span className="font-mono text-[10px] uppercase text-ops-muted font-bold">Thời gian ca trực:</span>
-                <p className="font-bold text-ops-ink font-mono">{selectedApproval.time}</p>
-              </div>
-              <div className="p-3 bg-ops-bg rounded-lg space-y-1">
-                <span className="font-mono text-[10px] uppercase text-ops-muted font-bold">Lý do & Ghi chú xác thực:</span>
-                <p className="text-ops-ink">{selectedApproval.reason}</p>
-              </div>
-            </div>
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-ops-border">
-              <button
-                onClick={() => handleReject(selectedApproval.id)}
-                className="px-4 py-2 bg-white border border-ops-border text-ops-muted hover:text-rose-700 text-xs font-mono uppercase rounded cursor-pointer"
-              >
-                Từ chối
-              </button>
-              <button
-                onClick={() => handleApprove(selectedApproval.id)}
-                className="px-4 py-2 bg-primary-500 hover:bg-[#6F1623] text-white text-xs font-mono uppercase rounded font-bold shadow-xs cursor-pointer"
-              >
-                Chấp thuận yêu cầu
-              </button>
-            </div>
-          </div>
+          )}
         </div>
-      )}
+      </div>
+
+      <AdminToast message={toastMsg} />
     </div>
   );
 }

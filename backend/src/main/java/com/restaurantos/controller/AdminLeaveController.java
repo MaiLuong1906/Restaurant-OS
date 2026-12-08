@@ -22,6 +22,16 @@ public class AdminLeaveController {
 
     private final StaffLeaveService staffLeaveService;
 
+    @GetMapping
+    @PreAuthorize("hasAuthority('HR:ROSTER_SHIFT:CREATE_APPROVE')")
+    @Operation(summary = "Lấy danh sách tất cả đơn xin nghỉ phép của chi nhánh (lọc tùy chọn theo trạng thái)")
+    public ResponseEntity<ApiResponse<java.util.List<LeaveRequestDto>>> listAllLeaves(
+            @RequestParam(required = false) String status) {
+        return ResponseEntity.ok(ApiResponse.success(
+                staffLeaveService.listAllLeaveRequests(status),
+                "Lấy danh sách đơn xin nghỉ phép thành công"));
+    }
+
     @PatchMapping("/{id}/approve")
     @PreAuthorize("hasAuthority('HR:ROSTER_SHIFT:CREATE_APPROVE')")
     @Operation(summary = "Phê duyệt đơn xin nghỉ phép", description = "Chuyển trạng thái đơn từ PENDING sang APPROVED và trừ chính thức vào quỹ phép năm")
