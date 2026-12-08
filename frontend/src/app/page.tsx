@@ -271,13 +271,13 @@ export default function GuestHomePage() {
         {/* 2. Hero */}
         <HomeHero onBookTable={handleBooking} />
 
-        {/* 3. Link nhanh: Thực đơn | Đặt bàn | Giao hàng & Mang về | Khám phá */}
+        {/* 3. Link nhanh: Thực đơn | Đặt bàn | Khám phá */}
         <section
           aria-label="Liên kết nhanh"
           data-bg-section="quick"
           className="relative overflow-hidden bg-transparent py-6 px-4 sm:px-6 lg:px-8"
         >
-          <div className="relative z-10 max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="relative z-10 max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
             <Link
               href="/menu"
               className="glass-btn min-h-[56px] px-5 py-3.5 rounded-xl text-[#F5F2EA] font-bold text-sm tracking-wide flex items-center justify-center text-center transition-colors active:scale-[0.98]"
@@ -292,13 +292,6 @@ export default function GuestHomePage() {
             >
               Đặt bàn
             </button>
-
-            <Link
-              href="/menu"
-              className="glass-btn min-h-[56px] px-5 py-3.5 rounded-xl text-[#F5F2EA] font-bold text-sm tracking-wide flex items-center justify-center text-center transition-colors active:scale-[0.98]"
-            >
-              Giao hàng &amp; Mang về
-            </Link>
 
             <Link
               href="#kham-pha"
