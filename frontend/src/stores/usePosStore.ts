@@ -13,7 +13,7 @@ import {
   TableReservation,
 } from '../types';
 import { getStompClient } from '../lib/stomp';
-import { fetchApi } from '../lib/api-client';
+import { ApiError, fetchApi } from '../lib/api-client';
 import {
   SSR_FALLBACK_DATE,
   formatIsoDate,
@@ -388,8 +388,8 @@ export function computeTableSubtotal(table: CashierTable): number {
 
 export function computeTablePayable(table: CashierTable): number {
   const subtotal = computeTableSubtotal(table);
-  // Khớp với BillingService backend (taxAmount = 0, giá menu đã bao gồm thuế)
-  const net = subtotal - table.discountAmount - table.depositAmount;
+  // Khớp 100% với BillingService.settleOrder backend: finalAmount = subtotal - discountAmount (VAT = 0, không trừ cọc ở đây)
+  const net = subtotal - table.discountAmount;
   return Math.max(0, net);
 }
 
@@ -479,7 +479,8 @@ interface PosStoreState {
     cashReceived: number;
     printEscPos: boolean;
     openCashDrawer: boolean;
-  }) => void;
+    managerApprovalToken?: string;
+  }) => Promise<boolean>;
   markTableCleanDone: (tableId: string) => void;
 
   // UC5: Settle Cash & Balance Shift & Internal Payout Note
@@ -1926,70 +1927,55 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
   },
 
   // UC4: Process Counter Settlement & Payment
-  processCounterSettlement: ({ tableId, method, cashReceived, printEscPos, openCashDrawer }) => {
+  processCounterSettlement: async ({
+    tableId,
+    method,
+    cashReceived,
+    printEscPos,
+    openCashDrawer,
+    managerApprovalToken,
+  }) => {
     const idempotencyKey = generateIdempotencyKey();
     const { tables } = get();
     const table = tables.find((t) => t.id === tableId);
-    if (!table) return;
+    if (!table) return false;
+
+    // MF1: Tuyệt đối không optimistic-settle hoặc gọi endpoint fallback không tồn tại khi chưa có orderId UUID hợp lệ
+    if (!table.activeOrderId || !UUID_V4_REGEX.test(table.activeOrderId)) {
+      set({
+        lastActionToast: `Không thể quyết toán ${table.label}: Chưa đồng bộ mã đơn hàng từ máy chủ.`,
+      });
+      return false;
+    }
+
+    // MF2: Chặn sớm tại FE nếu bàn có tiền cọc đặt bàn (> 0), khớp với guard 409 của BillingService BE
+    if ((table.depositAmount || 0) > 0) {
+      set({
+        lastActionToast: `Không thể quyết toán ${table.label}: Bàn đang có tiền cọc đặt bàn (${table.depositAmount.toLocaleString(
+          'vi-VN'
+        )} ₫) chưa hỗ trợ khấu trừ tự động trên POS.`,
+      });
+      return false;
+    }
 
     const payable = computeTablePayable(table);
-    const unpaidSplitSum = payable;
-
-    if (printEscPos) {
-      get().printReceiptEscPos(tableId, method, cashReceived);
-    }
-
-    if (openCashDrawer || method === 'CASH') {
-      get().triggerCashDrawerOpening(`Thanh toán hóa đơn ${table.label} (${method})`);
-    }
-
-    const latestShift = get().shift;
-    const prevTablesSnapshot = tables;
-    const prevShiftSnapshot = latestShift;
     const isCash = method === 'CASH';
-    const mergedMemberIdSet = new Set((table.mergedMemberTables ?? []).map((m) => m.tableId));
-
-    set({
-      tables: tables.map((t) =>
-        t.id === tableId || mergedMemberIdSet.has(t.id)
-          ? {
-              ...t,
-              activeOrderId: undefined,
-              status: 'CLEANING',
-              guests: 0,
-              seatedMin: 0,
-              depositAmount: 0,
-              discountAmount: 0,
-              discountLabel: undefined,
-              lockedBy: undefined,
-              splits: undefined,
-              allergyAlert: undefined,
-              mergedIntoTableId: undefined,
-              mergedIntoTableLabel: undefined,
-              mergedMemberTables: undefined,
-              items: [],
-            }
-          : t
-      ),
-      shift: {
-        ...latestShift,
-        cashSales: isCash ? latestShift.cashSales + unpaidSplitSum : latestShift.cashSales,
-        qrAndCardSales: !isCash
-          ? latestShift.qrAndCardSales + unpaidSplitSum
-          : latestShift.qrAndCardSales,
-      },
-      lastActionToast: `Quyết toán thành công ${table.label} (${unpaidSplitSum.toLocaleString(
-        'vi-VN'
-      )} ₫). Bàn đã chuyển sang Cần dọn.`,
-    });
-
     const backendMethod =
       method === 'CASH' ? 'CASH' : method === 'VIETQR' ? 'VIETQR' : 'POS_CARD';
 
-    if (table.activeOrderId && UUID_V4_REGEX.test(table.activeOrderId)) {
-      fetchApi(`/pos/orders/${table.activeOrderId}/settle`, {
+    const headers: Record<string, string> = {
+      'X-Idempotency-Key': idempotencyKey,
+    };
+    const trimmedApprovalToken = managerApprovalToken?.trim();
+    if (trimmedApprovalToken) {
+      headers['X-Manager-Approval-Token'] = trimmedApprovalToken;
+    }
+
+    // MF3: Chờ BE trả 200 OK trước khi in phiếu ESC/POS, mở két tiền, đổi trạng thái bàn và cộng doanh thu ca
+    try {
+      await fetchApi(`/pos/orders/${table.activeOrderId}/settle`, {
         method: 'POST',
-        headers: { 'X-Idempotency-Key': idempotencyKey },
+        headers,
         body: JSON.stringify({
           paymentMethod: backendMethod,
           discountAmount: Math.max(0, Math.round(table.discountAmount || 0)),
@@ -1999,28 +1985,77 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
               ? Math.round(cashReceived)
               : null,
           idempotencyKey,
+          ...(trimmedApprovalToken ? { managerApprovalToken: trimmedApprovalToken } : {}),
         }),
-      }).catch((err) => {
+      });
+
+      if (printEscPos) {
+        get().printReceiptEscPos(tableId, method, cashReceived);
+      }
+
+      if (openCashDrawer || isCash) {
+        get().triggerCashDrawerOpening(`Thanh toán hóa đơn ${table.label} (${method})`);
+      }
+
+      const latestTables = get().tables;
+      const latestShift = get().shift;
+      const mergedMemberIdSet = new Set((table.mergedMemberTables ?? []).map((m) => m.tableId));
+
+      set({
+        tables: latestTables.map((t) =>
+          t.id === tableId || mergedMemberIdSet.has(t.id)
+            ? {
+                ...t,
+                activeOrderId: undefined,
+                status: 'CLEANING',
+                guests: 0,
+                seatedMin: 0,
+                depositAmount: 0,
+                discountAmount: 0,
+                discountLabel: undefined,
+                lockedBy: undefined,
+                splits: undefined,
+                allergyAlert: undefined,
+                mergedIntoTableId: undefined,
+                mergedIntoTableLabel: undefined,
+                mergedMemberTables: undefined,
+                items: [],
+              }
+            : t
+        ),
+        shift: {
+          ...latestShift,
+          cashSales: isCash ? latestShift.cashSales + payable : latestShift.cashSales,
+          qrAndCardSales: !isCash
+            ? latestShift.qrAndCardSales + payable
+            : latestShift.qrAndCardSales,
+        },
+        lastActionToast: `Quyết toán thành công ${table.label} (${payable.toLocaleString(
+          'vi-VN'
+        )} ₫). Bàn đã chuyển sang Cần dọn.`,
+      });
+      return true;
+    } catch (err) {
+      let errorMessage: string;
+      if (err instanceof ApiError) {
+        if (err.status === 403 && err.code === 'DISCOUNT_APPROVAL_REQUIRED') {
+          errorMessage = `Mức giảm giá vượt trần cho phép — cần Quản lý/Chủ quán phê duyệt bằng mã PIN. (${err.message})`;
+        } else if (err.status === 403 && err.code === 'INVALID_APPROVAL_TOKEN') {
+          errorMessage = `Mã phê duyệt giảm giá từ Quản lý không hợp lệ hoặc đã hết hạn. (${err.message})`;
+        } else if (err.status === 409 && err.code === 'ORDER_HAS_WAITING_ITEMS') {
+          errorMessage = `Không thể quyết toán ${table.label}: Đơn hàng vẫn còn món đang chờ bếp (WAITING). ${err.message}`;
+        } else if (err.status === 409 && err.code === 'RESERVATION_DEPOSIT_UNSUPPORTED_IN_SETTLE') {
+          errorMessage = `Không thể quyết toán ${table.label}: Bàn có tiền cọc đặt bàn chưa được khấu trừ. ${err.message}`;
+        } else {
+          errorMessage = `Quyết toán ${table.label} thất bại (${err.status}): ${err.message}`;
+        }
+      } else {
         const reason =
           err instanceof Error ? err.message : 'Không thể quyết toán trên máy chủ';
-        set({
-          tables: prevTablesSnapshot,
-          shift: prevShiftSnapshot,
-          lastActionToast: `Quyết toán ${table.label} thất bại: ${reason}`,
-        });
-      });
-    } else {
-      // Fallback chế độ dữ liệu demo cục bộ chưa có orderId UUID thật
-      fetchApi(`/pos/tables/${tableId}/settle`, {
-        method: 'POST',
-        headers: { 'X-Idempotency-Key': idempotencyKey },
-        body: JSON.stringify({
-          tableId,
-          amount: unpaidSplitSum,
-          method,
-          idempotencyKey,
-        }),
-      }).catch(() => {});
+        errorMessage = `Quyết toán ${table.label} thất bại: ${reason}`;
+      }
+      set({ lastActionToast: errorMessage });
+      return false;
     }
   },
 

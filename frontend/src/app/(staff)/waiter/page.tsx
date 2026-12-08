@@ -200,7 +200,7 @@ function WaiterMainContent() {
                 : 'border-sand-300 bg-[#FFFDF9] text-ink hover:bg-sand-100'
             }`}
           >
-            <BellRing className={`h-4 w-4 ${unreadAlertsCount > 0 ? 'text-amber-700 animate-bounce' : 'text-muted'}`} />
+            <BellRing className={`h-4 w-4 ${unreadAlertsCount > 0 ? 'text-amber-700' : 'text-muted'}`} />
             <span>Thông báo từ khách</span>
             {realtimeAlerts.length > 0 ? (
               <span

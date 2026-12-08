@@ -18,6 +18,8 @@ import {
   computeTablePayable,
   computeTableSubtotal,
 } from '@/stores/usePosStore';
+import { useAuthStore } from '@/stores/useAuthStore';
+import { getDiscountCeiling } from '@/lib/rbac';
 import { formatVND } from '@/lib/utils';
 
 interface SettlementSheetProps {
@@ -35,7 +37,8 @@ interface SettlementSheetProps {
     cashReceived: number;
     printEscPos: boolean;
     openCashDrawer: boolean;
-  }) => void;
+    managerApprovalToken?: string;
+  }) => Promise<boolean> | void;
 }
 
 export function SettlementSheet({
@@ -54,10 +57,15 @@ export function SettlementSheet({
   const [autoPrintEscPos, setAutoPrintEscPos] = React.useState(true);
   const [autoOpenDrawer, setAutoOpenDrawer] = React.useState(true);
   const [showReceiptPreview, setShowReceiptPreview] = React.useState(false);
+  const [isSubmitting, setIsSubmitting] = React.useState(false);
+
+  const staffUser = useAuthStore((s) => s.staffUser);
+  const discountCeiling = getDiscountCeiling(staffUser?.role ?? 'CASHIER');
 
   const subtotal = computeTableSubtotal(table);
   const vat = 0;
   const payable = computeTablePayable(table);
+  const hasReservationDeposit = (table.depositAmount || 0) > 0;
 
   React.useEffect(() => {
     if (open) {
@@ -162,7 +170,7 @@ export function SettlementSheet({
                   </span>
                 </div>
                 <span className="rounded bg-sand-200 px-2 py-0.5 text-[10px] font-bold text-brown-700">
-                  &lt;&lt;extend&gt;&gt;
+                  Trần role: {discountCeiling}%
                 </span>
               </div>
 
@@ -171,18 +179,34 @@ export function SettlementSheet({
                   const isSelected =
                     (rule.value === 0 && table.discountAmount === 0) ||
                     (rule.value > 0 && table.discountLabel === rule.label);
+                  const rulePercent =
+                    rule.value === 0 || subtotal <= 0
+                      ? 0
+                      : rule.type === 'PERCENT'
+                      ? rule.value
+                      : Math.ceil((rule.value * 100) / subtotal);
+                  const exceedsCeiling = rule.value > 0 && rulePercent > discountCeiling;
                   return (
                     <button
                       key={rule.id}
                       type="button"
+                      disabled={exceedsCeiling}
+                      title={
+                        exceedsCeiling
+                          ? `Mức giảm ${rulePercent}% vượt trần ${discountCeiling}% của vai trò hiện tại — cần Quản lý duyệt`
+                          : undefined
+                      }
                       onClick={() => onApplyDiscount(table.id, rule)}
-                      className={`min-h-10 cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
-                        isSelected
-                          ? 'border-primary-500 bg-primary-500 text-white'
-                          : 'border-sand-300 bg-white text-ink hover:bg-cream'
+                      className={`min-h-10 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
+                        exceedsCeiling
+                          ? 'cursor-not-allowed border-sand-200 bg-sand-100 text-muted opacity-60'
+                          : isSelected
+                          ? 'cursor-pointer border-primary-500 bg-primary-500 text-white'
+                          : 'cursor-pointer border-sand-300 bg-white text-ink hover:bg-cream'
                       }`}
                     >
                       {rule.label}
+                      {exceedsCeiling ? ' (Cần QL)' : ''}
                     </button>
                   );
                 })}
@@ -432,12 +456,16 @@ export function SettlementSheet({
                     </span>
                   </div>
                 ) : null}
-                {table.depositAmount > 0 ? (
-                  <div className="flex justify-between text-primary-600">
-                    <span>Khấu trừ tiền cọc đặt bàn:</span>
-                    <span className="ops-nums font-bold">
-                      -{formatVND(table.depositAmount)}
-                    </span>
+                {hasReservationDeposit ? (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
+                    <div className="flex justify-between font-bold">
+                      <span>Tiền cọc đặt bàn (tham khảo):</span>
+                      <span className="ops-nums">{formatVND(table.depositAmount)}</span>
+                    </div>
+                    <p className="mt-1 text-[10px] leading-snug">
+                      Bàn có tiền cọc đặt bàn chưa hỗ trợ khấu trừ tự động khi chốt bill trên POS —
+                      vui lòng liên hệ Quản lý xử lý cọc trước khi thanh toán.
+                    </p>
                   </div>
                 ) : null}
 
@@ -453,20 +481,32 @@ export function SettlementSheet({
             <div className="mt-5 flex flex-col gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  onConfirmSettlement({
-                    tableId: table.id,
-                    method,
-                    cashReceived: cashReceivedNum,
-                    printEscPos: autoPrintEscPos,
-                    openCashDrawer: autoOpenDrawer,
-                  });
-                  onClose();
+                disabled={isSubmitting || hasReservationDeposit}
+                onClick={async () => {
+                  setIsSubmitting(true);
+                  try {
+                    const result = await onConfirmSettlement({
+                      tableId: table.id,
+                      method,
+                      cashReceived: cashReceivedNum,
+                      printEscPos: autoPrintEscPos,
+                      openCashDrawer: autoOpenDrawer,
+                    });
+                    if (result !== false) {
+                      onClose();
+                    }
+                  } finally {
+                    setIsSubmitting(false);
+                  }
                 }}
-                className="flex min-h-13 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary-500 px-6 py-3.5 text-base font-bold text-white shadow-warm transition-colors hover:bg-primary-600"
+                className="flex min-h-13 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary-500 px-6 py-3.5 text-base font-bold text-white shadow-warm transition-colors hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <CheckCircle2 className="h-5 w-5" />
-                <span>Hoàn tất Thanh toán ({formatVND(payable)})</span>
+                <span>
+                  {isSubmitting
+                    ? 'Đang xác nhận quyết toán...'
+                    : `Hoàn tất Thanh toán (${formatVND(payable)})`}
+                </span>
               </button>
               <p className="text-center text-[11px] text-muted">
                 Giao dịch tự động sinh UUID Idempotency-Key chống trừ tiền 2 lần

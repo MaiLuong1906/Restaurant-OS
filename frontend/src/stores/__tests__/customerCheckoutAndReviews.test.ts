@@ -114,7 +114,7 @@ describe('Cặp PR 2 — Slice 3 (Checkout VietQR & POS Settle) & Slice 4 (Revie
   });
 
   describe('Slice 3 — usePosStore.processCounterSettlement gọi API /pos/orders/{orderId}/settle', () => {
-    it('gọi POST /pos/orders/{orderId}/settle khi bàn có activeOrderId UUID và rollback khi server trả lỗi 409', async () => {
+    it('MF3: gọi POST /pos/orders/{orderId}/settle, không in phiếu/mở két/chốt bàn khi BE trả 409', async () => {
       const fetchSpy = vi
         .spyOn(apiClient, 'fetchApi')
         .mockRejectedValueOnce(new apiClient.ApiError('ORDER_HAS_WAITING_ITEMS', 'Còn 1 món WAITING', 409));
@@ -122,6 +122,8 @@ describe('Cặp PR 2 — Slice 3 (Checkout VietQR & POS Settle) & Slice 4 (Revie
       const tableUuid = '44444444-4444-4444-8444-444444444444';
       const orderUuid = '55555555-5555-4555-8555-555555555555';
       usePosStore.setState((state) => ({
+        lastPrintedReceipt: null,
+        isCashDrawerOpen: false,
         tables: [
           {
             id: tableUuid,
@@ -143,14 +145,15 @@ describe('Cặp PR 2 — Slice 3 (Checkout VietQR & POS Settle) & Slice 4 (Revie
         ],
       }));
 
-      usePosStore.getState().processCounterSettlement({
+      const ok = await usePosStore.getState().processCounterSettlement({
         tableId: tableUuid,
         method: 'VIETQR',
         cashReceived: 0,
-        printEscPos: false,
-        openCashDrawer: false,
+        printEscPos: true,
+        openCashDrawer: true,
       });
 
+      expect(ok).toBe(false);
       expect(fetchSpy).toHaveBeenCalledWith(
         `/pos/orders/${orderUuid}/settle`,
         expect.objectContaining({
@@ -159,11 +162,154 @@ describe('Cặp PR 2 — Slice 3 (Checkout VietQR & POS Settle) & Slice 4 (Revie
         })
       );
 
-      // Chờ promise rejection rollback state
-      await new Promise((r) => setTimeout(r, 0));
-      const rolledBack = usePosStore.getState().tables.find((t) => t.id === tableUuid);
-      expect(rolledBack?.status).toBe('OCCUPIED');
+      const unchanged = usePosStore.getState().tables.find((t) => t.id === tableUuid);
+      expect(unchanged?.status).toBe('OCCUPIED');
+      expect(usePosStore.getState().lastPrintedReceipt).toBeNull();
+      expect(usePosStore.getState().isCashDrawerOpen).toBe(false);
       expect(usePosStore.getState().lastActionToast).toContain('Còn 1 món WAITING');
+    });
+
+    it('MF1: chặn chốt bill ngay lập tức khi thiếu activeOrderId UUID hợp lệ (không gọi endpoint fallback)', async () => {
+      const fetchSpy = vi.spyOn(apiClient, 'fetchApi').mockResolvedValue({});
+      const tableUuid = '44444444-4444-4444-8444-444444444444';
+      const prevCashSales = usePosStore.getState().shift.cashSales;
+
+      usePosStore.setState((state) => ({
+        tables: [
+          {
+            id: tableUuid,
+            activeOrderId: undefined,
+            label: 'Bàn 04',
+            seats: 4,
+            area: 'Sảnh Tầng 1',
+            status: 'OCCUPIED',
+            guests: 2,
+            seatedMin: 20,
+            staff: 'Lê Phục Vụ',
+            depositAmount: 0,
+            discountAmount: 0,
+            items: [{ id: 'item-1', name: 'Phở Bò', qty: 1, unitPrice: 75000, status: 'SERVED' }],
+          },
+          ...state.tables.filter((t) => t.id !== tableUuid),
+        ],
+      }));
+
+      const ok = await usePosStore.getState().processCounterSettlement({
+        tableId: tableUuid,
+        method: 'CASH',
+        cashReceived: 100000,
+        printEscPos: true,
+        openCashDrawer: true,
+      });
+
+      expect(ok).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(usePosStore.getState().tables.find((t) => t.id === tableUuid)?.status).toBe('OCCUPIED');
+      expect(usePosStore.getState().shift.cashSales).toBe(prevCashSales);
+      expect(usePosStore.getState().lastActionToast).toContain('Chưa đồng bộ mã đơn hàng');
+    });
+
+    it('MF2: chặn chốt bill sớm tại FE khi bàn có tiền cọc đặt bàn > 0', async () => {
+      const fetchSpy = vi.spyOn(apiClient, 'fetchApi').mockResolvedValue({});
+      const tableUuid = '44444444-4444-4444-8444-444444444444';
+      const orderUuid = '55555555-5555-4555-8555-555555555555';
+
+      usePosStore.setState((state) => ({
+        tables: [
+          {
+            id: tableUuid,
+            activeOrderId: orderUuid,
+            label: 'Bàn 04',
+            seats: 4,
+            area: 'Sảnh Tầng 1',
+            status: 'OCCUPIED',
+            guests: 2,
+            seatedMin: 20,
+            staff: 'Lê Phục Vụ',
+            depositAmount: 200000,
+            discountAmount: 0,
+            items: [{ id: 'item-1', name: 'Lẩu Bò', qty: 1, unitPrice: 500000, status: 'SERVED' }],
+          },
+          ...state.tables.filter((t) => t.id !== tableUuid),
+        ],
+      }));
+
+      const ok = await usePosStore.getState().processCounterSettlement({
+        tableId: tableUuid,
+        method: 'CASH',
+        cashReceived: 500000,
+        printEscPos: true,
+        openCashDrawer: true,
+      });
+
+      expect(ok).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(usePosStore.getState().tables.find((t) => t.id === tableUuid)?.status).toBe('OCCUPIED');
+      expect(usePosStore.getState().lastActionToast).toContain('tiền cọc đặt bàn');
+    });
+
+    it('MF4: hiện thông báo riêng khi BE trả 403 DISCOUNT_APPROVAL_REQUIRED và gửi managerApprovalToken khi có', async () => {
+      const tableUuid = '44444444-4444-4444-8444-444444444444';
+      const orderUuid = '55555555-5555-4555-8555-555555555555';
+
+      usePosStore.setState((state) => ({
+        tables: [
+          {
+            id: tableUuid,
+            activeOrderId: orderUuid,
+            label: 'Bàn 04',
+            seats: 4,
+            area: 'Sảnh Tầng 1',
+            status: 'OCCUPIED',
+            guests: 2,
+            seatedMin: 20,
+            staff: 'Lê Phục Vụ',
+            depositAmount: 0,
+            discountAmount: 20000,
+            discountLabel: 'Thẻ thành viên VIP (-10%)',
+            items: [{ id: 'item-1', name: 'Phở Bò', qty: 2, unitPrice: 100000, status: 'SERVED' }],
+          },
+          ...state.tables.filter((t) => t.id !== tableUuid),
+        ],
+      }));
+
+      const fetchSpy = vi
+        .spyOn(apiClient, 'fetchApi')
+        .mockRejectedValueOnce(
+          new apiClient.ApiError('DISCOUNT_APPROVAL_REQUIRED', 'Vượt trần 5%', 403)
+        )
+        .mockResolvedValueOnce({ billCode: 'BILL-01', finalAmount: 180000 });
+
+      const failed = await usePosStore.getState().processCounterSettlement({
+        tableId: tableUuid,
+        method: 'CASH',
+        cashReceived: 180000,
+        printEscPos: false,
+        openCashDrawer: false,
+      });
+      expect(failed).toBe(false);
+      expect(usePosStore.getState().lastActionToast).toContain('vượt trần');
+      expect(usePosStore.getState().lastActionToast).toContain('PIN');
+
+      const succeeded = await usePosStore.getState().processCounterSettlement({
+        tableId: tableUuid,
+        method: 'CASH',
+        cashReceived: 180000,
+        printEscPos: true,
+        openCashDrawer: true,
+        managerApprovalToken: 'mgr-jwt-token',
+      });
+      expect(succeeded).toBe(true);
+      expect(fetchSpy).toHaveBeenNthCalledWith(
+        2,
+        `/pos/orders/${orderUuid}/settle`,
+        expect.objectContaining({
+          headers: expect.objectContaining({ 'X-Manager-Approval-Token': 'mgr-jwt-token' }),
+          body: expect.stringContaining('"managerApprovalToken":"mgr-jwt-token"'),
+        })
+      );
+      expect(usePosStore.getState().tables.find((t) => t.id === tableUuid)?.status).toBe('CLEANING');
+      expect(usePosStore.getState().lastPrintedReceipt).not.toBeNull();
     });
   });
 

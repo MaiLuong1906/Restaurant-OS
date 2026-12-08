@@ -128,7 +128,7 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     usePosStore.getState().selectTable(null);
     expect(usePosStore.getState().selectedTableId).toBeNull();
   });
-  it('phải tính đúng tạm tính và tổng cần thu (khớp backend VAT 0% và trừ cọc VND số nguyên)', () => {
+  it('phải tính đúng tạm tính và tổng cần thu (khớp backend VAT 0%, không trừ cọc vào payable VND số nguyên)', () => {
     const table4 = usePosStore.getState().tables.find((t) => t.id === 't4');
     expect(table4).toBeDefined();
     if (!table4) return;
@@ -138,8 +138,8 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     expect(Number.isInteger(subtotal)).toBe(true);
     expect(Number.isInteger(payable)).toBe(true);
     expect(subtotal).toBe(900000);
-    // 900.000 - 200.000 cọc = 700.000 VND (giá đã bao gồm thuế, khớp BillingService)
-    expect(payable).toBe(700000);
+    // Khớp BillingService.settleOrder BE: finalAmount = subtotal - discountAmount (không trừ depositAmount)
+    expect(payable).toBe(900000);
   });
 
   it('UC1 & UC2: phải khởi tạo không có đơn đặt bàn mock, chặn tạo đơn khi chưa đồng bộ UUID bàn, và tạo/check-in thành công', () => {
