@@ -158,7 +158,7 @@ class KdsStockServiceTest {
                 .currentStock(new BigDecimal("5.000")).build();
 
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
-        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.of(portion));
         when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(recipe));
         when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
 
@@ -202,7 +202,7 @@ class KdsStockServiceTest {
                 .currentStock(new BigDecimal("2.000")).build();
 
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
-        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.of(portion));
         when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(recipe));
         when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
 
@@ -340,7 +340,7 @@ class KdsStockServiceTest {
                 .currentStock(new BigDecimal("10.000")).build();
 
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
-        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.of(portion));
         when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(recipe));
         when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
 
@@ -367,7 +367,7 @@ class KdsStockServiceTest {
                 .currentStock(new BigDecimal("10.000")).build();
 
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
-        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.of(portion));
         when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(recipe));
         when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
 
@@ -394,7 +394,7 @@ class KdsStockServiceTest {
                 .currentStock(new BigDecimal("10.000")).build();
 
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
-        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.of(portion));
         when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(recipe));
         when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
 
@@ -467,7 +467,7 @@ class KdsStockServiceTest {
                 .id(boneId).name("Xương bò").currentStock(new BigDecimal("15.000")).costPerUnit(90_000L).build();
 
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
-        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.of(portion));
         when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of(
                 DishRecipeEntity.builder().dishId(dishId).inventoryItemId(beefId).quantityRequired(new BigDecimal("0.150")).build(),
                 DishRecipeEntity.builder().dishId(dishId).inventoryItemId(noodleId).quantityRequired(new BigDecimal("0.200")).build(),
@@ -492,17 +492,25 @@ class KdsStockServiceTest {
             assertThat(tx.getIdempotencyKey()).isEqualTo("PREP-" + result.getId() + "-" + tx.getInventoryItemId());
         });
 
-        assertThat(saved.get(0).getQuantityChange()).isEqualByComparingTo("-1.500");
-        assertThat(saved.get(0).getBalanceAfter()).isEqualByComparingTo("18.500");
-        assertThat(saved.get(0).getCostPrice()).isEqualTo(280_000L);
+        java.util.Map<UUID, InventoryTransactionEntity> byInvId = saved.stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        InventoryTransactionEntity::getInventoryItemId,
+                        java.util.function.Function.identity()));
 
-        assertThat(saved.get(1).getQuantityChange()).isEqualByComparingTo("-2.000");
-        assertThat(saved.get(1).getBalanceAfter()).isEqualByComparingTo("8.000");
-        assertThat(saved.get(1).getCostPrice()).isEqualTo(25_000L);
+        InventoryTransactionEntity beefTx = byInvId.get(beefId);
+        assertThat(beefTx.getQuantityChange()).isEqualByComparingTo("-1.500");
+        assertThat(beefTx.getBalanceAfter()).isEqualByComparingTo("18.500");
+        assertThat(beefTx.getCostPrice()).isEqualTo(280_000L);
 
-        assertThat(saved.get(2).getQuantityChange()).isEqualByComparingTo("-3.000");
-        assertThat(saved.get(2).getBalanceAfter()).isEqualByComparingTo("12.000");
-        assertThat(saved.get(2).getCostPrice()).isEqualTo(90_000L);
+        InventoryTransactionEntity noodleTx = byInvId.get(noodleId);
+        assertThat(noodleTx.getQuantityChange()).isEqualByComparingTo("-2.000");
+        assertThat(noodleTx.getBalanceAfter()).isEqualByComparingTo("8.000");
+        assertThat(noodleTx.getCostPrice()).isEqualTo(25_000L);
+
+        InventoryTransactionEntity boneTx = byInvId.get(boneId);
+        assertThat(boneTx.getQuantityChange()).isEqualByComparingTo("-3.000");
+        assertThat(boneTx.getBalanceAfter()).isEqualByComparingTo("12.000");
+        assertThat(boneTx.getCostPrice()).isEqualTo(90_000L);
     }
 
     @Test
@@ -530,7 +538,7 @@ class KdsStockServiceTest {
         UUID dishId = UUID.randomUUID();
         when(dishRepository.findById(dishId)).thenReturn(Optional.of(
                 DishEntity.builder().id(dishId).name("Món mới").build()));
-        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(
+        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.of(
                 DishPortionEntity.builder().id(UUID.randomUUID()).dishId(dishId).isDefault(true).build()));
         when(dishRecipeRepository.findByDishId(dishId)).thenReturn(List.of());
 
