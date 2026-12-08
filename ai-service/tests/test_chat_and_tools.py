@@ -1086,3 +1086,36 @@ def test_english_unmatched_policy_kids_menu_cake_smoking():
         assert "0979880454" in text
         assert "sorry" in text
         assert not any(e["event"] == "dish_card" for e in events)
+
+
+def test_english_set_menu_and_opening_hours_fallbacks():
+    engine = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine.process_chat_stream(str(uuid.uuid4()), "do you have a set menu"))
+    t1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "set menu" in t1 and "0979880454" in t1
+    assert not any(e["event"] == "dish_card" for e in ev1)
+
+    ev2 = list(engine.process_chat_stream(str(uuid.uuid4()), "what time do you open"))
+    t2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "10:00" in t2 and "22:30" in t2
+
+
+def test_english_vegetarian_sets_chay_diet_preference():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision(
+        "do you have vegetarian dishes",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "search_menu"
+    assert decision["arguments"]["diet_preference"] == "chay"
+
+
+def test_english_voucher_check_without_booking_asks_booking_code():
+    engine = ChatEngine(force_mock_llm=True)
+    events = list(engine.process_chat_stream(str(uuid.uuid4()), "can I use PHOCO10"))
+    text = "\n".join(e["data"] for e in events if e["event"] == "text").lower()
+    assert "50,000" in text
+    assert "booking code" in text
+    assert any(e["event"] == "voucher_card" for e in events)

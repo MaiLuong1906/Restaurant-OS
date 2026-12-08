@@ -247,6 +247,9 @@ class ChatEngine:
             return "large_group_table"
         if any(kw in msg for kw in ["kids menu", "kid's menu", "children menu", "children's menu", "thực đơn trẻ em", "thuc don tre em", "menu trẻ em", "menu tre em"]):
             return "kids_menu"
+        if any(kw in msg for kw in ["set menu", "combo menu", "tasting menu", "thực đơn set", "thuc don set", "menu set"]):
+            if not any(kw in chunk_blob for kw in ["set menu", "thực đơn set"]):
+                return "set_menu"
         if any(kw in msg for kw in ["bring my own", "own cake", "outside food", "outside drink", "corkage", "mang bánh", "mang banh", "mang đồ ăn", "mang do an", "đồ ăn ngoài", "do an ngoai", "mang rượu", "mang ruou"]):
             if not any(kw in chunk_blob for kw in ["mang bánh", "đồ ăn ngoài", "outside food", "corkage"]):
                 return "outside_food"
@@ -1096,18 +1099,19 @@ class ChatEngine:
             "tương tự", "tuong tu"
         ]
         menu_word_regex = r'\b(?:mon|pho|lau|bun|gia|dish|dishes|menu)\b'
-        is_kids_menu_policy = any(kw in msg for kw in [
+        is_special_menu_policy = any(kw in msg for kw in [
             "kids menu", "kid's menu", "children menu", "children's menu",
             "thực đơn trẻ em", "thuc don tre em", "menu trẻ em", "menu tre em",
+            "set menu", "combo menu", "tasting menu", "thực đơn set", "thuc don set", "menu set",
         ])
         is_menu_query = (
-            not is_kids_menu_policy
+            not is_special_menu_policy
             and (
                 any(kw in msg for kw in menu_phrase_keywords)
                 or bool(re.search(menu_word_regex, msg))
             )
         )
-        is_explicit_menu_browse = (not is_kids_menu_policy) and self._is_explicit_menu_browse_intent(msg)
+        is_explicit_menu_browse = (not is_special_menu_policy) and self._is_explicit_menu_browse_intent(msg)
         if ((is_explicit_menu_browse and not has_full_new_booking_in_msg) or (is_menu_query and not has_booking_keyword and "table_id" not in current_slots)):
             budget = None
             budget_min = None
@@ -1157,7 +1161,7 @@ class ChatEngine:
             ])
             diet = None
             include_ingredient = None
-            if "chay" in msg:
+            if "chay" in msg or "vegetarian" in msg or "vegan" in msg:
                 diet = "chay"
             elif "đậu phộng" in msg or "dau phong" in msg:
                 if is_allergy_exclusion:
@@ -1962,10 +1966,12 @@ class ChatEngine:
                                 for v in matched:
                                     yield {"event": "voucher_card", "data": json.dumps(v, ensure_ascii=False)}
                                 v0 = matched[0]
+                                has_session_booking = bool(session_slots.get("last_booking_code") and not session_slots.get("last_booking_cancelled"))
                                 if self._is_english_message(user_message.lower()):
+                                    ask_code = "" if has_session_booking else " If you would like to apply this voucher, please share your booking code (or make a reservation first)!"
                                     final_text = (
                                         f"Voucher **{req_code}** is valid! It gives {int(v0.get('discount_vnd', 0)):,} VND off "
-                                        f"(minimum order {int(v0.get('min_order_vnd', 0)):,} VND, expires {v0.get('expiry', '2026-12-31')})."
+                                        f"(minimum order {int(v0.get('min_order_vnd', 0)):,} VND, expires {v0.get('expiry', '2026-12-31')}).{ask_code}"
                                     )
                                 else:
                                     final_text = (
@@ -1989,7 +1995,20 @@ class ChatEngine:
                     elif tool_name == "search_menu":
                         dishes = list(tool_result.get("dishes", []))
                         diet_pref = (args.get("diet_preference") or "").lower()
-                        if diet_pref and diet_pref != "chay":
+                        if diet_pref == "chay" and self._is_english_message(user_message.lower()):
+                            dishes = [
+                                d for d in dishes
+                                if any(vk in (d.get("name", "") + " " + (d.get("description") or "")).lower() for vk in ["chay", "vegetarian", "vegan"])
+                            ]
+                            executed_tools[-1]["result"]["dishes"] = dishes
+                            if not dishes:
+                                final_text = (
+                                    "Sorry, our system currently does not have vegetarian dishes listed in the menu. "
+                                    "Please contact our hotline at **0979880454** for assistance!"
+                                )
+                                yield {"event": "text", "data": final_text}
+                                break
+                        elif diet_pref and diet_pref != "chay":
                             dishes = [
                                 d for d in dishes
                                 if diet_pref not in (d.get("name", "") + " " + (d.get("description") or "")).lower()
@@ -2090,6 +2109,11 @@ class ChatEngine:
                                 final_text = (
                                     f"Dạ tiếp nối câu hỏi trước của bạn ('{prev_user_msgs[-1]}'), "
                                     f"quán gợi ý các món tương tự trong thực đơn gồm: {dish_names} ạ!"
+                                )
+                            elif is_en_menu and diet_pref == "chay" and not dishes:
+                                final_text = (
+                                    "Sorry, our system currently does not have vegetarian dishes listed in the menu. "
+                                    "Please contact our hotline at **0979880454** for assistance!"
                                 )
                             elif is_en_menu:
                                 final_text = f"Here are the matching dishes from our menu: {dish_names}." if dish_names else "Here are the dishes from our menu."
@@ -2495,6 +2519,17 @@ class ChatEngine:
                                     "Dạ hiện tại hệ thống chưa có thông tin về thực đơn trẻ em (kids menu) tại Nhà hàng Phố Cổ ạ. "
                                     "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên tư vấn giúp bạn nhé!"
                                 )
+                        elif unmatched_topic == "set_menu":
+                            if self._is_english_message(msg_lower):
+                                final_text = (
+                                    "Sorry, our system currently does not have information about a set menu at Pho Co Restaurant. "
+                                    "Please contact our hotline at **0979880454** for direct confirmation!"
+                                )
+                            else:
+                                final_text = (
+                                    "Dạ hiện tại hệ thống chưa có thông tin về thực đơn set (set menu) tại Nhà hàng Phố Cổ ạ. "
+                                    "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên tư vấn giúp bạn nhé!"
+                                )
                         elif unmatched_topic == "outside_food":
                             if self._is_english_message(msg_lower):
                                 final_text = (
@@ -2540,6 +2575,12 @@ class ChatEngine:
                                 final_text = (
                                     "Yes, Pho Co Restaurant provides **free high-speed Wi-Fi** throughout the restaurant "
                                     "(password: `phoco2026`)."
+                                )
+                            elif self._is_english_message(msg_lower) and any(
+                                kw in msg_lower for kw in ["what time do you open", "what time do you close", "opening hours", "closing time", "open until", "hours"]
+                            ):
+                                final_text = (
+                                    "Pho Co Restaurant is open daily from **10:00 – 22:30** (including weekends and holidays)."
                                 )
                             elif knowledge_context and chunks:
                                 top_sim = float(chunks[0].get("similarity", 0.0))

@@ -1600,6 +1600,38 @@ GOLDEN_QUESTIONS = [
         "required_substring_2": "50,000",
         "cleanup_phone": "0901234567",
     },
+    # Round 20 regressions (DD1, DD3, DD4, DG2)
+    {
+        "id": 186,
+        "query": "do you have a set menu",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "0979880454",
+        "required_substring_2": "set menu",
+    },
+    {
+        "id": 187,
+        "query": "do you have vegetarian dishes",
+        "category": "menu",
+        "expected_tool": "search_menu",
+        "required_substring": "vegetarian",
+        "required_substring_2": "0979880454",
+    },
+    {
+        "id": 188,
+        "query": "what time do you open",
+        "category": "info",
+        "expected_tool": None,
+        "required_substring": "10:00",
+    },
+    {
+        "id": 189,
+        "query": "can I use PHOCO10",
+        "category": "voucher",
+        "expected_tool": "get_voucher",
+        "required_substring": "50,000",
+        "required_substring_2": "booking code",
+    },
 ]
 
 def cleanup_test_reservations():
