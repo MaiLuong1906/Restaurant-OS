@@ -184,16 +184,19 @@ class ChatEngine:
             "thôi cảm ơn", "thoi cam on", "thôi, cảm ơn", "thoi, cam on",
         }:
             return True
+        if re.match(r'^(?:không|khong|thôi|thoi)\s*[,!.]?\s+', cleaned):
+            return True
         return any(kw in msg for kw in [
             "thôi không cần", "thoi khong can", "không cần nữa", "khong can nua",
             "không cần đâu", "khong can dau", "không cần", "khong can",
             "không đặt thêm", "khong dat them", "thôi không đặt", "thoi khong dat",
             "không muốn đặt thêm", "khong muon dat them", "hủy yêu cầu", "huy yeu cau",
             "không, cảm ơn", "khong, cam on", "không cảm ơn", "khong cam on",
+            "để sau", "de sau",
         ])
 
     def _is_availability_check_intent(self, msg: str) -> bool:
-        if any(kw in msg for kw in ["thì lấy", "thi lay", "cũng được", "cung duoc", "cũng ok", "cung ok"]):
+        if any(kw in msg for kw in ["thì lấy", "thi lay", "cũng được", "cung duoc", "cũng ok", "cung ok", "cứ lấy", "cu lay", "lấy đại", "lay dai"]):
             return False
         return any(kw in msg for kw in [
             "xem bàn trống", "xem ban trong",
@@ -286,9 +289,12 @@ class ChatEngine:
             "quán chọn giúp", "quan chon giup",
             "chọn giúp", "chon giup",
             "bàn nào trống", "ban nao trong",
+            "bàn nào còn trống", "ban nao con trong",
             "lấy bàn đó", "lay ban do",
             "bàn trống nào", "ban trong nao",
             "cứ lấy bàn", "cu lay ban",
+            "lấy đại", "lay dai",
+            "chọn đại", "chon dai",
             "tự chọn bàn", "tu chon ban",
             "any table",
         ]
@@ -1230,12 +1236,11 @@ class ChatEngine:
                     slot_ref["confirm_extra_booking_prompt"] = True
                 return None
 
-            # AO4: Đổi sang nhóm vượt sức chứa 1 bàn đơn (> 6 chỗ) -> cảnh báo sức chứa và kiểm tra bàn trống, không xóa mất đơn cũ
+            # AO4 / CM1: Nhóm vượt sức chứa 1 bàn đơn (> 6 chỗ) -> cảnh báo sức chứa 6 chỗ + gợi ý tách/ghép bàn & hotline, không tạo booking 1 bàn quá tải
             if (
-                has_active_session_booking
-                and not wants_extra
+                not wants_extra
                 and int(req_party) > self._get_max_single_table_capacity()
-                and int(req_party) != int(last_snap.get("party_size") or 0)
+                and (not has_active_session_booking or int(req_party) != int(last_snap.get("party_size") or 0))
             ):
                 return {
                     "name": "check_table_availability",
@@ -1246,6 +1251,7 @@ class ChatEngine:
                         "area_preference": merged_slots.get("area_preference"),
                     },
                     "oversized_party_warning": True,
+                    "has_prior_booking": has_active_session_booking,
                 }
 
             # AO1 / AO5: Nếu khách muốn đổi sang bàn theo tên (vd "Bàn 04") hoặc theo sức chứa ("bàn 6 chỗ") mà chưa có table_id mới -> tra từ adapter
@@ -1746,11 +1752,15 @@ class ChatEngine:
                         if tool_call.get("oversized_party_warning"):
                             max_cap = self._get_max_single_table_capacity()
                             req_p = args.get("party_size")
+                            keep_old = (
+                                " (Đơn đặt bàn cũ của bạn vẫn đang được giữ nguyên cho tới khi bạn xác nhận thay đổi.)"
+                                if tool_call.get("has_prior_booking")
+                                else ""
+                            )
                             final_text = (
                                 f"Dạ hiện tại mỗi bàn đơn tại Nhà hàng Phố Cổ chứa tối đa **{max_cap} chỗ** ({max_cap} người), "
                                 f"nên không có bàn đơn nào đủ cho nhóm **{req_p} người** vào lúc **{args.get('time')}** ngày **{args.get('date')}** ạ. "
-                                f"Quán có thể hỗ trợ **tách/ghép bàn** phù hợp hoặc anh/chị vui lòng liên hệ hotline **0979880454** để quản lý sắp xếp ghép bàn/đặt tiệc đoàn từ 10 người nhé! "
-                                f"(Đơn đặt bàn cũ 2 người của bạn vẫn đang được giữ nguyên cho tới khi bạn xác nhận thay đổi.)"
+                                f"Quán có thể hỗ trợ **tách thành 2 bàn / ghép bàn** phù hợp hoặc anh/chị vui lòng liên hệ hotline **0979880454** để quản lý sắp xếp giúp nhé!{keep_old}"
                             )
                             yield {"event": "text", "data": final_text}
                             break

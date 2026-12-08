@@ -942,3 +942,33 @@ def test_confirm_extra_booking_overrides_date_and_time():
         assert decision is not None
         assert decision["name"] == "create_booking"
         assert decision["arguments"][key] == expected
+
+
+def test_any_table_variants_do_not_trigger_availability_only():
+    engine = ChatEngine(force_mock_llm=True)
+    for phrase in [
+        "bàn nào còn trống thì lấy",
+        "cứ lấy bàn nào trống",
+        "lấy đại 1 bàn trống",
+    ]:
+        assert engine._is_any_table_phrase(phrase) is True
+        assert engine._is_availability_check_intent(phrase) is False
+
+
+def test_decline_extra_booking_generalized_negatives():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_decline_extra_booking_intent("không, để sau đi") is True
+    assert engine._is_decline_extra_booking_intent("để sau nhé") is True
+
+
+def test_oversized_party_fresh_session_warns_capacity():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 8 người, tên An, SĐT 0901234567",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "check_table_availability"
+    assert decision.get("oversized_party_warning") is True
+    assert decision.get("has_prior_booking") is False
