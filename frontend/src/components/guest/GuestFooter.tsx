@@ -73,7 +73,7 @@ export function SocialIconRow({ className = '' }: { className?: string }) {
 
 export function GuestFooter() {
   return (
-    <footer data-bg-section="footer" className="relative overflow-hidden bg-transparent text-[#F5F2EA]">
+    <footer data-bg-section="footer" className="relative z-10 overflow-hidden bg-transparent text-[#F5F2EA]">
       {/* MOCK — thay bằng dữ liệu thật của Phố Cổ */}
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-16 rounded-lg">
         <RevealSection>

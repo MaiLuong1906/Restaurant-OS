@@ -106,7 +106,7 @@ export default function GuestHomePage() {
   return (
     <div
       style={{ fontFamily: `${interTight.style.fontFamily}, "Inter Tight", var(--font-sans), sans-serif` }}
-      className={`${interTight.className} relative min-h-screen bg-[#140d0a] text-[#F5F2EA] antialiased selection:bg-[#8C1D2C] selection:text-white`}
+      className={`${interTight.className} relative min-h-screen bg-transparent text-[#F5F2EA] antialiased selection:bg-[#8C1D2C] selection:text-white`}
     >
       <HomepageBgStack />
       {/* 1. Top Navbar */}
@@ -195,7 +195,7 @@ export default function GuestHomePage() {
       </header>
 
       {/* Main Content */}
-      <main>
+      <main className="relative z-10">
         {/* 2. Hero: 1 ảnh món/quán full-bleed + tên "Phố Cổ" + nút "Đặt bàn" */}
         <HomeHero onBookTable={handleBooking} />
 

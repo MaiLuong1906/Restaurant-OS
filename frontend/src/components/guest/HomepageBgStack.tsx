@@ -100,7 +100,7 @@ export function HomepageBgStack() {
 
   return (
     <div
-      className="bg-stack fixed inset-0 -z-10 bg-[#140d0a] overflow-hidden pointer-events-none"
+      className="bg-stack fixed inset-0 z-0 bg-[#140d0a] overflow-hidden pointer-events-none"
       aria-hidden="true"
     >
       {BG_LAYERS.map((layer) => {
