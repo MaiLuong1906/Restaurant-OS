@@ -432,3 +432,39 @@ def test_extract_customer_name_strips_intro_phrases():
 
     s3 = engine._extract_slots_from_message("mình là Minh, SĐT 0901234567")
     assert s3["name"] == "Minh"
+
+
+def test_booking_code_query_returns_last_booking_code():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "757a8349-581f-4043-8c0e-af8be305d094",
+        "date": "2026-12-21",
+        "time": "19:00",
+        "party_size": 2,
+        "phone": "0901234567",
+        "name": "Test A",
+    }
+
+    assert engine._simulate_tool_decision("mã đặt bàn của tôi là gì", session_id=sid, update_state=False) is None
+    events = list(engine.process_chat_stream(sid, "mã đặt bàn của tôi là gì"))
+    text = "\n".join(e["data"] for e in events if e["event"] == "text")
+    assert "757a8349-581f-4043-8c0e-af8be305d094" in text
+
+
+def test_weekend_date_not_auto_assigned():
+    engine = ChatEngine(force_mock_llm=True)
+
+    slots = engine._extract_slots_from_message("đặt bàn cuối tuần này lúc 19:00 cho 2 người")
+    assert "date" not in slots
+    assert slots["time"] == "19:00"
+    assert slots["party_size"] == 2
+    assert engine._simulate_tool_decision("đặt bàn cuối tuần này lúc 19:00 cho 2 người", update_state=False) is None
+
+
+def test_extract_phone_with_bare_84_prefix():
+    engine = ChatEngine(force_mock_llm=True)
+
+    slots = engine._extract_slots_from_message("đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 84901234567")
+    assert slots["name"] == "An"
+    assert slots["phone"] == "0901234567"

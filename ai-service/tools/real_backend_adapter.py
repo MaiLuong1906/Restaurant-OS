@@ -95,10 +95,12 @@ class RealBackendAdapter:
                         "available": True,
                     })
 
-            # Nếu không tìm thấy kết quả khớp chính xác, trả về top 3 món đang phục vụ (vẫn tôn trọng budget_max nếu có)
+            # Nếu không tìm thấy kết quả khớp chính xác: trả đủ danh sách nếu khách xem thực đơn hoặc số món ít, ngược lại top 3
             if not results and available_dishes:
                 fallback = [d for d in available_dishes if not budget_max or int(d.get("price", 0)) <= budget_max]
-                for d in fallback[:3]:
+                is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon"])
+                selected = fallback if (is_browse_all or len(fallback) <= 10) else fallback[:3]
+                for d in selected:
                     results.append({
                         "dish_id": str(d.get("id")),
                         "name": d.get("name"),
@@ -167,12 +169,25 @@ class RealBackendAdapter:
                     "area": z_name.lower(),
                 })
 
-            return {
+            result: Dict[str, Any] = {
                 "is_mock": False,
                 "status": "available" if available_tables else "fully_booked",
                 "available_tables": available_tables,
                 "query": {"date": date, "time": time, "party_size": party_size, "area_preference": area_preference}
             }
+            if area_preference and available_tables:
+                pref_lower = area_preference.lower()
+                matched_area = any(
+                    pref_lower in (t.get("area", "").lower() + " " + t.get("name", "").lower())
+                    for t in available_tables
+                )
+                result["area_preference_matched"] = matched_area
+                if not matched_area:
+                    result["area_note"] = (
+                        f"Dữ liệu bàn hiện tại không có thông tin hoặc không đảm bảo vị trí '{area_preference}'. "
+                        f"Các bàn trống hiện có đều nằm ở khu vực được ghi trong danh sách."
+                    )
+            return result
         except Exception as e:
             logger.error(f"Error checking table availability on BE: {e}")
             return {"is_mock": False, "status": "failed", "available_tables": []}

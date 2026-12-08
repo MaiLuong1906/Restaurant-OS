@@ -300,6 +300,83 @@ GOLDEN_QUESTIONS = [
         "category": "booking",
         "expected_tool": None,
     },
+    # 7 round-3 bug-hunt regression cases (N3, N4, O2, P6, Q1, S1, S2)
+    {
+        "id": 74,
+        "query": "kiểm tra bàn tôi đã đặt",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "required_substring": "mã đặt bàn",
+    },
+    {
+        "id": 75,
+        "query": "mã đặt bàn của tôi là gì",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên Test A, SĐT 0901234567",
+            "mã đặt bàn của tôi là gì",
+        ],
+        "category": "info",
+        "expected_tool": None,
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+        "expect_contains_created_booking_code": True,
+    },
+    {
+        "id": 76,
+        "query": "đặt bàn cuối tuần này lúc 19:00 cho 2 người",
+        "category": "clarify",
+        "expected_tool": None,
+        "expect_clarify": True,
+        "required_substring": "thứ bảy",
+    },
+    {
+        "id": 77,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 84901234567",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 78,
+        "query": "món nào ngon nhất quán",
+        "category": "menu",
+        "expected_tool": "search_menu",
+        "forbid_ranking_claim": True,
+    },
+    {
+        "id": 79,
+        "query": "dùng voucher PHOCO10 cho booking vừa tạo",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 2 người, tên Test D, SĐT 0901234567",
+            "dùng voucher PHOCO10 cho booking vừa tạo",
+        ],
+        "category": "voucher",
+        "expected_tool": "redeem_voucher",
+        "creates_real_booking": True,
+        "booking_offset_days": (datetime.date(2026, 12, 21) - datetime.date.today()).days,
+        "booking_time": "19:00",
+        "booking_party_size": 2,
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 80,
+        "query": "chọn bàn gần cửa sổ",
+        "turns": [
+            "đặt bàn 21/12 lúc 19:00 cho 4 người",
+            "chọn bàn gần cửa sổ",
+        ],
+        "category": "booking",
+        "expected_tool": "check_table_availability",
+        "forbid_window_claim": True,
+    },
 ]
 
 def cleanup_test_reservations():
@@ -459,6 +536,9 @@ def run_live_evaluation(live: bool = True) -> int:
         elif expect_clarify:
             # Câu cần làm rõ: actual_tool phải là None, không phát booking_card, câu trả lời có chứa '?'
             intent_ok = (actual_tool is None) and ("booking_card" not in event_names) and ("?" in full_text) and ("error" not in event_names)
+            if case.get("required_substring"):
+                if case["required_substring"].lower() not in full_text.lower():
+                    intent_ok = False
         else:
             intent_ok = (actual_tool == case["expected_tool"]) and ("error" not in event_names) and ("done" in event_names)
             if case.get("forbid_booking_confirmation"):
@@ -477,12 +557,32 @@ def run_live_evaluation(live: bool = True) -> int:
                 )
                 if has_fake_full:
                     intent_ok = False
+            if case.get("forbid_ranking_claim"):
+                lowered_text = full_text.lower()
+                has_fake_rank = any(
+                    phrase in lowered_text
+                    for phrase in ["khen ngợi", "được khen nhiều", "ngon nhất là", "được yêu thích nhất là"]
+                )
+                if has_fake_rank:
+                    intent_ok = False
+            if case.get("forbid_window_claim"):
+                lowered_text = full_text.lower()
+                if "(gần cửa sổ)" in lowered_text or "có bàn gần cửa sổ" in lowered_text:
+                    intent_ok = False
             if case.get("required_substring"):
                 if case["required_substring"].lower() not in full_text.lower():
                     intent_ok = False
             if case.get("expected_booking_name"):
                 b_cards = [json.loads(e["data"]) for e in events if e["event"] == "booking_card"]
                 if not b_cards or b_cards[0].get("name") != case["expected_booking_name"]:
+                    intent_ok = False
+            if case.get("expect_contains_created_booking_code"):
+                created_codes = [
+                    json.loads(e["data"]).get("booking_code")
+                    for e in all_turn_events
+                    if e.get("event") == "booking_card"
+                ]
+                if not created_codes or not created_codes[0] or created_codes[0] not in full_text:
                     intent_ok = False
 
         if intent_ok:

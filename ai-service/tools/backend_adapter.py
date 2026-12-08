@@ -147,7 +147,8 @@ class MockBackendAdapter:
             if match:
                 results.append(d)
         if not results:
-            results = dishes[:3]
+            is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon"])
+            results = dishes if (is_browse_all or len(dishes) <= 10) else dishes[:3]
         return {"is_mock": False, "status": "success", "dishes": results}
 
     def get_dish_availability(self, dish_name: Optional[str] = None, dish_id: Optional[str] = None) -> Dict[str, Any]:
