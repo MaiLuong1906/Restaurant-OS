@@ -305,7 +305,7 @@ class ChatEngine:
             r'\b(?:bàn|ban|đơn đặt bàn|don dat ban|lịch đặt bàn|lich dat ban)\s+(?:tôi|toi|mình|minh)\s+(?:đã|da|vừa|vua)\s+(?:đặt|dat)\b',
             r'\b(?:kiểm tra|kiem tra|tra cứu|tra cuu)\s+(?:đặt bàn|dat ban|booking|trạng thái đặt bàn)\b',
             r'\b(?:what\s+is|what\'s|check|show|view)\s+my\s+(?:table(?:\s+number)?|booking|reservation)\b',
-            r'\b(?:what\s+time|when)\s+is\s+my\s+(?:booking|reservation|table)\b',
+            r'\b(?:what\s+(?:time|date|day)|when)\s+is\s+my\s+(?:booking|reservation|table)\b',
             r'\b(?:which|what)\s+table\s+(?:did\s+i\s+book|is\s+my\s+(?:booking|reservation)|am\s+i\s+at)\b',
         ]
         return any(re.search(p, msg) for p in lookup_patterns)
@@ -667,11 +667,13 @@ class ChatEngine:
             ' ',
             party_msg,
         )
-        party_count_msg = re.sub(
-            r'(?:đoàn|doan|nhóm|nhom)\s+\d+\s*(?:người|nguoi|khách|khach)\s*(?:thì\s*sao|thi\s*sao|thế\s*nào|the\s*nao|có\s*được|co\s*duoc)[^,;.]*',
-            ' ',
+        hyp_party_match = re.search(
+            r'(?:(?:nếu|neu)\s+(?:đi|di|có|co|nhóm|nhom|đoàn|doan)?\s*|(?:đoàn|doan|nhóm|nhom)\s+)(\d+)\s*(?:người|nguoi|khách|khach)\s*(?:thì\s*sao|thi\s*sao|thế\s*nào|the\s*nao|có\s*được|co\s*duoc)[^,;.]*',
             party_count_msg,
         )
+        if hyp_party_match:
+            slots["hypothetical_party_size"] = int(hyp_party_match.group(1))
+            party_count_msg = party_count_msg[:hyp_party_match.start()] + " " + party_count_msg[hyp_party_match.end():]
 
         adults = sum(
             int(m.group(1))
@@ -948,7 +950,7 @@ class ChatEngine:
             extra_policy_topics.append("address")
         if "wifi" in msg or "wi-fi" in msg:
             extra_policy_topics.append("wifi")
-        if any(kw in msg for kw in ["chỗ để xe", "gửi xe", "đỗ xe"]):
+        if any(kw in msg for kw in ["chỗ để xe", "gửi xe", "đỗ xe", "parking"]):
             extra_policy_topics.append("parking")
         if any(kw in msg for kw in ["đặt cọc", "dat coc", "deposit"]):
             extra_policy_topics.append("deposit")
@@ -1199,7 +1201,7 @@ class ChatEngine:
                 "chay", "vegetarian", "vegan",
                 "không có thịt", "khong co thit", "không thịt", "khong thit",
                 "no meat", "meat-free", "meatless", "without meat",
-                "rau củ", "rau cu", "plant-based", "vegetables",
+                "rau củ", "rau cu", "plant-based", "vegetable",
             ]) or re.search(
                 r'\b(?:không|khong)\s+(?:(?:có|co|dùng|dung|ăn|an|chứa|chua|làm\s+từ|lam\s+tu)\s+)?(?:thịt|thit)\b',
                 msg,
@@ -1513,6 +1515,14 @@ class ChatEngine:
                     decision["pre_tool"] = pre_tool
                 if extra_policy_topics:
                     decision["extra_policy_topics"] = extra_policy_topics
+                if current_slots.get("hypothetical_party_size"):
+                    decision["hypothetical_party_size"] = int(current_slots["hypothetical_party_size"])
+                if is_en_or_vn_dish_price_in_booking:
+                    menu_q = "phở bò" if ("beef pho" in msg or "phở bò" in msg or "pho bo" in msg) else message
+                    decision["extra_menu_tool"] = {
+                        "name": "search_menu",
+                        "arguments": {"query": menu_q, "diet_preference": None, "budget_max": None},
+                    }
                 return decision
 
             # Nếu có đủ thông tin khách (tên + SĐT) và không phải câu hỏi đổi bàn khi chưa có đơn -> create_booking
@@ -1587,6 +1597,14 @@ class ChatEngine:
                     decision["pre_tool"] = pre_tool
                 if extra_policy_topics:
                     decision["extra_policy_topics"] = extra_policy_topics
+                if current_slots.get("hypothetical_party_size"):
+                    decision["hypothetical_party_size"] = int(current_slots["hypothetical_party_size"])
+                if is_en_or_vn_dish_price_in_booking:
+                    menu_q = "phở bò" if ("beef pho" in msg or "phở bò" in msg or "pho bo" in msg) else message
+                    decision["extra_menu_tool"] = {
+                        "name": "search_menu",
+                        "arguments": {"query": menu_q, "diet_preference": None, "budget_max": None},
+                    }
                 return decision
 
             decision = {
@@ -1908,6 +1926,32 @@ class ChatEngine:
                                 final_text += "\n\nLarge groups (10–50 guests): We offer long tables and private space — please contact our hotline at **0979880454** for arrangement!"
                             else:
                                 final_text += "\n\nVề đoàn đông (10–50 người): Nhà hàng hỗ trợ **ghép bàn dài / không gian riêng** — bạn vui lòng liên hệ hotline **0979880454** để quản lý tư vấn và bố trí giúp bạn nhé!"
+                        hyp_p = tool_call.get("hypothetical_party_size")
+                        if hyp_p and "large_group" not in booking_topics:
+                            max_cap = self._get_max_single_table_capacity()
+                            if int(hyp_p) <= 4:
+                                final_text += f"\n\nVề nhóm **{hyp_p} người**: Quán có sẵn bàn 4 chỗ (**Bàn 01**, **Bàn 04**) rất phù hợp cho nhóm {hyp_p} người ạ."
+                            elif int(hyp_p) <= max_cap:
+                                final_text += f"\n\nVề nhóm **{hyp_p} người**: Quán có bàn đơn lớn nhất **{max_cap} chỗ (Bàn 03)** vừa đủ cho nhóm {hyp_p} người ạ."
+                            else:
+                                final_text += (
+                                    f"\n\nVề nhóm **{hyp_p} người**: Mỗi bàn đơn tại quán chứa tối đa **{max_cap} chỗ**, "
+                                    f"nên với nhóm {hyp_p} người quán sẽ hỗ trợ **tách 2 bàn / ghép bàn** (hoặc bạn có thể gọi hotline **0979880454** để quản lý bố trí giúp nhé!)."
+                                )
+                        extra_menu_for_booking = tool_call.get("extra_menu_tool")
+                        if extra_menu_for_booking and extra_menu_for_booking.get("name") == "search_menu":
+                            m_res = self.tool_executor.execute("search_menu", extra_menu_for_booking.get("arguments", {}))
+                            m_dishes = m_res.get("dishes", [])
+                            executed_tools.append({"tool": "search_menu", "args": extra_menu_for_booking.get("arguments", {}), "result": m_res})
+                            for d in m_dishes:
+                                yield {"event": "dish_card", "data": json.dumps(d, ensure_ascii=False)}
+                            if m_dishes:
+                                dish_txt = ", ".join(
+                                    f"**{d.get('name')}** ({int(d.get('price', 0)):,} VND)"
+                                    for d in m_dishes if d.get("name")
+                                )
+                                if dish_txt:
+                                    final_text += f"\n\nVề món ăn bạn hỏi: {dish_txt} ạ."
                         if "deposit" in booking_topics and "0 vnd" not in final_text.lower() and "no deposit" not in final_text.lower():
                             if is_en_book_reply:
                                 final_text += "\n\nDeposit policy: **No deposit (0 VND)** is required for bookings under 10 guests."

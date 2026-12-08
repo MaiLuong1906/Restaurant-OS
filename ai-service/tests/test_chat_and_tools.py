@@ -1295,3 +1295,55 @@ def test_english_direct_booking_with_wifi_replies_english_wifi():
     ))
     txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
     assert "wi-fi" in txt and "phoco2026" in txt and "về wifi" not in txt
+
+
+def test_singular_vegetable_maps_to_chay():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision("are there any vegetable dishes", session_id=str(uuid.uuid4()), update_state=False)
+    assert d is not None and d["name"] == "search_menu" and d["arguments"]["diet_preference"] == "chay"
+
+
+def test_what_date_is_my_booking_lookup():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    list(engine.process_chat_stream(sid, "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được"))
+    ev = list(engine.process_chat_stream(sid, "what date is my booking"))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "21/12/2026" in txt and "booking details" in txt
+
+
+def test_hypothetical_party_size_does_not_add_to_booking_party_size():
+    engine = ChatEngine(force_mock_llm=True)
+    for n in [4, 6, 8]:
+        d = engine._simulate_tool_decision(
+            f"đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, nếu đi {n} người thì sao",
+            session_id=str(uuid.uuid4()),
+            update_state=False,
+        )
+        assert d is not None
+        assert d["name"] == "create_booking"
+        assert d["arguments"]["party_size"] == 2
+        assert d.get("hypothetical_party_size") == n
+
+
+def test_english_direct_booking_with_parking_replies_english_parking():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, do you have parking",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "parking" in txt and "50m" in txt and "về chỗ để xe" not in txt
+
+
+def test_direct_booking_with_dish_price_attaches_extra_menu_tool():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò giá bao nhiêu",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d is not None
+    assert d["name"] == "create_booking"
+    assert d.get("extra_menu_tool") is not None
+    assert d["extra_menu_tool"]["name"] == "search_menu"
