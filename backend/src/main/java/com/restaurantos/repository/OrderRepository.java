@@ -23,6 +23,8 @@ public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 
     List<OrderEntity> findByTableId(UUID tableId);
 
+    boolean existsByTableId(UUID tableId);
+
     List<OrderEntity> findByTableIdAndStatusIn(UUID tableId, List<String> statuses);
 
     List<OrderEntity> findByTableIdAndStatusInOrderByOpenedAtAscCreatedAtAsc(UUID tableId, List<String> statuses);

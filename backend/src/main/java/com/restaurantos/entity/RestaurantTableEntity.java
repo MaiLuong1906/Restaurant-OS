@@ -18,6 +18,8 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -53,8 +55,10 @@ public class RestaurantTableEntity {
     @Builder.Default
     private TableStatus status = TableStatus.VACANT;
 
-    @Column(name = "layout_coordinates", columnDefinition = "jsonb", insertable = false, updatable = false)
-    private String layoutCoordinates;
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "layout_coordinates", columnDefinition = "jsonb", nullable = false)
+    @Builder.Default
+    private String layoutCoordinates = "{\"x\":0,\"y\":0,\"width\":80,\"height\":80,\"shape\":\"RECTANGLE\",\"rotation\":0}";
 
     @Column(name = "current_order_id")
     private UUID currentOrderId;

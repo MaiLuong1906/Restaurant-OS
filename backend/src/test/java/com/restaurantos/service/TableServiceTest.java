@@ -662,4 +662,110 @@ class TableServiceTest {
         assertThat(replayed).hasSize(2);
         verify(orderTableRepository, never()).findByTableIdAndIsActiveTrue(any());
     }
+
+    @Test
+    void getTableById_andGetAllTables_neverExposeQrCodeToken() {
+        UUID tableId = UUID.randomUUID();
+        TableEntity table = TableEntity.builder()
+                .id(tableId)
+                .tableNumber("Bàn 01")
+                .qrCodeToken("TBL-SECRET-TOKEN")
+                .capacity(4)
+                .status("VACANT")
+                .zoneId(UUID.randomUUID())
+                .build();
+
+        when(tableRepository.findById(tableId)).thenReturn(Optional.of(table));
+        when(tableRepository.findAll()).thenReturn(List.of(table));
+        when(orderRepository.findByTableIdAndStatusIn(eq(tableId), any())).thenReturn(List.of());
+        when(orderRepository.findByStatusIn(any())).thenReturn(List.of());
+        when(orderTableRepository.findByIsActiveTrue()).thenReturn(List.of());
+
+        OrderDtos.TableResponse byId = tableService.getTableById(tableId).orElseThrow();
+        assertThat(byId.qrCodeToken()).isNull();
+
+        List<OrderDtos.TableResponse> all = tableService.getAllTables();
+        assertThat(all).hasSize(1);
+        assertThat(all.get(0).qrCodeToken()).isNull();
+    }
+
+    @Test
+    void mergeTables_whenMasterHasNoActiveOrder_flushesNewMasterOrderBeforeUpsertingLink() {
+        UUID masterId = UUID.randomUUID();
+        UUID sourceId = UUID.randomUUID();
+        UUID sourceOrderId = UUID.randomUUID();
+
+        TableEntity masterTable = TableEntity.builder()
+                .id(masterId).tableNumber("Bàn 01").capacity(4).status("VACANT").zoneId(UUID.randomUUID()).build();
+        TableEntity sourceTable = TableEntity.builder()
+                .id(sourceId).tableNumber("Bàn 02").capacity(4).status("SERVING").zoneId(UUID.randomUUID()).build();
+
+        OrderEntity sourceOrder = OrderEntity.builder()
+                .id(sourceOrderId).tableId(sourceId).status("PLACED").totalAmount(120000L).openedAt(Instant.now()).build();
+        OrderItemEntity sourceItem = OrderItemEntity.builder()
+                .id(UUID.randomUUID()).orderId(sourceOrderId).quantity(2).unitPrice(60000L).status("WAITING").build();
+
+        when(posTableOperationRepository.findByIdempotencyKey("idem-merge-flush")).thenReturn(Optional.empty());
+        when(tableRepository.findAllByIdInOrderByIdAscForUpdate(any())).thenReturn(List.of(masterTable, sourceTable));
+        when(orderTableRepository.findByTableIdAndIsActiveTrue(any())).thenReturn(Optional.empty());
+        when(orderRepository.findByTableIdAndStatusIn(eq(masterId), any())).thenReturn(List.of());
+        when(orderRepository.findByTableIdAndStatusIn(eq(sourceId), any())).thenReturn(List.of(sourceOrder));
+        when(orderItemRepository.findByOrderIdIn(any())).thenReturn(List.of(sourceItem));
+        when(orderRepository.save(any(OrderEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderTableRepository.findByOrderIdAndIsActiveTrue(sourceOrderId)).thenReturn(List.of());
+        when(orderTableRepository.findByOrderIdAndTableId(any(), any())).thenReturn(Optional.empty());
+        when(tableRepository.findAll()).thenReturn(List.of(masterTable, sourceTable));
+        when(orderRepository.findByStatusIn(any())).thenReturn(List.of());
+        when(orderTableRepository.findByIsActiveTrue()).thenReturn(List.of());
+
+        tableService.mergeTables(new OrderDtos.MergeTablesRequest(List.of(sourceId), masterId, "idem-merge-flush"));
+
+        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(orderRepository, orderTableRepository);
+        inOrder.verify(orderRepository).flush();
+        inOrder.verify(orderTableRepository).findByOrderIdAndTableId(any(UUID.class), eq(masterId));
+    }
+
+    @Test
+    void splitMergedTables_whenMemberHasItems_flushesRestoredOrderBeforeUpsertingLink() {
+        UUID masterId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        UUID groupOrderId = UUID.randomUUID();
+
+        TableEntity masterTable = TableEntity.builder()
+                .id(masterId).tableNumber("Bàn 03").capacity(6).status("SERVING").zoneId(UUID.randomUUID()).build();
+        TableEntity memberTable = TableEntity.builder()
+                .id(memberId).tableNumber("Bàn 04").capacity(4).status("SERVING").zoneId(UUID.randomUUID()).build();
+
+        OrderTableEntity primaryLink = OrderTableEntity.builder()
+                .id(UUID.randomUUID()).orderId(groupOrderId).tableId(masterId).isPrimary(true).isActive(true).build();
+        OrderTableEntity memberLink = OrderTableEntity.builder()
+                .id(UUID.randomUUID()).orderId(groupOrderId).tableId(memberId).isPrimary(false).isActive(true).build();
+
+        OrderEntity masterOrder = OrderEntity.builder()
+                .id(groupOrderId).tableId(masterId).status("PLACED").totalAmount(200000L).openedAt(Instant.now()).build();
+        OrderItemEntity masterItem = OrderItemEntity.builder()
+                .id(UUID.randomUUID()).orderId(groupOrderId).sourceTableId(masterId).quantity(1).unitPrice(100000L).status("WAITING").build();
+        OrderItemEntity memberItem = OrderItemEntity.builder()
+                .id(UUID.randomUUID()).orderId(groupOrderId).sourceTableId(memberId).quantity(1).unitPrice(100000L).status("WAITING").build();
+
+        when(posTableOperationRepository.findByIdempotencyKey("idem-split-flush")).thenReturn(Optional.empty());
+        when(orderTableRepository.findByTableIdAndIsActiveTrue(masterId)).thenReturn(Optional.of(primaryLink));
+        when(orderTableRepository.findByOrderIdAndIsActiveTrue(groupOrderId))
+                .thenReturn(List.of(primaryLink, memberLink))
+                .thenReturn(List.of(primaryLink));
+        when(tableRepository.findAllByIdInOrderByIdAscForUpdate(any())).thenReturn(List.of(masterTable, memberTable));
+        when(orderRepository.findByIdForUpdate(groupOrderId)).thenReturn(Optional.of(masterOrder));
+        when(orderItemRepository.findByOrderId(groupOrderId)).thenReturn(List.of(masterItem, memberItem));
+        when(orderRepository.save(any(OrderEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderTableRepository.findByOrderIdAndTableId(any(), eq(memberId))).thenReturn(Optional.empty());
+        when(tableRepository.findAll()).thenReturn(List.of(masterTable, memberTable));
+        when(orderRepository.findByStatusIn(any())).thenReturn(List.of());
+        when(orderTableRepository.findByIsActiveTrue()).thenReturn(List.of());
+
+        tableService.splitMergedTables(new OrderDtos.SplitMergedTablesRequest(masterId, List.of(memberId), "idem-split-flush"));
+
+        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(orderRepository, orderTableRepository);
+        inOrder.verify(orderRepository).flush();
+        inOrder.verify(orderTableRepository).findByOrderIdAndTableId(any(UUID.class), eq(memberId));
+    }
 }
