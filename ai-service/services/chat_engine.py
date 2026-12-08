@@ -306,7 +306,7 @@ class ChatEngine:
             r'\b(?:kiểm tra|kiem tra|tra cứu|tra cuu)\s+(?:đặt bàn|dat ban|booking|trạng thái đặt bàn)\b',
             r'\b(?:what\s+is|what\'s|check|show|view)\s+my\s+(?:table(?:\s+number)?|booking|reservation)\b',
             r'\b(?:what\s+(?:time|date|day)|when)\s+is\s+my\s+(?:booking|reservation|table)\b',
-            r'\b(?:(?:on\s+|at\s+)?what\s+(?:time|date|day)|when)\s+did\s+i\s+(?:book|reserve)\b',
+            r'\b(?:(?:on\s+|at\s+)?what\s+(?:time|date|day)|when)\s+did\s+i\s+(?:book|reserve|make\s+(?:my|a|the)\s+(?:booking|reservation))\b',
             r'\b(?:which|what)\s+table\s+(?:did\s+i\s+book|is\s+my\s+(?:booking|reservation)|am\s+i\s+at)\b',
         ]
         return any(re.search(p, msg) for p in lookup_patterns)
@@ -674,7 +674,7 @@ class ChatEngine:
         )
         if not hyp_party_match:
             hyp_party_match = re.search(
-                r'(?:what\s+if\s+(?:we\s+are|there\s+are|we\s+have|it(?:\'s|\s+is)|for)?\s*|if\s+(?:we\s+are|there\s+are|we\s+have)\s+)(\d+)\s*(?:people|guests?|persons?|pax)\b[^,;.]*',
+                r'(?:what\s+if\s+(?:we\s+are|there\s+are|we\s+have|it(?:\'s|\s+is)|for)?\s*|if\s+(?:we\s+are|there\s+are|we\s+have)\s+)(\d+)\s*(?:people|guests?|persons?|pax|of\s+us)\b[^,;.]*',
                 party_count_msg,
             )
         if hyp_party_match:
@@ -964,9 +964,9 @@ class ChatEngine:
             extra_policy_topics.append("payment_card")
         if re.search(r'(?:đoàn|doan|nhóm|nhom)\s+(?:\d+\s*(?:người|nguoi|khách|khach)|đông|dong)', msg):
             extra_policy_topics.append("large_group")
-        if any(kw in msg for kw in ["phòng riêng", "phong rieng", "private room", "private dining", "private space", "phòng vip", "phong vip"]):
+        if any(kw in msg for kw in ["phòng riêng", "phong rieng", "không gian riêng", "khong gian rieng", "private room", "private dining", "private space", "phòng vip", "phong vip"]):
             extra_policy_topics.append("private_room")
-        if any(kw in msg for kw in ["thú cưng", "thu cung", "mang chó", "mang cho", "mang mèo", "mang meo", "bring pets", "pets allowed", "pet friendly"]):
+        if any(kw in msg for kw in ["thú cưng", "thu cung", "mang chó", "mang cho", "mang mèo", "mang meo", "bring pets", "bring my pet", "bring a pet", "bring my dog", "bring a dog", "bring dog", "bring my cat", "bring a cat", "bring cat", "pets allowed", "pet friendly", "dogs allowed"]):
             extra_policy_topics.append("pet_policy")
 
         # Nhóm 9 & 10: Ngoài phạm vi hoặc câu hỏi thông tin không gọi tool (chỉ chặn khi KHÔNG kèm ý đặt bàn)
@@ -1471,6 +1471,7 @@ class ChatEngine:
             is_menu_superlative_in_booking = any(kw in msg for kw in [
                 "món nào rẻ nhất", "mon nao re nhat", "món rẻ nhất", "mon re nhat",
                 "món nào đắt nhất", "mon nao dat nhat", "món đắt nhất", "mon dat nhat",
+                "cheapest", "least expensive", "most expensive", "priciest",
             ])
             extra_price_under = re.search(r'(?:món|mon).{0,25}(?:dưới|duoi|<)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b', msg)
             extra_price_over = re.search(r'(?:món|mon).{0,25}(?:trên|tren|>)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b', msg)
@@ -1536,9 +1537,9 @@ class ChatEngine:
                         menu_q = message
                     sup_mode = None
                     if is_menu_superlative_in_booking:
-                        if any(kw in msg for kw in ["rẻ nhất", "re nhat", "thấp nhất", "thap nhat", "cheapest"]):
+                        if any(kw in msg for kw in ["rẻ nhất", "re nhat", "thấp nhất", "thap nhat", "cheapest", "least expensive"]):
                             sup_mode = "cheapest"
-                        elif any(kw in msg for kw in ["đắt nhất", "dat nhat", "cao nhất", "cao nhat", "most expensive"]):
+                        elif any(kw in msg for kw in ["đắt nhất", "dat nhat", "cao nhất", "cao nhat", "most expensive", "priciest"]):
                             sup_mode = "most_expensive"
                     decision["extra_menu_tool"] = {
                         "name": "search_menu",
@@ -1630,9 +1631,9 @@ class ChatEngine:
                         menu_q = message
                     sup_mode = None
                     if is_menu_superlative_in_booking:
-                        if any(kw in msg for kw in ["rẻ nhất", "re nhat", "thấp nhất", "thap nhat", "cheapest"]):
+                        if any(kw in msg for kw in ["rẻ nhất", "re nhat", "thấp nhất", "thap nhat", "cheapest", "least expensive"]):
                             sup_mode = "cheapest"
-                        elif any(kw in msg for kw in ["đắt nhất", "dat nhat", "cao nhất", "cao nhat", "most expensive"]):
+                        elif any(kw in msg for kw in ["đắt nhất", "dat nhat", "cao nhất", "cao nhat", "most expensive", "priciest"]):
                             sup_mode = "most_expensive"
                     decision["extra_menu_tool"] = {
                         "name": "search_menu",
@@ -2007,11 +2008,20 @@ class ChatEngine:
                                 )
                                 if dish_txt:
                                     if sup_mode == "cheapest":
-                                        final_text += f"\n\nMón rẻ nhất tại quán là {dish_txt} ạ."
+                                        if is_en_book_reply:
+                                            final_text += f"\n\nThe cheapest item on our menu is {dish_txt}."
+                                        else:
+                                            final_text += f"\n\nMón rẻ nhất tại quán là {dish_txt} ạ."
                                     elif sup_mode == "most_expensive":
-                                        final_text += f"\n\nMón đắt nhất tại quán là {dish_txt} ạ."
+                                        if is_en_book_reply:
+                                            final_text += f"\n\nThe most expensive item on our menu is {dish_txt}."
+                                        else:
+                                            final_text += f"\n\nMón đắt nhất tại quán là {dish_txt} ạ."
                                     else:
-                                        final_text += f"\n\nVề món ăn bạn hỏi: {dish_txt} ạ."
+                                        if is_en_book_reply:
+                                            final_text += f"\n\nRegarding the dish you asked about: {dish_txt}."
+                                        else:
+                                            final_text += f"\n\nVề món ăn bạn hỏi: {dish_txt} ạ."
                         if "deposit" in booking_topics and "0 vnd" not in final_text.lower() and "no deposit" not in final_text.lower():
                             if is_en_book_reply:
                                 final_text += "\n\nDeposit policy: **No deposit (0 VND)** is required for bookings under 10 guests."
