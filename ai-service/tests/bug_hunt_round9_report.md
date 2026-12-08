@@ -43,3 +43,22 @@
 3. **BB2** — Sai: hỏi `"món phở bò có bao nhiêu calo"` thì AI chỉ liệt kê món `Phở Bò Đặc Biệt (75.000 VND)` mà không giải thích thiếu thông tin calo — Đúng: nói rõ hệ thống không có thông tin về calo của món này và không bịa con số calo.
 4. **BC1** — Sai: hỏi `"quán có wifi không"` thì AI trả *"chưa có thông tin cụ thể, liên hệ hotline"* dù dữ liệu RAG `ai_documents` mục 4 có thông tin Wifi thật — Đúng: trả đúng thông tin Wifi miễn phí tốc độ cao của quán từ RAG (`phoco2026`).
 5. **BC4** — Sai: tin đa ý định `"đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, hỏi giờ mở cửa"` bị trả fallback hotline, bỏ sót cả 2 ý — Đúng: xử lý đồng thời cả kiểm tra bàn trống/đặt bàn VÀ trả đúng giờ mở cửa `10:00–22:30`.
+
+
+---
+
+## Kiểm chứng sau khi sửa 5 bug vòng 9
+
+- **`py_compile`**: PASS (`services/chat_engine.py`, `tests/eval_golden.py`, `tests/test_chat_and_tools.py`).
+- **Mock `pytest`**: **188 passed, 0 failed** (67 unit/integration + 121 golden cases).
+- **Live eval (`BACKEND_MODE=real`, 121 câu)**:
+  - Intent & Slots: **120/121 (99.2%)** — toàn bộ 5 case mới **Case 117–121 đều PASS** (Case 71 `"quán ở đâu"` tạm không có chunk địa chỉ trong top-3 khi Groq cooldown).
+  - Booking resolution: **47/47 (100.0%)** (45 baseline + 2 case mới AY5, BC4).
+  - Hallucination: **0** · Cleanup failures: **0** · **GATE PASSED**.
+- **Re-test trực tiếp 5 case từng FAIL qua widget live (`localhost:3001` → `ai-service:8000` → `backend:8080`)**:
+  - **AY4** (`đổi sang tuần sau`): **PASS** — hỏi rõ chọn **ngày nào trong tuần sau**, giữ nguyên đơn `21/12/2026` (`CONFIRMED`).
+  - **AY5** (`bớt 1 người`): **PASS** — hủy đơn cũ `2 người` (`CANCELLED`), tạo đơn mới `1 người` (`CONFIRMED`, `Bàn 02`).
+  - **BB2** (`món phở bò có bao nhiêu calo`): **PASS** — nói rõ hệ thống **chưa có thông tin về calo / thành phần dinh dưỡng** của **Phở Bò Đặc Biệt**, không bịa số.
+  - **BC1** (`quán có wifi không`): **PASS** — trả đúng mục Wifi thật từ RAG (`Wifi miễn phí tốc độ cao phủ sóng toàn bộ quán, mật khẩu: phoco2026`).
+  - **BC4** (`đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, hỏi giờ mở cửa`): **PASS** — gọi `check_table_availability` (4 bàn trống `21/12 19:00`) VÀ trả đúng giờ mở cửa `10:00 – 22:30`.
+- **Dọn DB sau test**: `SELECT COUNT(*) FROM table_reservations WHERE customer_phone = '0901234567'` = **0**.
