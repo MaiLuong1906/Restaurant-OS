@@ -106,11 +106,11 @@ export function DishBomEditor({
       prev.map((item) =>
         item.id === latestStockEvent.inventoryItemId
           ? {
-              ...item,
-              currentStock: latestStockEvent.currentStock,
-              minimumThreshold: latestStockEvent.minimumThreshold,
-              status: latestStockEvent.stockStatus,
-            }
+            ...item,
+            currentStock: latestStockEvent.currentStock,
+            minimumThreshold: latestStockEvent.minimumThreshold,
+            status: latestStockEvent.stockStatus,
+          }
           : item
       )
     );
@@ -153,17 +153,30 @@ export function DishBomEditor({
   // Reconnect REST Sync: đồng bộ lại tồn kho (và BOM nếu người dùng chưa sửa dở) khi WebSocket kết nối lại
   const hasChangesRef = React.useRef(false);
   hasChangesRef.current = hasChanges;
+  const dishIdRef = React.useRef(dish.id);
+  dishIdRef.current = dish.id;
 
   React.useEffect(() => {
     if (reconnectSyncTick <= 0) return;
+    let cancelled = false;
+    const targetDishId = dishIdRef.current;
+
     dishService
       .getInventoryItemsForBom()
-      .then((freshInv) => setInventoryItems(freshInv))
+      .then((freshInv) => {
+        if (!cancelled) {
+          setInventoryItems(freshInv);
+        }
+      })
       .catch(() => {});
+
     if (!hasChangesRef.current) {
       dishService
-        .getDishBom(dish.id)
+        .getDishBom(targetDishId)
         .then((freshBom) => {
+          if (cancelled || hasChangesRef.current || dishIdRef.current !== targetDishId) {
+            return;
+          }
           setBomData(freshBom);
           setAutoStockoutLock(freshBom.autoStockoutLock);
           setRows(
@@ -176,7 +189,11 @@ export function DishBomEditor({
         })
         .catch(() => {});
     }
-  }, [reconnectSyncTick, dish.id]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [reconnectSyncTick]);
 
   const handleAddRow = () => {
     const usedIds = new Set(rows.map((r) => r.inventoryItemId));
@@ -430,8 +447,8 @@ export function DishBomEditor({
 
         <div
           className={`p-2.5 rounded-xl border ${summary.hasLowStockWarning
-              ? 'bg-amber-50 border-amber-200'
-              : 'bg-stone-50 border-stone-200'
+            ? 'bg-amber-50 border-amber-200'
+            : 'bg-stone-50 border-stone-200'
             }`}
         >
           <p className="font-mono text-[10px] uppercase tracking-wider text-stone-500 font-bold">
