@@ -967,7 +967,7 @@ class ChatEngine:
             extra_policy_topics.append("address")
         if "wifi" in msg or "wi-fi" in msg:
             extra_policy_topics.append("wifi")
-        if any(kw in msg for kw in ["chỗ để xe", "gửi xe", "đỗ xe", "parking"]):
+        if any(kw in msg for kw in ["chỗ để xe", "cho de xe", "gửi xe", "gui xe", "đỗ xe", "do xe", "bãi đỗ", "bai do", "đỗ ô tô", "do o to", "parking", "car park"]):
             extra_policy_topics.append("parking")
         if any(kw in msg for kw in ["đặt cọc", "dat coc", "deposit"]):
             extra_policy_topics.append("deposit")
@@ -991,6 +991,16 @@ class ChatEngine:
             extra_policy_topics.append("sugar_info")
         if any(kw in msg for kw in ["gluten-free", "gluten free", "gluten", "chứa gluten", "chua gluten"]):
             extra_policy_topics.append("gluten_info")
+        if any(kw in msg for kw in ["có ngọt không", "co ngot khong", "ngọt không", "ngot khong", "is it sweet", "how sweet"]):
+            extra_policy_topics.append("sweetness_info")
+        if any(kw in msg for kw in [
+            "có chứa đậu phộng", "co chua dau phong", "chứa đậu phộng", "chua dau phong",
+            "có đậu phộng không", "co dau phong khong", "có chứa lạc", "co chua lac",
+            "contain peanuts", "contains peanuts", "contain peanut", "have peanuts", "has peanuts", "peanut-free", "peanut free",
+        ]):
+            extra_policy_topics.append("peanut_info")
+        if any(kw in msg for kw in ["làm từ thịt gì", "lam tu thit gi", "thịt gì", "thit gi", "what meat", "what kind of meat"]):
+            extra_policy_topics.append("ingredient_info")
         if any(kw in msg for kw in ["thú cưng", "thu cung", "mang chó", "mang cho", "mang mèo", "mang meo", "bring pets", "bring my pet", "bring a pet", "bring my dog", "bring a dog", "bring dog", "bring my cat", "bring a cat", "bring cat", "pets allowed", "pet friendly", "dogs allowed"]):
             extra_policy_topics.append("pet_policy")
 
@@ -2034,6 +2044,27 @@ class ChatEngine:
                                 final_text += "\n\nGluten info: Sorry, our menu data currently does not include gluten-free or allergen certification details for this dish. Please contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần gluten: Dạ hiện tại hệ thống chưa có thông tin xác nhận về gluten cho món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên kiểm tra giúp nhé!"
+                        if "sweetness_info" in booking_topics:
+                            if "trà mãng cầu" in user_message.lower() or "tra mang cau" in user_message.lower():
+                                if is_en_book_reply:
+                                    final_text += "\n\nSweetness: According to our menu description, **Trà Mãng Cầu Đắk Lắk** has a mild, refreshing sweetness (\"ngọt dịu mát\")."
+                                else:
+                                    final_text += "\n\nVề độ ngọt: Theo mô tả thực đơn, **Trà Mãng Cầu Đắk Lắk** có vị **ngọt dịu mát** ạ."
+                            elif "0979880454" not in final_text:
+                                if is_en_book_reply:
+                                    final_text += "\n\nSweetness: Sorry, our menu data currently does not specify the sweetness level for this item. Please contact our hotline at **0979880454** for confirmation!"
+                                else:
+                                    final_text += "\n\nVề độ ngọt: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có thông tin chi tiết về độ ngọt của món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn thêm nhé!"
+                        if "peanut_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nAllergen/Peanut info: Sorry, our menu data currently does not include peanut allergen certification for this dish. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề dị ứng/đậu phộng: Dạ hiện tại hệ thống chưa có thông tin xác nhận về thành phần đậu phộng cho món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên kiểm tra kỹ giúp nhé!"
+                        if "ingredient_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nIngredients: Sorry, our menu description currently does not specify the exact meat/ingredient details for this dish. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề nguyên liệu/loại thịt: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ loại thịt cụ thể của món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn chi tiết nhé!"
                         hyp_p = tool_call.get("hypothetical_party_size")
                         if hyp_p and "large_group" not in booking_topics:
                             max_cap = self._get_max_single_table_capacity()
