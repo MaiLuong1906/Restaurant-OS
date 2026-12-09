@@ -967,7 +967,9 @@ class ChatEngine:
             extra_policy_topics.append("address")
         if "wifi" in msg or "wi-fi" in msg:
             extra_policy_topics.append("wifi")
-        if any(kw in msg for kw in ["chỗ để xe", "cho de xe", "gửi xe", "gui xe", "đỗ xe", "do xe", "bãi đỗ", "bai do", "đỗ ô tô", "do o to", "parking", "car park"]):
+        if any(kw in msg for kw in ["xe đạp", "xe dap", "bicycle", "bike parking", "bicycle parking"]):
+            extra_policy_topics.append("bicycle_parking")
+        elif any(kw in msg for kw in ["chỗ để xe", "cho de xe", "gửi xe", "gui xe", "đỗ xe", "do xe", "bãi đỗ", "bai do", "đỗ ô tô", "do o to", "parking", "car park"]):
             extra_policy_topics.append("parking")
         if any(kw in msg for kw in ["đặt cọc", "dat coc", "deposit"]):
             extra_policy_topics.append("deposit")
@@ -996,13 +998,20 @@ class ChatEngine:
         if any(kw in msg for kw in [
             "có chứa đậu phộng", "co chua dau phong", "chứa đậu phộng", "chua dau phong",
             "có đậu phộng không", "co dau phong khong", "có chứa lạc", "co chua lac",
-            "contain peanuts", "contains peanuts", "contain peanut", "have peanuts", "has peanuts", "peanut-free", "peanut free",
+            "tương đậu phộng", "tuong dau phong", "tương chấm đậu phộng", "tuong cham dau phong",
+            "có tương đậu phộng", "co tuong dau phong",
+            "contain peanuts", "contains peanuts", "contain peanut", "have peanuts", "has peanuts",
+            "peanut-free", "peanut free", "peanut sauce", "come with peanut", "comes with peanut",
         ]):
             extra_policy_topics.append("peanut_info")
+        if any(kw in msg for kw in ["chấm gì", "cham gi", "chấm với gì", "cham voi gi", "nước chấm gì", "nuoc cham gi", "dipping sauce", "what sauce"]):
+            extra_policy_topics.append("dipping_sauce_info")
         if any(kw in msg for kw in ["làm từ thịt gì", "lam tu thit gi", "thịt gì", "thit gi", "what meat", "what kind of meat"]):
             extra_policy_topics.append("ingredient_info")
         if any(kw in msg for kw in ["có hành không", "co hanh khong", "chứa hành", "chua hanh", "hành lá", "hanh la", "contain onions", "contains onions", "have onions", "has onions", "without onions", "with onions"]) or re.search(r'\bonions?\b', msg):
             extra_policy_topics.append("onion_info")
+        if any(kw in msg for kw in ["rau thơm", "rau thom", "có rau thơm", "co rau thom", "have herbs", "has herbs", "contain herbs", "contains herbs", "with herbs", "without herbs"]) or re.search(r'\bherbs?\b', msg):
+            extra_policy_topics.append("herbs_info")
         if any(kw in msg for kw in ["thú cưng", "thu cung", "mang chó", "mang cho", "mang mèo", "mang meo", "bring pets", "bring my pet", "bring a pet", "bring my dog", "bring a dog", "bring dog", "bring my cat", "bring a cat", "bring cat", "pets allowed", "pet friendly", "dogs allowed"]):
             extra_policy_topics.append("pet_policy")
 
@@ -1991,6 +2000,11 @@ class ChatEngine:
                             )
                         booking_topics = tool_call.get("extra_policy_topics") or []
                         is_en_book_reply = self._is_english_message(user_message.lower())
+                        if "bicycle_parking" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nBicycle parking: Sorry, our system currently does not have specific information about bicycle parking. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề chỗ để xe đạp: Dạ hiện tại hệ thống chưa có thông tin cụ thể về chỗ để xe đạp ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận giúp nhé!"
                         if "parking" in booking_topics and "xe máy" not in final_text.lower() and "50m" not in final_text.lower():
                             if is_en_book_reply:
                                 final_text += "\n\nParking: Free motorbike parking in front with security; car parking is 50m away with security."
@@ -2068,6 +2082,22 @@ class ChatEngine:
                                     final_text += "\n\nAllergen/Peanut info: Sorry, our menu data currently does not include peanut allergen certification for this dish. Please contact our hotline at **0979880454** for confirmation!"
                                 else:
                                     final_text += "\n\nVề dị ứng/đậu phộng: Dạ hiện tại hệ thống chưa có thông tin xác nhận về thành phần đậu phộng cho món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên kiểm tra kỹ giúp nhé!"
+                        if "dipping_sauce_info" in booking_topics and "0979880454" not in final_text:
+                            if "nem lụi" in user_message.lower() or "nem lui" in user_message.lower():
+                                if is_en_book_reply:
+                                    final_text += "\n\nDipping sauce: According to our menu description, **Nem Lụi Nướng Sả** is served with **peanut dipping sauce** (tương chấm đậu phộng) — please let our staff know or contact our hotline at **0979880454** if you have a peanut allergy!"
+                                else:
+                                    final_text += "\n\nVề nước chấm: Theo mô tả thực đơn, **Nem Lụi Nướng Sả** chấm với **tương chấm đậu phộng** — nếu bạn bị dị ứng đậu phộng, vui lòng báo nhân viên hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                            elif "bún chả" in user_message.lower() or "bun cha" in user_message.lower():
+                                if is_en_book_reply:
+                                    final_text += "\n\nDipping sauce: According to our menu description, **Bún Chả Hà Nội** is served with **traditional dipping sauce** (nước chấm truyền thống)."
+                                else:
+                                    final_text += "\n\nVề nước chấm: Theo mô tả thực đơn, **Bún Chả Hà Nội** dùng kèm **nước chấm truyền thống** ạ."
+                            else:
+                                if is_en_book_reply:
+                                    final_text += "\n\nDipping sauce: Sorry, our menu description currently does not specify the dipping sauce for this dish. Please contact our hotline at **0979880454** for confirmation!"
+                                else:
+                                    final_text += "\n\nVề nước chấm: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ nước chấm của món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn thêm nhé!"
                         if "ingredient_info" in booking_topics and "0979880454" not in final_text:
                             if is_en_book_reply:
                                 final_text += "\n\nIngredients: Sorry, our menu description currently does not specify the exact meat/ingredient details for this dish. Please contact our hotline at **0979880454** for confirmation!"
@@ -2078,6 +2108,11 @@ class ChatEngine:
                                 final_text += "\n\nOnion info: Sorry, our menu description currently does not specify whether this dish contains onions. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần hành: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có hành hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "herbs_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nHerbs info: Sorry, our menu description currently does not specify whether this dish includes herbs. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề rau thơm: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có rau thơm hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
                         hyp_p = tool_call.get("hypothetical_party_size")
                         if hyp_p and "large_group" not in booking_topics:
                             max_cap = self._get_max_single_table_capacity()
