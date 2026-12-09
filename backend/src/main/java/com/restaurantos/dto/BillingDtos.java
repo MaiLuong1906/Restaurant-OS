@@ -89,4 +89,19 @@ public final class BillingDtos {
             Instant paidAt,
             String message
     ) {}
+
+    public record PosVietQrPreviewResponse(
+            UUID orderId,
+            String orderCode,
+            UUID tableId,
+            String tableNumber,
+            long subtotal,
+            long discountAmount,
+            long finalAmount,
+            String vietQrUrl,
+            String bankId,
+            String accountNo,
+            String accountName,
+            String transferContent
+    ) {}
 }

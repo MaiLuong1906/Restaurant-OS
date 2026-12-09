@@ -3,6 +3,7 @@ package com.restaurantos.service;
 import com.restaurantos.common.enums.Permission;
 import com.restaurantos.common.enums.UserRole;
 import com.restaurantos.config.VietQrProperties;
+import com.restaurantos.dto.BillingDtos.PosVietQrPreviewResponse;
 import com.restaurantos.dto.BillingDtos.RequestPaymentRequest;
 import com.restaurantos.dto.BillingDtos.RequestPaymentResponse;
 import com.restaurantos.dto.BillingDtos.SettleOrderRequest;
@@ -75,6 +76,60 @@ public class BillingService {
     private final VietQrProperties vietQrProperties;
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
     private final ObjectProvider<TableSessionService> tableSessionServiceProvider;
+
+    /**
+     * GET /api/v1/pos/orders/{orderId}/vietqr?discountAmount=...
+     * Tạo mã VietQR động cho quầy thu ngân hiển thị cho khách quét theo số tiền sau chiết khấu.
+     */
+    @Transactional(readOnly = true)
+    public PosVietQrPreviewResponse getPosVietQrPreview(UUID orderId, Long rawDiscountAmount) {
+        OrderEntity order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Không tìm thấy đơn hàng: " + orderId));
+
+        TableEntity table = tableRepository.findById(order.getTableId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Không tìm thấy bàn của đơn hàng"));
+
+        long subtotal = resolveCanonicalSubtotal(order);
+        long discountAmount = rawDiscountAmount != null ? rawDiscountAmount : 0L;
+        if (discountAmount < 0 || discountAmount > subtotal) {
+            throw BusinessException.badRequest(
+                    "INVALID_DISCOUNT_AMOUNT",
+                    "Số tiền giảm giá phải nằm trong khoảng từ 0 đến tổng tạm tính."
+            );
+        }
+        long finalAmount = subtotal - discountAmount;
+
+        String tableNumber = table.getTableNumber() != null ? table.getTableNumber() : "Bàn";
+        String orderCode = order.getOrderCode() != null
+                ? order.getOrderCode()
+                : order.getId().toString().substring(0, 8).toUpperCase(Locale.ROOT);
+        String transferContent = buildTransferContent(tableNumber, orderCode);
+
+        String bankId = safeTrim(vietQrProperties.getBankId(), "MB");
+        String accountNo = safeTrim(vietQrProperties.getAccountNo(), "0000123456789");
+        String accountName = safeTrim(vietQrProperties.getAccountName(), "PHO CO RESTAURANT DEMO");
+
+        String vietQrUrl = finalAmount > 0
+                ? buildVietQrUrl(bankId, accountNo, accountName, finalAmount, transferContent)
+                : null;
+
+        return new PosVietQrPreviewResponse(
+                order.getId(),
+                orderCode,
+                table.getId(),
+                tableNumber,
+                subtotal,
+                discountAmount,
+                finalAmount,
+                vietQrUrl,
+                bankId,
+                accountNo,
+                accountName,
+                transferContent
+        );
+    }
 
     /**
      * POST /api/v1/customer/orders/{orderId}/request-payment

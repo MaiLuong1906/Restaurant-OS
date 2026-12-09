@@ -13,11 +13,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -30,6 +32,18 @@ import java.util.UUID;
 public class PosBillingController {
 
     private final BillingService billingService;
+
+    @GetMapping("/orders/{orderId}/vietqr")
+    @PreAuthorize("hasAuthority('POS:SETTLEMENT:EXECUTE') or hasAuthority('POS:BILL:VIEW')")
+    @Operation(summary = "Lấy mã VietQR động cho thu ngân POS hiển thị tại quầy")
+    public ResponseEntity<ApiResponse<BillingDtos.PosVietQrPreviewResponse>> getPosVietQrPreview(
+            @PathVariable String orderId,
+            @RequestParam(value = "discountAmount", required = false, defaultValue = "0") Long discountAmount
+    ) {
+        UUID uuid = parseUuid(orderId, "orderId");
+        BillingDtos.PosVietQrPreviewResponse response = billingService.getPosVietQrPreview(uuid, discountAmount);
+        return ResponseEntity.ok(ApiResponse.success(response, "Đã tạo mã VietQR thanh toán."));
+    }
 
     @PostMapping("/orders/{orderId}/settle")
     @PreAuthorize("hasAuthority('POS:SETTLEMENT:EXECUTE')")
