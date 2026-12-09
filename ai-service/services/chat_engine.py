@@ -1039,6 +1039,8 @@ class ChatEngine:
             extra_policy_topics.append("wheelchair_access")
         if any(kw in msg for kw in ["có tỏi không", "co toi khong", "tỏi không", "chứa tỏi", "chua toi", "have garlic", "has garlic", "contain garlic", "contains garlic", "with garlic", "without garlic"]) or re.search(r'\bgarlic\b', msg):
             extra_policy_topics.append("garlic_info")
+        if any(kw in msg for kw in ["gừng", "co gung khong", "chua gung", "have ginger", "has ginger", "contain ginger", "contains ginger", "with ginger", "without ginger"]) or re.search(r'\bginger\b', msg):
+            extra_policy_topics.append("ginger_info")
         if any(kw in msg for kw in ["thú cưng", "thu cung", "mang chó", "mang cho", "mang mèo", "mang meo", "bring pets", "bring my pet", "bring a pet", "bring my dog", "bring a dog", "bring dog", "bring my cat", "bring a cat", "bring cat", "pets allowed", "pet friendly", "dogs allowed"]):
             extra_policy_topics.append("pet_policy")
 
@@ -2185,6 +2187,11 @@ class ChatEngine:
                                 final_text += "\n\nGarlic info: Sorry, our menu description currently does not specify whether this dish contains garlic. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần tỏi: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có tỏi hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "ginger_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nGinger info: Sorry, our menu description currently does not specify whether this dish contains ginger. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần gừng: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có gừng hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
                         hyp_p = tool_call.get("hypothetical_party_size")
                         if hyp_p and "large_group" not in booking_topics:
                             max_cap = self._get_max_single_table_capacity()

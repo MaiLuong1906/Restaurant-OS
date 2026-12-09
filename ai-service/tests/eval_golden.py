@@ -2828,6 +2828,40 @@ GOLDEN_QUESTIONS = [
         "required_substring_2": "0979880454",
         "cleanup_phone": "0901234567",
     },
+    # Round 40: HB1, HB2, HB3
+    {
+        "id": 299,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có gừng không",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "no_append_table_turn1": True,
+        "required_substring": "gừng",
+        "required_substring_2": "0979880454",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 300,
+        "query": "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, does Pho Bo have ginger",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "no_append_table_turn1": True,
+        "required_substring": "ginger",
+        "required_substring_2": "0979880454",
+        "cleanup_phone": "0901234567",
+    },
+    {
+        "id": 301,
+        "query": "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Bún Chả có gừng không",
+        "category": "booking",
+        "expected_tool": "create_booking",
+        "creates_real_booking": True,
+        "no_append_table_turn1": True,
+        "required_substring": "gừng",
+        "required_substring_2": "0979880454",
+        "cleanup_phone": "0901234567",
+    },
 ]
 
 def cleanup_test_reservations():
