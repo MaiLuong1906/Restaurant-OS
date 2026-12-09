@@ -88,12 +88,18 @@ export function KdsTicketCard({
           </div>
         )}
 
-        <div className="flex items-center justify-between pb-3 border-b border-ops-border mb-3">
-          <div>
-            <h3 className="font-extrabold text-xl text-ops-ink">{ticket.tableNo}</h3>
-            <span className="text-xs text-ops-muted">#{ticket.id}</span>
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-ops-border mb-3 min-w-0">
+          <div className="min-w-0 flex-1">
+            <h3 title={ticket.tableNo} className="font-extrabold text-xl text-ops-ink truncate">
+              {ticket.tableNo}
+            </h3>
+            <span title={`#${ticket.id}`} className="text-xs text-ops-muted truncate block">
+              #{ticket.id}
+            </span>
           </div>
-          <SlaTimer createdAt={ticket.createdAt} slaDeadline={ticket.slaDeadline} />
+          <div className="shrink-0">
+            <SlaTimer createdAt={ticket.createdAt} slaDeadline={ticket.slaDeadline} />
+          </div>
         </div>
 
         {ticket.customerNotes && (

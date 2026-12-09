@@ -151,9 +151,6 @@ export function SplitMergeModal({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-sand-200 bg-cream px-6 py-4">
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-muted">
-              Nghiệp vụ Thu ngân • Gộp / Tách Bàn
-            </p>
             <h2 className="text-xl font-extrabold text-ink">
               Tách / Gộp Bàn — {masterTable.label}
               {sourceTable.id !== masterTable.id ? ` (đang chọn ${sourceTable.label})` : ''}

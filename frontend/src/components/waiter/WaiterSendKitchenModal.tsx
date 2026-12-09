@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { CookingPot, X, AlertTriangle, Send } from 'lucide-react';
+import { CookingPot, X, Send } from 'lucide-react';
 import { useWaiterStore } from '@/stores/useWaiterStore';
 import { formatVND } from '@/lib/utils';
 
@@ -52,9 +52,6 @@ export function WaiterSendKitchenModal() {
               >
                 Xác nhận gửi đơn vào Bếp
               </h3>
-              <p className="text-xs text-rose-200 font-normal">
-                Điều phối lệnh order tới KDS Bếp nóng, Bếp lạnh & Quầy Bar
-              </p>
             </div>
           </div>
           <button
@@ -121,13 +118,6 @@ export function WaiterSendKitchenModal() {
               placeholder="Ví dụ: Ưu tiên lên trước đồ uống, khách chuẩn bị dùng tiệc..."
               className="w-full rounded-xl border border-ops-border bg-ops-bg px-3.5 py-2 text-xs text-ink placeholder-sand-500 focus:border-ops-brand focus:bg-white focus:outline-none"
             />
-          </div>
-
-          <div className="flex items-center gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px]">
-            <AlertTriangle className="h-4 w-4 flex-shrink-0 text-amber-600" />
-            <span>
-              Món sau khi gửi sẽ xuất hiện ngay trên màn hình KDS bếp và không thể tự ý hủy nếu bếp đã bắt đầu nấu.
-            </span>
           </div>
         </div>
 

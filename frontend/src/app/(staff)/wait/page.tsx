@@ -4,10 +4,11 @@ import * as React from 'react';
 import Link from 'next/link';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useWaiterStore } from '@/stores/useWaiterStore';
-import { staffService } from '@/services/mock/mockStaffService';
+import { staffScheduleService } from '@/services/staffScheduleService';
+import { staffLeavePayrollService } from '@/services/staffLeavePayrollService';
+import { formatIsoDate } from '@/lib/utils';
 import { Shift, Payslip, TipRecord, LeaveBalance, Ticket } from '@/types';
 import {
-  Check,
   RefreshCw,
 } from 'lucide-react';
 import { StaffHomeShell } from '@/components/staff/StaffHomeShell';
@@ -15,8 +16,16 @@ import { QuickActions, WAITER_QUICK_ACTIONS } from '@/components/staff/QuickActi
 import {
   AllergyWarningSection,
   SalaryLeaveGridSection,
-  AnnouncementsSection,
 } from '@/components/staff/StaffHomeSections';
+
+function formatVietnameseToday(): string {
+  return new Intl.DateTimeFormat('vi-VN', {
+    weekday: 'long',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(new Date());
+}
 
 export default function WaiterHomePage() {
   const staffUser = useAuthStore((s) => s.staffUser);
@@ -35,14 +44,15 @@ export default function WaiterHomePage() {
     try {
       setLoading(true);
       setError(null);
-      const [shiftsData, payslipsData, tipsData, leaveData] = await Promise.all([
-        staffService.getMySchedule(),
-        staffService.getPayslips(),
-        staffService.getTips(),
-        staffService.getLeaveBalance(),
+      const [weekSchedule, payslipsData, tipsData, leaveData] = await Promise.all([
+        staffScheduleService.getWeekSchedule().catch(() => ({ days: [] })),
+        staffLeavePayrollService.getPayslips().catch(() => []),
+        staffLeavePayrollService.getTips().catch(() => []),
+        staffLeavePayrollService.getLeaveBalance().catch(() => null),
         syncFromBackend(),
       ]);
-      setShifts(shiftsData);
+      const allMyShifts = weekSchedule.days.flatMap((d) => d.myShifts);
+      setShifts(allMyShifts);
       setPayslips(payslipsData);
       setTips(tipsData);
       setLeaveBalance(leaveData);
@@ -57,12 +67,13 @@ export default function WaiterHomePage() {
     loadData();
   }, [loadData]);
 
-  // Suy ra các số liệu của ca hôm nay
-  const currentShift = shifts[0] || null;
-  const nextShift = shifts[1] || null;
+  // Suy ra các số liệu của ca hôm nay từ lịch thật
+  const todayKey = formatIsoDate(new Date());
+  const currentShift = shifts.find((s) => s.date === todayKey) || null;
+  const nextShift = shifts.find((s) => s.date > todayKey) || null;
 
-  // Lương & Tip
-  const t11Payslip = payslips.find((p) => p.month === '2026-11') || payslips[0];
+  // Lương & Tip kỳ mới nhất
+  const t11Payslip = payslips[0];
   const t11TipTotal = tips.reduce((sum, t) => sum + t.allocatedAmount, 0);
 
   // Tính 3 metrics nghiệp vụ phục vụ từ dữ liệu thật (useWaiterStore <-> Backend API):
@@ -190,7 +201,6 @@ export default function WaiterHomePage() {
       <div className="hidden md:block">
         <QuickActions
           title="Thao tác nhanh"
-          subtitle="4 chức năng thường dùng"
           actions={WAITER_QUICK_ACTIONS}
         />
       </div>
@@ -201,9 +211,6 @@ export default function WaiterHomePage() {
         t11TipTotal={t11TipTotal}
         leaveBalance={leaveBalance}
       />
-
-      {/* 7. Thông báo */}
-      <AnnouncementsSection />
     </>
   );
 
@@ -215,20 +222,14 @@ export default function WaiterHomePage() {
           Phục vụ bàn
         </span>
       }
-      subtitle={<p className="ops-nums text-xs text-muted">Thứ Năm, 05/11/2026</p>}
+      subtitle={<p className="ops-nums text-xs text-muted capitalize">{formatVietnameseToday()}</p>}
       shift={{
         title: 'Ca hôm nay',
-        subtitle: currentShift ? `Ca sáng · ${currentShift.zone}` : 'Hôm nay không có ca',
+        subtitle: currentShift ? `${currentShift.zone || 'Khu vực chung'}` : 'Hôm nay không có ca',
         startTime: currentShift ? currentShift.startTime : '—',
         endTime: currentShift ? currentShift.endTime : '—',
-        area: currentShift?.zone || 'Tầng 1 - Khu A',
-        nextShift: nextShift ? `Thứ Sáu · ${nextShift.startTime} – ${nextShift.endTime}` : 'Chưa xếp',
-        checkInStatus: (
-          <div className="flex items-center gap-2 text-sm font-bold text-ops-brand">
-            <Check className="h-4 w-4 text-sage-700" />
-            <span>Đã vào ca lúc 07:58</span>
-          </div>
-        ),
+        area: currentShift?.zone || '—',
+        nextShift: nextShift ? `${nextShift.date} · ${nextShift.startTime} – ${nextShift.endTime}` : 'Chưa có lịch',
       }}
       roleCard={roleCard}
       extraSections={extraSections}

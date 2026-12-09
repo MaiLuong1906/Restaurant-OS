@@ -274,7 +274,6 @@ export default function KdsWastePage() {
                 &larr; Quay lại sửa
               </button>
               <h2 className="text-2xl font-bold text-[#2B2118]">Xác nhận ghi hủy</h2>
-              <p className="text-xs text-ops-muted mt-1">Kiểm tra lại trước khi ghi vào nhật ký</p>
             </div>
 
             <div className="bg-white border border-ops-border rounded-lg p-6 shadow-warm space-y-3">
@@ -361,9 +360,6 @@ export default function KdsWastePage() {
           <div className="space-y-6">
             <div>
               <h2 className="text-2xl font-bold text-[#2B2118]">Ghi hủy món</h2>
-              <p className="text-xs text-ops-muted mt-1">
-                Chỉ Bếp trưởng ghi hủy — món hủy sẽ trừ kho và ghi vào nhật ký
-              </p>
               <p className="text-xs text-ops-brand font-semibold mt-2">
                 Đang ghi với vai trò: <strong>Bếp trưởng</strong>
               </p>

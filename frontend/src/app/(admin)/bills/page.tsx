@@ -142,9 +142,6 @@ export default function AdminBillsPage() {
               CA TỐI #02 • {bills.length} HÓA ĐƠN
             </span>
           </div>
-          <p className="text-sm font-medium text-stone-600">
-            Tra cứu toàn bộ phiếu thanh toán, in lại hóa đơn nhiệt 80mm và kiểm soát phát hành hóa đơn điện tử VAT
-          </p>
         </div>
 
         {/* Action Buttons */}
@@ -594,10 +591,6 @@ export default function AdminBillsPage() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-
-            <p className="text-xs text-stone-600 font-medium leading-relaxed">
-              Thao tác này sẽ hủy giao dịch, <strong className="text-stone-900 font-bold">hoàn nguyên nguyên vật liệu về kho BOM</strong> và tạo biên bản ghi vết kiểm toán hệ thống:
-            </p>
 
             <form onSubmit={handleConfirmVoid} className="space-y-4">
               <div>

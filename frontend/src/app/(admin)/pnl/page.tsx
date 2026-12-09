@@ -1,10 +1,10 @@
 'use client';
+import { toast as globalToast } from '@/stores/useToastStore';
 
 import * as React from 'react';
 import {
   Download,
   TrendingUp,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { formatVND } from '@/lib/utils';
@@ -91,14 +91,6 @@ const PERIOD_DATA: Record<'month' | 'quarter' | 'year', PnlPeriodData> = {
 export default function AdminPnlPage() {
   const [period, setPeriod] = React.useState<'month' | 'quarter' | 'year'>('month');
   const [selectedCostLine, setSelectedCostLine] = React.useState<PnlWaterfallItem | null>(null);
-  const [toastMsg, setToastMsg] = React.useState<string | null>(null);
-  const toastTimerRef = React.useRef<NodeJS.Timeout | null>(null);
-
-  React.useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    };
-  }, []);
 
   // Modal a11y: Escape key listener
   React.useEffect(() => {
@@ -112,9 +104,8 @@ export default function AdminPnlPage() {
   }, []);
 
   const showToast = (msg: string) => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToastMsg(msg);
-    toastTimerRef.current = setTimeout(() => setToastMsg(null), 3000);
+    const isError = /lỗi|thất bại|không thể|vui lòng nhập/i.test(msg);
+    globalToast.show(msg, { variant: isError ? 'error' : 'success' });
   };
 
   const currentData = PERIOD_DATA[period];
@@ -131,11 +122,6 @@ export default function AdminPnlPage() {
   return (
     <div className="w-full">
       {/* Toast Alert */}
-      {toastMsg && (
-        <div className="fixed bottom-6 right-6 z-50 bg-ops-ink text-white px-4 py-2.5 rounded-lg shadow-lg border border-ops-border text-xs font-medium animate-in fade-in slide-in-from-bottom-2">
-          {toastMsg}
-        </div>
-      )}
 
       {/* Top Header */}
       <div className="px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 sm:space-y-6 max-w-[1600px] mx-auto w-full">
@@ -144,9 +130,6 @@ export default function AdminPnlPage() {
             <h1 className="font-ops text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-stone-900">
               Báo Cáo P&amp;L &amp; Phân Tích Lợi Nhuận
             </h1>
-            <p className="text-sm font-medium text-stone-600 max-w-2xl">
-              Phân tích cấu trúc doanh thu thuần, tỷ trọng định mức COGS, chi phí nhân công và biên lợi nhuận hoạt động EBITDA
-            </p>
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
@@ -275,7 +258,6 @@ export default function AdminPnlPage() {
             <div className="flex items-center justify-between pb-2 border-b border-ops-border">
               <div>
                 <h2 className="font-ops text-base font-bold text-ops-ink">Bảng Phân Tách Chi Phí Hoạt Động (P&amp;L Waterfall)</h2>
-                <p className="text-xs text-ops-muted">Click vào từng dòng chi phí để xem chi tiết diễn giải và nhật ký chứng từ</p>
               </div>
               <span className="font-mono text-xs font-bold text-primary-500 bg-primary-500/10 px-2.5 py-1 rounded uppercase">
                 {period === 'month' ? 'Tháng 11' : period === 'quarter' ? 'Quý 4' : 'Năm 2024'}
@@ -360,24 +342,10 @@ export default function AdminPnlPage() {
                 ))}
               </div>
             </div>
-
-            {/* Strategic Advisory Box */}
-            <div className="bg-white rounded-xl p-5 shadow-xs border border-ops-border border-l-4 border-l-amber-600 space-y-3">
-              <div className="flex items-center gap-2 text-primary-500">
-                <Sparkles className="w-4 h-4" />
-                <h3 className="font-ops text-xs uppercase font-bold tracking-wider">
-                  Khuyến Nghị Tối Ưu Chi Phí
-                </h3>
-              </div>
-              <p className="text-xs text-ops-muted leading-relaxed">
-                Biên lợi nhuận gộp Tháng 11 đạt đỉnh 28.0% nhờ kiểm soát định lượng BOM rượu vang Château Margaux tốt. Tháng 12 dự kiến lượng đặt bàn tiệc cuối năm tăng 35%, nên chốt sớm các đơn PO nguyên liệu để giữ COGS dưới 29%.
-              </p>
-            </div>
           </div>
         </div>
       </div>
 
-      {/* Modal: Chi Tiết Dòng Chi Phí Waterfall */}
       {selectedCostLine && (
         <div
           role="dialog"

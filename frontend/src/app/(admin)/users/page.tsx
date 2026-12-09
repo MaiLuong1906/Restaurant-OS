@@ -1,7 +1,8 @@
 'use client';
+import { toast as globalToast } from '@/stores/useToastStore';
 
 import * as React from 'react';
-import { UserPlus, AlertCircle, CheckCircle2, X } from 'lucide-react';
+import { UserPlus, AlertCircle } from 'lucide-react';
 import { userService } from '@/services/userService';
 import { UserResponseDto } from '@/types/user';
 import { ApiError } from '@/lib/api-client';
@@ -17,9 +18,7 @@ import { PromoteUserModal } from './components/PromoteUserModal';
 import { DeleteUserModal } from './components/DeleteUserModal';
 
 export default function AdminUsersPage() {
-  const [activeTab, setActiveTab] = React.useState<'list' | 'matrix'>('list');
-  const [toastMsg, setToastMsg] = React.useState<{ text: string; type: 'success' | 'error' } | null>(null);
-
+  const [activeTab, setActiveTab] = React.useState<'list' | 'matrix'>('list');
   // Dữ liệu từ API Backend
   const [users, setUsers] = React.useState<UserResponseDto[]>([]);
   const [isLoading, setIsLoading] = React.useState<boolean>(true);
@@ -42,14 +41,6 @@ export default function AdminUsersPage() {
   const [promoteUser, setPromoteUser] = React.useState<UserResponseDto | null>(null);
   const [deleteConfirmUser, setDeleteConfirmUser] = React.useState<UserResponseDto | null>(null);
 
-  const toastTimerRef = React.useRef<NodeJS.Timeout | null>(null);
-
-  React.useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    };
-  }, []);
-
   // Modal a11y: Escape key listener
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -65,9 +56,7 @@ export default function AdminUsersPage() {
   }, []);
 
   const showToast = React.useCallback((text: string, type: 'success' | 'error' = 'success') => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToastMsg({ text, type });
-    toastTimerRef.current = setTimeout(() => setToastMsg(null), 3500);
+    globalToast.show(text, { variant: type });
   }, []);
 
   // 1. Tải danh sách nhân sự từ Backend
@@ -139,43 +128,13 @@ export default function AdminUsersPage() {
 
   return (
     <div className="w-full">
-      {/* Toast Alert Toàn Cục */}
-      {toastMsg && (
-        <div
-          role="alert"
-          aria-live="polite"
-          className={`fixed top-6 right-6 z-[9999] px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold flex items-center gap-3 animate-in fade-in slide-in-from-top-4 duration-200 backdrop-blur-md max-w-md ${
-            toastMsg.type === 'error'
-              ? 'bg-rose-900/95 border-rose-700 text-rose-100 shadow-rose-950/40'
-              : 'bg-stone-900/95 border-stone-700 text-emerald-300 shadow-stone-950/40'
-          }`}
-        >
-          {toastMsg.type === 'error' ? (
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          )}
-          <span className="text-white flex-1 leading-snug">{toastMsg.text}</span>
-          <button
-            onClick={() => setToastMsg(null)}
-            className="text-stone-400 hover:text-white p-1 rounded hover:bg-white/10 transition-colors cursor-pointer"
-            aria-label="Đóng thông báo"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Top Header & Content Area */}
+            {/* Top Header & Content Area */}
       <div className="px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 sm:space-y-6 max-w-[1600px] mx-auto w-full">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-2 border-b border-stone-200">
           <div className="space-y-1">
             <h1 className="font-ops text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-stone-900">
               Quản Trị Tài Khoản &amp; Phân Quyền RBAC
             </h1>
-            <p className="text-sm font-medium text-stone-600 max-w-2xl">
-              Cấp phát tài khoản nhân sự, mã PIN xác thực trạm POS/KDS, trần hạn mức chiết khấu và ma trận quyền truy cập
-            </p>
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">

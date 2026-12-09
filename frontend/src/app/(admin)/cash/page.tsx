@@ -1,4 +1,5 @@
 'use client';
+import { toast as globalToast } from '@/stores/useToastStore';
 
 import * as React from 'react';
 import {
@@ -35,14 +36,6 @@ export default function AdminCashPage() {
 
   // Search Filter
   const [searchQuery, setSearchQuery] = React.useState('');
-  const [toastMsg, setToastMsg] = React.useState<string | null>(null);
-  const toastTimerRef = React.useRef<NodeJS.Timeout | null>(null);
-
-  React.useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    };
-  }, []);
 
   // Modal a11y: Escape key listener
   React.useEffect(() => {
@@ -57,9 +50,8 @@ export default function AdminCashPage() {
   }, []);
 
   const showToast = (msg: string) => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToastMsg(msg);
-    toastTimerRef.current = setTimeout(() => setToastMsg(null), 3000);
+    const isError = /lỗi|thất bại|không thể|vui lòng nhập/i.test(msg);
+    globalToast.show(msg, { variant: isError ? 'error' : 'success' });
   };
 
   // Base financial variables
@@ -137,11 +129,6 @@ export default function AdminCashPage() {
   return (
     <div className="w-full">
       {/* Toast Alert */}
-      {toastMsg && (
-        <div className="fixed bottom-6 right-6 z-50 bg-ops-ink text-white px-4 py-2.5 rounded-lg shadow-lg border border-ops-border text-xs font-medium animate-in fade-in slide-in-from-bottom-2">
-          {toastMsg}
-        </div>
-      )}
 
       <div className="px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 sm:space-y-6 max-w-[1600px] mx-auto w-full">
         {/* Top Header */}
@@ -150,9 +137,6 @@ export default function AdminCashPage() {
             <h1 className="font-ops text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-stone-900">
               Kiểm Đếm Két Tiền & Chốt Ca
             </h1>
-            <p className="text-sm font-medium text-stone-600">
-              Đối soát tiền mặt đầu ca, doanh thu tiền mặt, quỹ chi khẩn cấp và biên bản chốt két ca trực
-            </p>
           </div>
 
           <div className="flex items-center gap-3 shrink-0 flex-wrap">
@@ -260,7 +244,6 @@ export default function AdminCashPage() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-stone-200">
               <div>
                 <h2 className="font-ops text-base font-bold text-stone-900">Sổ Quỹ Chi Khẩn Cấp (Petty Cash)</h2>
-                <p className="text-xs font-semibold text-stone-600">Ghi nhận các khoản chi phát sinh trong ca trực</p>
               </div>
               <div className="relative">
                 <Search className="w-4 h-4 text-stone-500 absolute left-3 top-1/2 -translate-y-1/2" />

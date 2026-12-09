@@ -1,4 +1,5 @@
 'use client';
+import { toast as globalToast } from '@/stores/useToastStore';
 
 import * as React from 'react';
 import {
@@ -23,9 +24,7 @@ interface LanDevice {
 }
 
 export default function AdminAiHubPage() {
-  const [activeTab, setActiveTab] = React.useState<'ai' | 'lan'>('ai');
-  const [toastMsg, setToastMsg] = React.useState<string | null>(null);
-
+  const [activeTab, setActiveTab] = React.useState<'ai' | 'lan'>('ai');
   // VietQR Dynamic Amount
   const [qrAmount, setQrAmount] = React.useState('4620000');
   const [qrBank] = React.useState('VPBank · 109876543');
@@ -90,23 +89,18 @@ export default function AdminAiHubPage() {
       temp: '36°C CPU',
       pingMs: 5,
     },
-  ]);
-
-  const toastTimerRef = React.useRef<NodeJS.Timeout | null>(null);
-  const asyncTimersRef = React.useRef<NodeJS.Timeout[]>([]);
+  ]);  const asyncTimersRef = React.useRef<NodeJS.Timeout[]>([]);
 
   React.useEffect(() => {
     const asyncTimers = asyncTimersRef.current;
     return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       asyncTimers.forEach((t) => clearTimeout(t));
     };
   }, []);
 
   const showToast = (msg: string) => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToastMsg(msg);
-    toastTimerRef.current = setTimeout(() => setToastMsg(null), 3000);
+    const isError = /lỗi|thất bại|không thể|vui lòng nhập/i.test(msg);
+    globalToast.show(msg, { variant: isError ? 'error' : 'success' });
   };
 
   const handlePingDevice = (deviceId: string) => {
@@ -152,11 +146,6 @@ export default function AdminAiHubPage() {
   return (
     <div className="w-full">
       {/* Toast Alert */}
-      {toastMsg && (
-        <div className="fixed bottom-6 right-6 z-50 bg-ops-ink text-white px-4 py-2.5 rounded-lg shadow-lg border border-ops-border text-xs font-medium animate-in fade-in slide-in-from-bottom-2">
-          {toastMsg}
-        </div>
-      )}
 
       {/* Top Header */}
       <div className="px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 sm:space-y-6 max-w-[1600px] mx-auto w-full">
@@ -165,9 +154,6 @@ export default function AdminAiHubPage() {
             <h1 className="font-ops text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-stone-900">
               AI Hub &amp; Quản Trị Thiết Bị LAN POS
             </h1>
-            <p className="text-sm font-medium text-stone-600 max-w-2xl">
-              Cổng thanh toán Dynamic VietQR, nhận dạng giọng nói gọi món Whisper AI và giám sát thiết bị phần cứng mạng nội bộ
-            </p>
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
@@ -246,7 +232,7 @@ export default function AdminAiHubPage() {
 
               <div className="flex gap-2 pt-2">
                 <button
-                  onClick={() => showToast('Đã làm mới mã Dynamic VietQR mới với webhook callback!')}
+                  onClick={() => showToast('Đã làm mới mã VietQR thanh toán.')}
                   className="flex-1 py-2 bg-ops-bg hover:bg-stone-200 text-ops-ink border border-ops-border text-xs font-mono uppercase rounded font-semibold cursor-pointer"
                 >
                   Làm mới QR

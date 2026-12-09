@@ -15,8 +15,8 @@ import {
 } from 'lucide-react';
 import {
   PRESET_DISCOUNTS,
+  computeTableDepositSummary,
   computeTablePayable,
-  computeTableSubtotal,
   usePosStore,
 } from '@/stores/usePosStore';
 import { useQuickActionIntentStore } from '@/stores/useQuickActionIntentStore';
@@ -163,9 +163,11 @@ export default function PosFloorPage() {
     setSettlementOpen(true);
   };
 
-  const selectedSubtotal = selectedTable ? computeTableSubtotal(selectedTable) : 0;
-  const selectedVat = Math.round(selectedSubtotal * 0.08);
-  const selectedPayable = selectedTable ? computeTablePayable(selectedTable) : 0;
+  const selectedSummary = selectedTable ? computeTableDepositSummary(selectedTable) : null;
+  const selectedSubtotal = selectedSummary?.subtotal ?? 0;
+  const selectedPayable = selectedSummary?.payable ?? 0;
+  const selectedDepositApplied = selectedSummary?.depositApplied ?? 0;
+  const selectedDepositRefund = selectedSummary?.depositRefund ?? 0;
   const linkedReservation = reservations.find(
     (r) => r.id === selectedTable?.reservationId && r.status === 'CONFIRMED'
   );
@@ -176,27 +178,10 @@ export default function PosFloorPage() {
         {/* CỘT TRÁI (7 cols): Sơ đồ bàn + Lọc khu vực & Trạng thái */}
         <section className="flex flex-col gap-4 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sand-200 bg-white p-5 shadow-warm">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-muted">
-                Sơ đồ bàn trực quan • Realtime STOMP
-              </p>
-              <h1 className="mt-0.5 text-2xl font-extrabold text-ink">
-                Quầy Thu Ngân &amp; Điều Phối Bàn
-              </h1>
-            </div>
+            <h1 className="text-2xl font-extrabold text-ink">
+              Quầy Thu Ngân &amp; Điều Phối Bàn
+            </h1>
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={() => {
-                  void syncWithBackend();
-                }}
-                className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-sand-300 bg-white px-3 text-xs font-bold text-ink hover:bg-cream disabled:opacity-60"
-                title="Đồng bộ dữ liệu bàn & đơn hàng mới nhất từ máy chủ"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                <span>{isLoading ? 'Đang đồng bộ...' : 'Đồng bộ bàn'}</span>
-              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -298,13 +283,8 @@ export default function PosFloorPage() {
             <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-sand-300 bg-white p-10 text-center shadow-warm">
               <p className="text-sm font-bold text-ink">
                 {tables.length === 0
-                  ? 'Chưa có dữ liệu bàn từ máy chủ'
+                  ? 'Chưa có dữ liệu bàn'
                   : 'Không có bàn nào khớp với bộ lọc hiện tại'}
-              </p>
-              <p className="max-w-md text-xs text-muted">
-                {tables.length === 0
-                  ? 'Vui lòng đảm bảo máy chủ Backend đang chạy và bấm nút "Đồng bộ bàn" để nạp danh sách bàn thực tế.'
-                  : 'Hãy chọn "Tất cả khu vực" hoặc đổi bộ lọc trạng thái để xem các bàn khác.'}
               </p>
               {tables.length === 0 ? (
                 <button
@@ -315,7 +295,7 @@ export default function PosFloorPage() {
                   className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-primary-500 px-4 text-xs font-bold text-white shadow-warm-sm hover:bg-primary-600"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Tải sơ đồ bàn từ máy chủ</span>
+                  <span>Thử tải lại</span>
                 </button>
               ) : (
                 <button
@@ -342,7 +322,7 @@ export default function PosFloorPage() {
                   key={t.id}
                   type="button"
                   onClick={() => selectTable(t.id)}
-                  className={`flex min-h-36 cursor-pointer flex-col justify-between rounded-2xl border p-4 text-left transition-all ${
+                  className={`flex min-w-0 min-h-36 cursor-pointer flex-col justify-between rounded-2xl border p-4 text-left transition-all ${
                     cfg.bgTint
                   } ${
                     isSelected
@@ -350,20 +330,28 @@ export default function PosFloorPage() {
                       : 'border-sand-200 shadow-warm hover:border-sand-400'
                   }`}
                 >
-                  <div>
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="ops-nums text-lg font-extrabold text-ink">
+                  <div className="min-w-0">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span
+                        title={t.label}
+                        className="ops-nums text-base sm:text-lg font-extrabold text-ink truncate min-w-0"
+                      >
                         {t.label}
                       </span>
                       <span
-                        className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${cfg.badgeClass}`}
+                        className={`shrink-0 whitespace-nowrap rounded-md border px-2 py-0.5 text-[10px] font-bold ${cfg.badgeClass}`}
                       >
                         {cfg.label}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-muted">
+                    <p className="mt-1 text-xs text-muted truncate">
                       {t.area} • {t.seats} ghế
                     </p>
+                    {t.depositAmount > 0 && t.status !== 'RESERVED' ? (
+                      <p className="mt-1 inline-flex items-center rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                        Đã cọc {formatVND(t.depositAmount)}
+                      </p>
+                    ) : null}
                     {t.mergedIntoTableId ? (
                       <p className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-primary-50 px-2 py-0.5 text-[10px] font-bold text-primary-600">
                         <GitMerge className="h-3 w-3" />
@@ -418,12 +406,9 @@ export default function PosFloorPage() {
           {selectedTable ? (
             <div className="flex flex-col gap-5 rounded-2xl border border-sand-200 bg-white p-6 shadow-warm">
               {/* Tiêu đề bàn */}
-              <div className="flex items-start justify-between border-b border-sand-200 pb-4">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-muted">
-                    Chi tiết Hóa đơn &amp; Tác nghiệp
-                  </p>
-                  <h2 className="mt-1 text-2xl font-extrabold text-ink">
+              <div className="flex items-start justify-between gap-3 border-b border-sand-200 pb-4">
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-ink break-words">
                     {selectedTable.label} ({selectedTable.area})
                   </h2>
                   <p className="mt-0.5 text-xs text-muted">
@@ -433,7 +418,7 @@ export default function PosFloorPage() {
                   </p>
                 </div>
                 <span
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-bold ${
+                  className={`shrink-0 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-bold ${
                     STATUS_CONFIG[selectedTable.status].badgeClass
                   }`}
                 >
@@ -631,9 +616,9 @@ export default function PosFloorPage() {
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-muted">Thuế VAT (8%):</span>
-                    <span className="ops-nums font-bold text-ink">
-                      +{formatVND(selectedVat)}
+                    <span className="text-muted">Thuế VAT:</span>
+                    <span className="ops-nums font-semibold text-muted">
+                      Đã bao gồm
                     </span>
                   </div>
                   {selectedTable.discountAmount > 0 ? (
@@ -645,12 +630,20 @@ export default function PosFloorPage() {
                     </div>
                   ) : null}
                   {selectedTable.depositAmount > 0 ? (
-                    <div className="flex justify-between text-primary-600">
-                      <span>Trừ tiền cọc đặt bàn:</span>
-                      <span className="ops-nums font-bold">
-                        -{formatVND(selectedTable.depositAmount)}
-                      </span>
-                    </div>
+                    <>
+                      <div className="flex justify-between text-primary-600">
+                        <span>Tiền cọc đặt bàn đã đóng:</span>
+                        <span className="ops-nums font-bold">
+                          {formatVND(selectedTable.depositAmount)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-sage-700">
+                        <span>Khấu trừ từ tiền cọc:</span>
+                        <span className="ops-nums font-bold">
+                          -{formatVND(selectedDepositApplied)}
+                        </span>
+                      </div>
+                    </>
                   ) : null}
                   <div className="flex items-baseline justify-between border-t border-sand-300 pt-2.5">
                     <span className="font-extrabold text-ink">KHÁCH CẦN TRẢ:</span>
@@ -658,6 +651,14 @@ export default function PosFloorPage() {
                       {formatVND(selectedPayable)}
                     </span>
                   </div>
+                  {selectedDepositRefund > 0 ? (
+                    <div className="flex items-center justify-between rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900">
+                      <span>Hoàn lại tiền cọc thừa:</span>
+                      <span className="ops-nums text-sm text-emerald-700">
+                        {formatVND(selectedDepositRefund)}
+                      </span>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -692,7 +693,7 @@ export default function PosFloorPage() {
                       ) : (
                         <>
                           <Lock className="h-4 w-4 text-primary-500" />
-                          <span>Khóa bàn (Lock)</span>
+                          <span>Khóa bàn</span>
                         </>
                       )}
                     </button>
@@ -702,20 +703,17 @@ export default function PosFloorPage() {
                     <button
                       type="button"
                       onClick={() =>
-                        applyDiscountRule(
-                          selectedTable.id,
-                          selectedTable.discountAmount > 0
-                            ? PRESET_DISCOUNTS[0]
-                            : PRESET_DISCOUNTS[1]
-                        )
+                        selectedTable.discountAmount > 0
+                          ? applyDiscountRule(selectedTable.id, PRESET_DISCOUNTS[0])
+                          : handleOpenSettlement(selectedTable.id)
                       }
                       className="flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-sand-300 bg-white px-3 text-xs font-bold text-ink hover:bg-cream-dark"
                     >
                       <Tag className="h-3.5 w-3.5 text-primary-500" />
                       <span>
                         {selectedTable.discountAmount > 0
-                          ? 'Gỡ giảm giá'
-                          : 'Giảm giá VIP (-10%)'}
+                          ? 'Gỡ chiết khấu'
+                          : 'Chiết khấu'}
                       </span>
                     </button>
 
@@ -727,7 +725,7 @@ export default function PosFloorPage() {
                       className="flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-sand-300 bg-white px-3 text-xs font-bold text-ink hover:bg-cream-dark"
                     >
                       <Printer className="h-3.5 w-3.5 text-primary-500" />
-                      <span>In phiếu ESC/POS</span>
+                      <span>In hóa đơn</span>
                     </button>
                   </div>
 
@@ -747,7 +745,7 @@ export default function PosFloorPage() {
               {lastPrintedReceipt ? (
                 <div className="rounded-xl border border-dashed border-sand-400 bg-cream/70 p-3.5 text-xs">
                   <div className="flex items-center justify-between font-bold text-ink">
-                    <span>🖨️ Phiếu in nhiệt ESC/POS gần nhất:</span>
+                    <span>Phiếu in gần nhất:</span>
                     <span className="font-mono text-[11px] text-primary-600">
                       {lastPrintedReceipt.receiptNo}
                     </span>
@@ -769,9 +767,6 @@ export default function PosFloorPage() {
               </div>
               <div>
                 <h3 className="text-base font-bold text-ink">Chưa chọn bàn nào</h3>
-                <p className="mt-1 text-xs text-muted max-w-xs">
-                  Vui lòng bấm vào một bàn trên sơ đồ bên trái để xem chi tiết hóa đơn và tác nghiệp thanh toán.
-                </p>
               </div>
             </div>
           )}

@@ -17,9 +17,6 @@ export function RbacMatrixTable({ matrix }: RbacMatrixTableProps) {
             <Shield className="w-4 h-4 text-ops-brand" />
             <span>Ma Trận Quyền Hạn RBAC (Role-Based Access Control)</span>
           </h3>
-          <p className="text-xs text-stone-600 mt-0.5">
-            Quy định phân quyền hệ thống chuẩn theo từng vai trò vận hành trong nhà hàng (Chế độ xem tham chiếu).
-          </p>
         </div>
         <span className="self-start sm:self-auto px-2.5 py-1 rounded-md text-[11px] font-mono font-bold bg-stone-100 text-stone-700 border border-stone-200 uppercase tracking-wider">
           Hệ Thống Mặc Định (Chỉ Xem)

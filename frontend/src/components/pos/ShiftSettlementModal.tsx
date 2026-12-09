@@ -96,9 +96,6 @@ export function ShiftSettlementView({
       {/* Header Đối Soát Tiền Mặt & Kết Ca */}
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-muted">
-            Nghiệp vụ Thu ngân • Đối Soát Tiền Mặt &amp; Kết Ca
-          </p>
           <h1 className="mt-1 text-2xl font-extrabold text-ink md:text-3xl">
             Đối Soát Tiền Mặt &amp; Kết Ca Thu Ngân
           </h1>
@@ -361,7 +358,7 @@ export function ShiftSettlementView({
                   className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-sand-300 bg-white px-3 text-xs font-bold text-ink transition-colors hover:bg-sand-100"
                 >
                   <RotateCcw className="h-4 w-4" />
-                  <span>Mở lại ca làm việc (Demo Mode)</span>
+                  <span>Mở lại ca làm việc</span>
                 </button>
               </div>
             ) : (
@@ -380,16 +377,13 @@ export function ShiftSettlementView({
         <div className="flex flex-col gap-5 rounded-2xl border border-sand-200 bg-white p-6 shadow-warm lg:col-span-5">
           <div className="border-b border-sand-200 pb-4">
             <h2 className="text-lg font-bold text-ink">Tổng hợp Doanh số Toàn ca</h2>
-            <p className="text-xs text-muted">
-              Bao gồm tất cả các cổng thanh toán đã thanh toán qua POS
-            </p>
           </div>
 
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between rounded-xl border border-sand-200 bg-sand-50/60 p-3.5">
               <div>
                 <p className="text-xs font-bold text-ink">Tiền mặt (Cash)</p>
-                <p className="text-xs text-muted">Đã đối soát két</p>
+                <p className="text-xs text-muted"></p>
               </div>
               <strong className="ops-nums text-lg font-extrabold text-ink">
                 {formatVND(shift.cashSales)}
@@ -399,7 +393,7 @@ export function ShiftSettlementView({
             <div className="flex items-center justify-between rounded-xl border border-sand-200 bg-sand-50/60 p-3.5">
               <div>
                 <p className="text-xs font-bold text-ink">Chuyển khoản VietQR</p>
-                <p className="text-xs text-muted">Tự động đối soát qua Webhook</p>
+                <p className="text-xs text-muted"></p>
               </div>
               <strong className="ops-nums text-lg font-extrabold text-ink">
                 {formatVND(shift.bankTransferSales)}
@@ -409,7 +403,7 @@ export function ShiftSettlementView({
             <div className="flex items-center justify-between rounded-xl border border-sand-200 bg-sand-50/60 p-3.5">
               <div>
                 <p className="text-xs font-bold text-ink">Quẹt thẻ POS (Card)</p>
-                <p className="text-xs text-muted">Máy quẹt thẻ ngân hàng</p>
+                <p className="text-xs text-muted"></p>
               </div>
               <strong className="ops-nums text-lg font-extrabold text-ink">
                 {formatVND(shift.cardSales)}
@@ -419,7 +413,7 @@ export function ShiftSettlementView({
             <div className="flex items-center justify-between rounded-xl border border-sand-200 bg-sand-50/60 p-3.5">
               <div>
                 <p className="text-xs font-bold text-ink">Ví điện tử (Momo / ZaloPay)</p>
-                <p className="text-xs text-muted">Đối soát cổng trung gian</p>
+                <p className="text-xs text-muted"></p>
               </div>
               <strong className="ops-nums text-lg font-extrabold text-ink">
                 {formatVND(shift.eWalletSales)}
@@ -458,14 +452,6 @@ export function ShiftSettlementView({
                 </div>
               ))}
             </div>
-          </div>
-
-          <div className="mt-5 rounded-xl border border-sand-200 bg-sand-100 p-4 text-xs text-muted">
-            <p className="font-bold text-ink">Quy chuẩn Kiểm toán Ca Thu Ngân</p>
-            <p className="mt-1">
-              • Tiền mặt đếm tay đối chiếu trực tiếp với két vật lý.
-              <br />• VietQR NAPAS 247 &amp; Thẻ đối soát tự động theo lô giao dịch ngân hàng.
-            </p>
           </div>
         </div>
       </div>

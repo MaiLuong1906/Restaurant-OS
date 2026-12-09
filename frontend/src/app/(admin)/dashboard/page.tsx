@@ -236,9 +236,6 @@ export default function AdminDashboardPage() {
               CA TỐI #02 • 17:00 - 23:30
             </span>
           </div>
-          <p className="text-sm font-medium text-stone-600">
-            Theo dõi dòng tiền, tải phòng ăn, hiệu suất bếp và các ngoại lệ cần phê duyệt thời gian thực
-          </p>
         </div>
 
         {/* Sleek Period Tab Switcher (Realtime / Week / Month) */}
@@ -592,9 +589,6 @@ export default function AdminDashboardPage() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-ops-muted">
-              Nhập mã PIN 4 số của Quản lý để duyệt hủy món và hoàn nguyên nguyên vật liệu vào kho BOM:
-            </p>
 
             <form onSubmit={handleConfirmPin}>
               <div className="flex justify-center gap-3 py-3">

@@ -19,7 +19,8 @@ import { KdsBatchCard } from '@/components/kds/KdsBatchCard';
 import { TicketDetailDrawer } from '@/components/kds/TicketDetailDrawer';
 import { OrderChangeAlert } from '@/components/kds/OrderChangeAlert';
 import { scheduleTicketCompletion } from './kdsCompleteTicket';
-import { RotateCcw, AlertCircle, RefreshCw, Bell } from 'lucide-react';
+import { toast } from '@/stores/useToastStore';
+import { AlertCircle, Bell, RefreshCw } from 'lucide-react';
 
 const isLiveMode = process.env.NEXT_PUBLIC_KDS_MODE === 'live';
 const kdsService: KdsService = isLiveMode ? new ApiKdsService() : mockKdsService;
@@ -428,14 +429,31 @@ export default function KitchenDisplayScreen() {
   };
 
   // Nút bấm Hoàn tác
-  const handleUndo = () => {
+  const handleUndo = React.useCallback(() => {
     if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
     writePendingComplete(null);
     if (undoToast) {
       setTickets(undoToast.snapshot);
       setUndoToast(null);
     }
-  };
+    toast.dismiss('kds-undo-toast');
+  }, [undoToast]);
+
+  // Đồng bộ KDS Undo Toast sang GlobalToaster nền kem sáng thống nhất
+  React.useEffect(() => {
+    if (!undoToast) {
+      toast.dismiss('kds-undo-toast');
+      return;
+    }
+    toast.info(undoToast.message, {
+      id: 'kds-undo-toast',
+      duration: 5000,
+      action: {
+        label: 'Hoàn tác (5s)',
+        onClick: handleUndo,
+      },
+    });
+  }, [undoToast, handleUndo]);
 
   // Lọc các ticket còn việc cần làm (chưa bưng xong hết) và sắp xếp: dị ứng lên đầu, quá hạn/gần SLA lên trước
   const activeTickets = React.useMemo(() => {
@@ -472,17 +490,6 @@ export default function KitchenDisplayScreen() {
                 {alerts.length}
               </span>
             )}
-          </button>
-
-          {/* Nút Refresh tay */}
-          <button
-            type="button"
-            onClick={() => fetchTickets()}
-            className="min-h-[48px] h-12 px-3 rounded-lg border border-ops-border bg-white hover:bg-neutral-100 text-[#2B2118] flex items-center gap-1.5 text-xs font-bold transition-colors"
-            aria-label="Làm mới danh sách ticket"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            <span>Làm mới</span>
           </button>
 
           {/* Đường vào K1 Kho bếp */}
@@ -592,21 +599,6 @@ export default function KitchenDisplayScreen() {
           </div>
         )}
       </main>
-
-      {/* Toast Hoàn Tác 5 Giây */}
-      {undoToast && (
-        <div className="fixed bottom-6 right-6 z-50 bg-[#141210] text-white px-5 py-3 rounded-lg shadow-xl flex items-center gap-4 animate-in fade-in slide-in-from-bottom duration-[180ms] ease-[cubic-bezier(0.16,1,0.3,1)]">
-          <span className="text-sm font-medium">{undoToast.message}</span>
-          <button
-            type="button"
-            onClick={handleUndo}
-            className="flex items-center gap-1.5 px-3 py-1 bg-white/20 hover:bg-white/30 text-amber-300 font-bold text-xs rounded transition-all active:scale-98"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Hoàn tác (5s)</span>
-          </button>
-        </div>
-      )}
 
       {/* A5 Ticket Detail Drawer */}
       <TicketDetailDrawer

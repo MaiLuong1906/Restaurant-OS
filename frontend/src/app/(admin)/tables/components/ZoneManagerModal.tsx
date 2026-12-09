@@ -189,10 +189,6 @@ export function ZoneManagerModal({
             })
           )}
         </div>
-
-        <p className="text-[11px] text-stone-500">
-          Lưu ý: Chỉ có thể xóa khu vực khi không còn bàn ăn nào trực thuộc.
-        </p>
       </div>
     </div>
   );

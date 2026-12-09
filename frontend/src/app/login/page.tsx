@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { authService } from '@/lib/auth-service';
 import { ApiError } from '@/lib/api-client';
 import { useAuthStore } from '@/stores/useAuthStore';
@@ -13,19 +13,20 @@ import {
   EyeOff,
   CheckCircle2,
   AlertTriangle,
+  ArrowLeft,
   Lock,
   Loader2,
 } from 'lucide-react';
 import { normalizeLoginIdentifier, resolveSafeRedirect } from './login-helpers';
 
 function StaffLoginContent() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const fromParam = searchParams.get('from');
 
   const hasHydrated = useAuthStore((s) => s.hasHydrated);
   const isStaffAuthenticated = useAuthStore((s) => s.isStaffAuthenticated);
   const staffUser = useAuthStore((s) => s.staffUser);
+  const permissions = useAuthStore((s) => s.permissions);
 
   const [identifier, setIdentifier] = React.useState<string>('');
   const [password, setPassword] = React.useState<string>('');
@@ -42,23 +43,28 @@ function StaffLoginContent() {
   const [showForgotHint, setShowForgotHint] = React.useState<boolean>(false);
   const [loggedInUser, setLoggedInUser] = React.useState<StaffUser | null>(null);
 
-  // Nếu đã đăng nhập hợp lệ rồi thì tự động chuyển hướng sang trang đích
+  // Nếu đã đăng nhập hợp lệ rồi thì tự động chuyển hướng sang trang đích hợp lệ theo RBAC
   React.useEffect(() => {
     if (!hasHydrated || authState !== 'FORM') return;
     if (isStaffAuthenticated && staffUser) {
-      router.replace(resolveSafeRedirect(fromParam, staffUser.role));
+      const destination = resolveSafeRedirect(fromParam, staffUser.role, permissions);
+      window.location.assign(destination);
     }
-  }, [hasHydrated, isStaffAuthenticated, staffUser, authState, fromParam, router]);
+  }, [hasHydrated, isStaffAuthenticated, staffUser, permissions, authState, fromParam]);
 
-  // Auto redirect sau khi đăng nhập thành công ~1.2s
+  // Auto redirect sau khi đăng nhập thành công (full navigation để đồng bộ cookie với middleware)
   React.useEffect(() => {
     if (authState !== 'SUCCESS') return;
     const timer = setTimeout(() => {
-      const destination = resolveSafeRedirect(fromParam, loggedInUser?.role || staffUser?.role);
-      router.replace(destination);
-    }, 1200);
+      const destination = resolveSafeRedirect(
+        fromParam,
+        loggedInUser?.role || staffUser?.role,
+        useAuthStore.getState().permissions,
+      );
+      window.location.assign(destination);
+    }, 500);
     return () => clearTimeout(timer);
-  }, [authState, router, fromParam, loggedInUser, staffUser]);
+  }, [authState, fromParam, loggedInUser, staffUser]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -155,6 +161,15 @@ function StaffLoginContent() {
 
   return (
     <div className="relative min-h-screen flex flex-col justify-center items-center overflow-x-hidden">
+      {/* Nút quay lại Trang chủ */}
+      <Link
+        href="/"
+        className="fixed top-5 left-5 z-20 inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/30 px-4 py-2 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-black/50"
+      >
+        <ArrowLeft className="h-3.5 w-3.5" />
+        <span>Trang chủ</span>
+      </Link>
+
       {/* Background image & overlays */}
       <div
         className="fixed inset-0 z-0 bg-cover bg-center filter blur-[4px] scale-105 pointer-events-none"
@@ -381,8 +396,9 @@ function StaffLoginContent() {
                   const destination = resolveSafeRedirect(
                     fromParam,
                     loggedInUser?.role || staffUser?.role,
+                    useAuthStore.getState().permissions,
                   );
-                  router.replace(destination);
+                  window.location.assign(destination);
                 }}
                 className="w-full py-3 bg-[#8C1D2C] hover:bg-[#6F1623] text-white font-bold rounded-lg min-h-[48px] flex items-center justify-center transition-colors"
               >

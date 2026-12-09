@@ -184,9 +184,6 @@ function StockCountContent() {
             <h1 className="text-xl md:text-2xl font-bold tracking-tight text-[#141210]">
               Kiểm đếm cuối ca
             </h1>
-            <p className="text-xs text-[#7A6A58]">
-              K3 · Đối chiếu số phần hệ thống & thực tế
-            </p>
           </div>
         </div>
 

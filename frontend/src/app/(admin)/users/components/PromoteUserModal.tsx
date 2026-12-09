@@ -110,9 +110,6 @@ export function PromoteUserModal({ user, onClose, onSuccess, showToast }: Promot
               </option>
             ))}
           </select>
-          <p className="text-[10px] text-amber-700 mt-1.5 italic">
-            * Hệ thống sẽ tự động cấp lại Mã Nhân Sự mới theo tiền tố vai trò và tự động cập nhật hạn mức chiết khấu!
-          </p>
         </div>
 
         <div className="flex justify-end gap-2 pt-2 border-t border-ops-border">
