@@ -26,6 +26,9 @@ public final class BillingDtos {
             String paymentMethod,
             long subtotal,
             long discountAmount,
+            long depositAmount,
+            long depositApplied,
+            long depositRefund,
             long taxAmount,
             long serviceCharge,
             long finalAmount,
@@ -81,6 +84,9 @@ public final class BillingDtos {
             String paymentMethod,
             long subtotal,
             long discountAmount,
+            long depositAmount,
+            long depositApplied,
+            long depositRefund,
             long taxAmount,
             long serviceCharge,
             long finalAmount,
@@ -88,7 +94,32 @@ public final class BillingDtos {
             Long changeAmount,
             Instant paidAt,
             String message
-    ) {}
+    ) {
+        public SettleOrderResponse(
+                UUID billId,
+                String billCode,
+                UUID paymentId,
+                UUID orderId,
+                String orderCode,
+                UUID tableId,
+                String tableNumber,
+                String tableStatus,
+                String paymentMethod,
+                long subtotal,
+                long discountAmount,
+                long taxAmount,
+                long serviceCharge,
+                long finalAmount,
+                Long tenderedAmount,
+                Long changeAmount,
+                Instant paidAt,
+                String message
+        ) {
+            this(billId, billCode, paymentId, orderId, orderCode, tableId, tableNumber, tableStatus,
+                    paymentMethod, subtotal, discountAmount, 0L, 0L, 0L, taxAmount, serviceCharge,
+                    finalAmount, tenderedAmount, changeAmount, paidAt, message);
+        }
+    }
 
     public record PosVietQrPreviewResponse(
             UUID orderId,
@@ -97,6 +128,9 @@ public final class BillingDtos {
             String tableNumber,
             long subtotal,
             long discountAmount,
+            long depositAmount,
+            long depositApplied,
+            long depositRefund,
             long finalAmount,
             String vietQrUrl,
             String bankId,

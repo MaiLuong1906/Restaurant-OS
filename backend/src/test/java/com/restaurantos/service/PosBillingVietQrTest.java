@@ -6,6 +6,7 @@ import com.restaurantos.dto.BillingDtos.PosVietQrPreviewResponse;
 import com.restaurantos.entity.OrderEntity;
 import com.restaurantos.entity.OrderItemEntity;
 import com.restaurantos.entity.TableEntity;
+import com.restaurantos.entity.TableReservationEntity;
 import com.restaurantos.repository.BillRepository;
 import com.restaurantos.repository.OrderItemRepository;
 import com.restaurantos.repository.OrderRepository;
@@ -105,6 +106,42 @@ class PosBillingVietQrTest {
 
         assertThatThrownBy(() -> billingService.getPosVietQrPreview(orderId, 150_000L))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void getPosVietQrPreview_shouldDeductDepositAndComputeRefundWhenBillSmallerThanDeposit() {
+        UUID orderId = UUID.randomUUID();
+        UUID tableId = UUID.randomUUID();
+
+        OrderEntity order = new OrderEntity();
+        order.setId(orderId);
+        order.setTableId(tableId);
+        order.setOrderCode("ORD-1002");
+        order.setTotalAmount(105_000L);
+
+        TableEntity table = new TableEntity();
+        table.setId(tableId);
+        table.setTableNumber("Bàn 1");
+
+        TableReservationEntity reservation = new TableReservationEntity();
+        reservation.setDepositAmount(200_000L);
+
+        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
+        when(tableRepository.findById(tableId)).thenReturn(Optional.of(table));
+        when(tableReservationRepository.findActiveSeatedWithDepositByTableId(tableId))
+                .thenReturn(List.of(reservation));
+        when(vietQrProperties.getBankId()).thenReturn("MB");
+        when(vietQrProperties.getAccountNo()).thenReturn("0123456789");
+        when(vietQrProperties.getAccountName()).thenReturn("PHO CO RESTAURANT");
+
+        PosVietQrPreviewResponse res = billingService.getPosVietQrPreview(orderId, 0L);
+
+        assertThat(res.subtotal()).isEqualTo(105_000L);
+        assertThat(res.depositAmount()).isEqualTo(200_000L);
+        assertThat(res.depositApplied()).isEqualTo(105_000L);
+        assertThat(res.depositRefund()).isEqualTo(95_000L);
+        assertThat(res.finalAmount()).isEqualTo(0L);
+        assertThat(res.vietQrUrl()).isNull();
     }
 
     @Test
