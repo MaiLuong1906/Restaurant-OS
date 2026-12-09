@@ -1029,6 +1029,8 @@ class ChatEngine:
             extra_policy_topics.append("onion_info")
         if any(kw in msg for kw in ["rau thơm", "rau thom", "có rau thơm", "co rau thom", "have herbs", "has herbs", "contain herbs", "contains herbs", "with herbs", "without herbs"]) or re.search(r'\bherbs?\b', msg):
             extra_policy_topics.append("herbs_info")
+        if any(kw in msg for kw in ["rau mùi", "rau mui", "ngò rí", "ngo ri", "có ngò không", "co ngo khong", "cilantro", "coriander"]):
+            extra_policy_topics.append("cilantro_info")
         if any(kw in msg for kw in ["có đá không", "co da khong", "have ice", "has ice", "with ice", "without ice", "no ice", "less ice", "served iced", "is it iced"]) or re.search(r'\bice\b', msg):
             extra_policy_topics.append("ice_info")
         if any(kw in msg for kw in ["có ớt không", "co ot khong", "ớt không", "chứa ớt", "chua ot", "have chili", "has chili", "contain chili", "contains chili", "with chili", "without chili"]) or re.search(r'\bchill?i(?:es)?\b', msg):
@@ -2152,6 +2154,11 @@ class ChatEngine:
                                 final_text += "\n\nHerbs info: Sorry, our menu description currently does not specify whether this dish includes herbs. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề rau thơm: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có rau thơm hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "cilantro_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nCilantro/Coriander info: Sorry, our menu description currently does not specify whether this dish contains cilantro. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần rau mùi: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có rau mùi hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
                         if "ice_info" in booking_topics and "0979880454" not in final_text:
                             if is_en_book_reply:
                                 final_text += "\n\nIce info: Sorry, our menu description currently does not specify whether this drink is served with ice. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
