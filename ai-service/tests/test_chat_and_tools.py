@@ -2128,3 +2128,39 @@ def test_cilantro_info_unknown_after_booking_vn_and_en():
     ))
     txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
     assert "cilantro" in txt2 and "0979880454" in txt2
+
+
+def test_cinnamon_info_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có quế không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "quế" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo have cinnamon",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "cinnamon" in txt2 and "0979880454" in txt2
+
+
+def test_star_anise_info_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có hồi không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "hồi" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo have star anise",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "star anise" in txt2 and "0979880454" in txt2
