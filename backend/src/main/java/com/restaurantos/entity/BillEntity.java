@@ -60,6 +60,22 @@ public class BillEntity {
     @Column(name = "paid_at")
     private Instant paidAt;
 
+    @Column(name = "void_reason", columnDefinition = "TEXT")
+    private String voidReason;
+
+    @Builder.Default
+    @Column(name = "refund_amount", nullable = false)
+    private Long refundAmount = 0L;
+
+    @Column(name = "voided_by")
+    private UUID voidedBy;
+
+    @Column(name = "voided_at")
+    private Instant voidedAt;
+
+    @Column(name = "void_idempotency_key", unique = true, length = 100)
+    private String voidIdempotencyKey;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 

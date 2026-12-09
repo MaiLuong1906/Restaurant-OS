@@ -1,383 +1,710 @@
 'use client';
-import { toast as globalToast } from '@/stores/useToastStore';
 
 import * as React from 'react';
 import {
   PlusCircle,
   Lock,
+  Unlock,
   X,
   Search,
+  CheckCircle2,
+  AlertTriangle,
+  RefreshCw,
+  Receipt,
+  History,
 } from 'lucide-react';
-import { formatVND } from '@/lib/utils';
+import { formatVND, generateIdempotencyKey } from '@/lib/utils';
+import { ApiError } from '@/lib/api-client';
+import { createStaffStompClient } from '@/lib/stomp';
+import { useAuthStore } from '@/stores/useAuthStore';
+import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
+import { adminOpsService, CashPayoutDto, CashShiftDto } from '@/services/adminOpsService';
 
-interface PettyCashItem {
-  id: string;
-  time: string;
-  purpose: string;
-  spender: string;
-  amount: number;
-  approvedBy: string;
-  receiptStatus: string;
+function formatTimeVn(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d);
 }
 
 export default function AdminCashPage() {
-  const [pettyCashModalOpen, setPettyCashModalOpen] = React.useState(false);
-  const [shiftCloseModalOpen, setShiftCloseModalOpen] = React.useState(false);
+  const [currentShift, setCurrentShift] = React.useState<CashShiftDto | null>(null);
+  const [history, setHistory] = React.useState<CashShiftDto[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = React.useState('');
+  const [activeTab, setActiveTab] = React.useState<'current' | 'history'>('current');
+  const { toastMsg, showToast } = useAdminToast(3500);
 
-  // Form states
+  // Open Shift Modal
+  const [openModal, setOpenModal] = React.useState(false);
+  const [openingCashInput, setOpeningCashInput] = React.useState('2000000');
+  const [openingNotes, setOpeningNotes] = React.useState('');
+  const [submitting, setSubmitting] = React.useState(false);
+
+  // Petty Cash Modal
+  const [pettyCashModalOpen, setPettyCashModalOpen] = React.useState(false);
   const [pettyReason, setPettyReason] = React.useState('');
   const [pettyAmount, setPettyAmount] = React.useState('');
-  const [pettySpender, setPettySpender] = React.useState('Nguyễn Văn Tuấn (Bếp trưởng)');
+  const [pettySpender, setPettySpender] = React.useState('');
+  const [pettyKey, setPettyKey] = React.useState('');
 
-  // Shift Close state
-  const [actualCashCount, setActualCashCount] = React.useState('16150000');
-  const [shiftNote, setShiftNote] = React.useState('Tiền mặt bàn giao đầy đủ vào két an toàn tầng 1');
-  const [isShiftClosed, setIsShiftClosed] = React.useState(false);
+  // Reconcile Receipt Modal (UC_MGR_06)
+  const [reconcileTarget, setReconcileTarget] = React.useState<CashPayoutDto | null>(null);
+  const [actualSpentInput, setActualSpentInput] = React.useState('');
+  const [receiptUrlInput, setReceiptUrlInput] = React.useState('');
 
-  // Search Filter
-  const [searchQuery, setSearchQuery] = React.useState('');
+  // Settle Shift Modal
+  const [shiftCloseModalOpen, setShiftCloseModalOpen] = React.useState(false);
+  const [actualCashCount, setActualCashCount] = React.useState('');
+  const [discrepancyReason, setDiscrepancyReason] = React.useState('');
+  const [settleKey, setSettleKey] = React.useState('');
 
-  // Modal a11y: Escape key listener
-  React.useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setPettyCashModalOpen(false);
-        setShiftCloseModalOpen(false);
+  const loadData = React.useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const [shiftRes, historyRes] = await Promise.allSettled([
+        adminOpsService.getCurrentShift(),
+        adminOpsService.getShiftHistory(),
+      ]);
+
+      if (shiftRes.status === 'fulfilled') {
+        setCurrentShift(shiftRes.value);
+      } else if (shiftRes.reason instanceof ApiError && shiftRes.reason.status === 404) {
+        setCurrentShift(null);
+      } else {
+        setErrorMsg(
+          shiftRes.reason instanceof Error ? shiftRes.reason.message : 'Không thể tải ca thu ngân.'
+        );
       }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+
+      if (historyRes.status === 'fulfilled') {
+        setHistory(historyRes.value);
+      }
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const showToast = (msg: string) => {
-    const isError = /lỗi|thất bại|không thể|vui lòng nhập/i.test(msg);
-    globalToast.show(msg, { variant: isError ? 'error' : 'success' });
-  };
+  React.useEffect(() => {
+    void loadData();
+  }, [loadData]);
 
-  // Base financial variables
-  const openingFloat = 2000000; // Tiền đầu ca
-  const cashSales = 15000000; // Doanh thu tiền mặt thu được trong ca
+  // STOMP realtime + Reconnect REST sync
+  React.useEffect(() => {
+    const token = useAuthStore.getState().getAccessToken();
+    if (!token) return;
+    let cancelled = false;
+    const client = createStaffStompClient(token);
+    client.onConnect = () => {
+      if (!cancelled) void loadData();
+      client.subscribe('/topic/manager/shifts', () => {
+        if (!cancelled) void loadData();
+      });
+    };
+    client.activate();
+    return () => {
+      cancelled = true;
+      void client.deactivate();
+    };
+  }, [loadData]);
 
-  const [pettyItems, setPettyItems] = React.useState<PettyCashItem[]>([
-    {
-      id: '#EXP-0881',
-      time: '18:15',
-      purpose: 'Mua đá viên tinh khiết bổ sung khẩn cấp (Bar)',
-      spender: 'Mai Thị Hoa (FOH)',
-      amount: 150000,
-      approvedBy: 'Trần Thị Mai (QL Ca)',
-      receiptStatus: 'Đã đính kèm hóa đơn',
-    },
-    {
-      id: '#EXP-0882',
-      time: '19:40',
-      purpose: 'Mua rau ngò rí và ớt chỉ thiên tươi chợ Connaught',
-      spender: 'Nguyễn Văn Tuấn (Bếp trưởng)',
-      amount: 700000,
-      approvedBy: 'Trần Thị Mai (QL Ca)',
-      receiptStatus: 'Hóa đơn bán lẻ',
-    },
-  ]);
-
-  const totalPettyCash = pettyItems.reduce((sum, item) => sum + item.amount, 0);
-  const expectedCashOnHand = openingFloat + cashSales - totalPettyCash;
-  const actualNum = Number(actualCashCount) || 0;
-  const discrepancy = actualNum - expectedCashOnHand;
-
-  const handlePettySubmit = (e: React.FormEvent) => {
+  const handleOpenShift = async (e: React.FormEvent) => {
     e.preventDefault();
-    const amountNum = Number(pettyAmount) || 0;
-    if (!pettyReason || amountNum <= 0) {
-      showToast('Vui lòng nhập lý do và số tiền chi hợp lệ');
+    const amount = Number.parseInt(openingCashInput.replace(/\D/g, ''), 10);
+    if (Number.isNaN(amount) || amount < 0) {
+      showToast('Số tiền quỹ đầu ca không hợp lệ.');
       return;
     }
-
-    const now = new Date();
-    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-
-    const newItem: PettyCashItem = {
-      id: `#EXP-088${pettyItems.length + 1}`,
-      time: timeStr,
-      purpose: pettyReason,
-      spender: pettySpender,
-      amount: amountNum,
-      approvedBy: 'Quản Lý Ca',
-      receiptStatus: 'Đã ký phiếu chi',
-    };
-
-    setPettyItems([newItem, ...pettyItems]);
-    showToast(`Đã lập phiếu chi ${formatVND(amountNum)} thành công! Quỹ két tự động cập nhật.`);
-    setPettyCashModalOpen(false);
-    setPettyReason('');
-    setPettyAmount('');
+    setSubmitting(true);
+    try {
+      const created = await adminOpsService.openShift(amount, openingNotes.trim() || undefined);
+      setCurrentShift(created);
+      setOpenModal(false);
+      setOpeningNotes('');
+      showToast(`Đã mở ca mới & niêm phong quỹ ${formatVND(amount)}`);
+      void loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể mở ca thu ngân.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleShiftCloseSubmit = (e: React.FormEvent) => {
+  const handleCreatePayout = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsShiftClosed(true);
-    setShiftCloseModalOpen(false);
-    showToast('Đã chốt két ca trực, niêm phong doanh thu và in biên bản bàn giao thành công!');
+    if (!currentShift) return;
+    const amount = Number.parseInt(pettyAmount.replace(/\D/g, ''), 10);
+    if (Number.isNaN(amount) || amount <= 0 || !pettyReason.trim()) {
+      showToast('Vui lòng nhập đầy đủ số tiền (>0) và lý do chi.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const updated = await adminOpsService.recordPayout(
+        {
+          shiftId: currentShift.id,
+          amount,
+          note: pettyReason.trim(),
+          spenderName: pettySpender.trim() || undefined,
+        },
+        pettyKey || generateIdempotencyKey()
+      );
+      setCurrentShift(updated);
+      setPettyCashModalOpen(false);
+      setPettyReason('');
+      setPettyAmount('');
+      setPettySpender('');
+      showToast(`Đã duyệt chi két khẩn cấp ${formatVND(amount)}`);
+      void loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể tạo phiếu chi.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const filteredItems = pettyItems.filter(
-    (item) =>
-      item.purpose.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.spender.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.id.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const handleReconcilePayout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reconcileTarget) return;
+    const actual = Number.parseInt(actualSpentInput.replace(/\D/g, ''), 10);
+    if (Number.isNaN(actual) || actual < 0) {
+      showToast('Số tiền thực chi không hợp lệ.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const updated = await adminOpsService.reconcilePayout(reconcileTarget.id, {
+        actualSpentAmount: actual,
+        receiptImageUrl: receiptUrlInput.trim() || undefined,
+        receiptStatus: 'RECONCILED',
+      });
+      setCurrentShift(updated);
+      setReconcileTarget(null);
+      const refundBack = reconcileTarget.amount - actual;
+      showToast(
+        refundBack > 0
+          ? `Đã hoàn ứng ${formatVND(refundBack)} vào két & lưu hóa đơn.`
+          : 'Đã cập nhật chứng từ phiếu chi.'
+      );
+      void loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể hoàn ứng phiếu chi.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSettleShift = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentShift) return;
+    const actual = Number.parseInt(actualCashCount.replace(/\D/g, ''), 10);
+    if (Number.isNaN(actual) || actual < 0) {
+      showToast('Vui lòng nhập số tiền kiểm đếm thực tế hợp lệ.');
+      return;
+    }
+    const diff = actual - currentShift.expectedCashInDrawer;
+    if (diff !== 0 && !discrepancyReason.trim()) {
+      showToast('Số tiền thực tế đang lệch két — bắt buộc nhập biên bản giải trình.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const settled = await adminOpsService.settleShift(
+        {
+          shiftId: currentShift.id,
+          actualCountedCash: actual,
+          discrepancyReason: discrepancyReason.trim() || undefined,
+        },
+        settleKey || generateIdempotencyKey()
+      );
+      setCurrentShift(settled);
+      setShiftCloseModalOpen(false);
+      setDiscrepancyReason('');
+      showToast(
+        settled.status === 'CLOSED'
+          ? 'Đã chốt & niêm phong ca thu ngân thành công!'
+          : 'Ca đã gửi biên bản chênh lệch chờ Quản lý ký duyệt.'
+      );
+      void loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể chốt ca thu ngân.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleApprovePendingShift = async (shiftId: string) => {
+    setSubmitting(true);
+    try {
+      await adminOpsService.approveShift(shiftId, 'Quản lý đã kiểm toán biên bản chênh lệch');
+      showToast('Đã phê duyệt & đóng băng ca thu ngân.');
+      void loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể phê duyệt ca.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleApprovePayout = async (payoutId: string) => {
+    setSubmitting(true);
+    try {
+      const updated = await adminOpsService.approvePayout(payoutId);
+      setCurrentShift(updated);
+      showToast('Đã phê duyệt phiếu chi khẩn cấp.');
+      void loadData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể phê duyệt phiếu chi.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const payouts = currentShift?.payoutLogs ?? [];
+  const filteredPayouts = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return payouts;
+    return payouts.filter(
+      (p) =>
+        p.note.toLowerCase().includes(q) ||
+        p.spenderName.toLowerCase().includes(q) ||
+        p.receiptStatus.toLowerCase().includes(q)
+    );
+  }, [payouts, searchQuery]);
+
+  const hasTypedActualCash = actualCashCount.trim().length > 0;
+  const parsedActualCash = hasTypedActualCash ? Number.parseInt(actualCashCount.replace(/\D/g, ''), 10) : null;
+  const liveDiscrepancy =
+    currentShift && parsedActualCash !== null && !Number.isNaN(parsedActualCash)
+      ? parsedActualCash - currentShift.expectedCashInDrawer
+      : 0;
 
   return (
-    <div className="w-full">
-      {/* Toast Alert */}
-
-      <div className="px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 sm:space-y-6 max-w-[1600px] mx-auto w-full">
-        {/* Top Header */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-stone-200">
-          <div className="space-y-1">
-            <h1 className="font-ops text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-stone-900">
-              Kiểm Đếm Két Tiền & Chốt Ca
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-3 shrink-0 flex-wrap">
-            <button
-              onClick={() => setPettyCashModalOpen(true)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-white text-stone-800 border border-stone-200 hover:bg-stone-50 rounded-lg shadow-2xs text-xs font-mono uppercase tracking-wider font-bold cursor-pointer transition-colors"
-            >
-              <PlusCircle className="h-4 w-4 text-ops-brand" />
-              <span>+ Lập Phiếu Chi Két (Petty Cash)</span>
-            </button>
-            <button
-              onClick={() => {
-                if (isShiftClosed) {
-                  showToast('Ca trực này đã được chốt và ký số bàn giao!');
-                } else {
-                  setShiftCloseModalOpen(true);
-                }
-              }}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg shadow-xs text-xs font-mono uppercase tracking-wider font-bold cursor-pointer transition-colors ${
-                isShiftClosed
-                  ? 'bg-emerald-700 text-white'
-                  : 'bg-ops-brand hover:bg-ops-brand-dark text-white'
-              }`}
-            >
-              <Lock className="h-4 w-4" />
-              <span>{isShiftClosed ? 'ĐÃ CHỐT & BÀN GIAO KÉT' : 'Biên Bản Chốt Ca Trực'}</span>
-            </button>
-          </div>
+    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Két Tiền, Chi Khẩn Cấp & Chốt Ca</h1>
+          <p className="text-sm text-ops-muted mt-0.5">
+            Đối soát dòng tiền mặt két quầy, phiếu chi nội bộ (Petty Cash) & biên bản chênh lệch ca (UC_MGR_01, UC_MGR_06)
+          </p>
         </div>
 
-        {/* Financial Overview Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* Left Column: Cash Breakdown Formula (5 cols) */}
-          <div className="lg:col-span-5 flex flex-col gap-6">
-            <div className="bg-white rounded-xl border border-stone-200 p-5 sm:p-6 shadow-2xs flex flex-col gap-5">
-              <div className="flex items-center justify-between pb-3 border-b border-stone-200">
-                <div>
-                  <span className="font-mono text-xs text-stone-700 uppercase font-bold tracking-wider block">
-                    CA TRỰC HIỆN TẠI
-                  </span>
-                  <span className="font-mono text-xs font-extrabold text-stone-900">SHIFT-20241107-02 (Ca Tối)</span>
-                </div>
-                <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-mono font-bold border ${
-                    isShiftClosed
-                      ? 'bg-stone-100 text-stone-700 border-stone-300'
-                      : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                  }`}
-                >
-                  <span className={`w-2 h-2 rounded-full ${isShiftClosed ? 'bg-stone-500' : 'bg-emerald-600 animate-pulse'}`} />
-                  {isShiftClosed ? 'ĐÃ KẾT CA' : 'Đang hoạt động'}
-                </span>
-              </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-ops-border rounded-lg text-xs font-semibold text-ops-ink hover:bg-ops-bg cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Làm mới
+          </button>
 
-              {/* 3-Line Cash Audit Formula */}
-              <div className="space-y-3 font-mono text-xs">
-                <div className="flex items-center justify-between p-3 rounded-lg bg-stone-50 border border-stone-200">
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full bg-stone-200 text-stone-900 flex items-center justify-center font-bold text-xs">
-                      1
-                    </span>
-                    <span className="font-sans font-semibold text-stone-800">Tiền mặt mở két đầu ca:</span>
-                  </div>
-                  <span className="font-bold text-stone-900">{formatVND(openingFloat)}</span>
-                </div>
+          {(!currentShift || currentShift.status !== 'OPEN') && (
+            <button
+              type="button"
+              onClick={() => setOpenModal(true)}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer"
+            >
+              <Unlock className="h-4 w-4" />
+              Mở Ca Mới
+            </button>
+          )}
 
-                <div className="flex items-center justify-between p-3 rounded-lg bg-stone-50 border border-stone-200">
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-xs">
-                      +
-                    </span>
-                    <span className="font-sans font-semibold text-stone-800">Thực thu tiền mặt trong ca:</span>
-                  </div>
-                  <span className="font-bold text-emerald-700">+{formatVND(cashSales)}</span>
-                </div>
-
-                <div className="flex items-center justify-between p-3 rounded-lg bg-stone-50 border border-stone-200">
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full bg-rose-100 text-rose-800 flex items-center justify-center font-bold text-xs">
-                      -
-                    </span>
-                    <span className="font-sans font-semibold text-stone-800">Tổng phiếu chi khẩn cấp (Petty Cash):</span>
-                  </div>
-                  <span className="font-bold text-rose-700">-{formatVND(totalPettyCash)}</span>
-                </div>
-              </div>
-
-              {/* Total Balance Card */}
-              <div className="p-4 rounded-xl bg-ops-brand text-white shadow-xs space-y-1">
-                <span className="font-mono text-xs uppercase tracking-wider text-rose-100 font-bold block">
-                  TIỀN MẶT LÝ THUYẾT TRONG KÉT HIỆN TẠI
-                </span>
-                <div className="font-mono text-3xl font-extrabold tracking-tight">
-                  {formatVND(expectedCashOnHand)}
-                </div>
-                <span className="text-xs text-rose-100 font-medium block pt-1">
-                  Thu ngân chịu trách nhiệm kiểm đếm và đối soát số dư này khi chốt ca.
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Right Column: Petty Cash Ledger (7 cols) */}
-          <div className="lg:col-span-7 bg-white rounded-xl border border-stone-200 p-5 sm:p-6 shadow-2xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-stone-200">
-              <div>
-                <h2 className="font-ops text-base font-bold text-stone-900">Sổ Quỹ Chi Khẩn Cấp (Petty Cash)</h2>
-              </div>
-              <div className="relative">
-                <Search className="w-4 h-4 text-stone-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Tìm phiếu chi, người chi..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-9 pr-3 py-1.5 bg-stone-50 border border-stone-200 rounded-lg text-xs font-sans text-stone-900 placeholder:text-stone-500 focus:outline-none focus:border-ops-brand w-48 sm:w-56"
-                />
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse min-w-[550px]">
-                <thead>
-                  <tr className="bg-stone-100 border-y border-stone-200 text-stone-700 font-mono text-xs uppercase">
-                    <th className="py-3 px-3 font-bold">Mã &amp; Giờ</th>
-                    <th className="py-3 px-3 font-bold">Lý Do Chi &amp; Người Nhận</th>
-                    <th className="py-3 px-3 font-bold">Duyệt Bởi</th>
-                    <th className="py-3 px-3 text-right font-bold">Số Tiền</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-200">
-                  {filteredItems.map((item) => (
-                    <tr key={item.id} className="hover:bg-stone-50 transition-colors">
-                      <td className="py-3 px-3">
-                        <span className="font-mono font-bold text-stone-900 block">{item.id}</span>
-                        <span className="font-mono text-xs text-stone-500 font-medium">{item.time}</span>
-                      </td>
-                      <td className="py-3 px-3">
-                        <strong className="text-stone-900 block font-bold">{item.purpose}</strong>
-                        <span className="text-xs text-stone-600 font-medium">{item.spender}</span>
-                      </td>
-                      <td className="py-3 px-3 font-mono">
-                        <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-800 border border-stone-200 text-xs font-semibold">
-                          {item.approvedBy}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono font-extrabold text-rose-700 text-sm">
-                        -{formatVND(item.amount)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          {currentShift?.status === 'OPEN' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setPettyKey(generateIdempotencyKey());
+                  setPettyCashModalOpen(true);
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer"
+              >
+                <PlusCircle className="h-4 w-4" />
+                Tạo Phiếu Chi Két
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSettleKey(generateIdempotencyKey());
+                  setActualCashCount('');
+                  setDiscrepancyReason('');
+                  setShiftCloseModalOpen(true);
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer"
+              >
+                <Lock className="h-4 w-4" />
+                Đối Soát & Chốt Ca
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Modal: Lập Phiếu Chi Két */}
-      {pettyCashModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Lập Phiếu Chi Két"
-          className="fixed inset-0 bg-stone-900/50 z-50 flex items-center justify-center p-4"
+      {/* Tabs */}
+      <div className="flex items-center gap-2 border-b border-ops-border">
+        <button
+          type="button"
+          onClick={() => setActiveTab('current')}
+          className={`px-4 py-2.5 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+            activeTab === 'current'
+              ? 'border-ops-brand text-ops-brand'
+              : 'border-transparent text-ops-muted hover:text-ops-ink'
+          }`}
         >
-          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl border border-ops-border space-y-4 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-2 border-b border-ops-border">
-              <div className="flex items-center gap-2">
-                <PlusCircle className="w-5 h-5 text-ops-brand" />
-                <h3 className="font-sans text-base font-bold text-ops-ink">Lập Phiếu Chi Két (Petty Cash)</h3>
-              </div>
-              <button
-                onClick={() => setPettyCashModalOpen(false)}
-                aria-label="Đóng modal"
-                className="w-7 h-7 rounded hover:bg-ops-bg text-ops-muted flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+          <Receipt className="h-3.5 w-3.5 inline mr-1.5" />
+          Ca Hiện Tại
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('history')}
+          className={`px-4 py-2.5 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+            activeTab === 'history'
+              ? 'border-ops-brand text-ops-brand'
+              : 'border-transparent text-ops-muted hover:text-ops-ink'
+          }`}
+        >
+          <History className="h-3.5 w-3.5 inline mr-1.5" />
+          Lịch Sử & Duyệt Lệch Két ({history.length})
+        </button>
+      </div>
 
-            <form onSubmit={handlePettySubmit} className="space-y-3 text-xs">
-              <div>
-                <label className="font-mono text-[10px] uppercase font-bold text-ops-muted block mb-1">
-                  Mục Đích Chi Tiền Mặt *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ví dụ: Mua thêm đá viên tinh khiết quầy Bar"
-                  value={pettyReason}
-                  onChange={(e) => setPettyReason(e.target.value)}
-                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg text-ops-ink focus:outline-none focus:border-ops-brand font-medium"
-                />
-              </div>
+      {errorMsg && (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-medium">
+          {errorMsg}
+        </div>
+      )}
 
-              <div>
-                <label className="font-mono text-[10px] uppercase font-bold text-ops-muted block mb-1">
-                  Số Tiền Chi (VND) *
-                </label>
-                <input
-                  type="number"
-                  required
-                  min="1000"
-                  step="1000"
-                  placeholder="Ví dụ: 150000"
-                  value={pettyAmount}
-                  onChange={(e) => setPettyAmount(e.target.value)}
-                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg text-ops-ink focus:outline-none focus:border-ops-brand font-mono font-bold text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="font-mono text-[10px] uppercase font-bold text-ops-muted block mb-1">
-                  Người Nhận Tiền & Bộ Phận
-                </label>
-                <select
-                  value={pettySpender}
-                  onChange={(e) => setPettySpender(e.target.value)}
-                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg text-ops-ink focus:outline-none focus:border-ops-brand"
+      {activeTab === 'current' ? (
+        !currentShift ? (
+          <div className="bg-white border border-ops-border rounded-xl p-10 text-center space-y-3">
+            <Lock className="h-10 w-10 text-ops-muted mx-auto" />
+            <h2 className="text-lg font-bold text-ops-ink">Chưa có ca thu ngân nào được mở hôm nay</h2>
+            <p className="text-sm text-ops-muted max-w-md mx-auto">
+              Nhấn &quot;Mở Ca Mới&quot; để niêm phong tiền quỹ đầu ca và bắt đầu ghi nhận doanh thu, phiếu chi két.
+            </p>
+            <button
+              type="button"
+              onClick={() => setOpenModal(true)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+            >
+              <Unlock className="h-4 w-4" />
+              Mở Ca & Niêm Phong Két
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* Status Banner */}
+            <div className="bg-white border border-ops-border rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span
+                  className={`px-2.5 py-1 rounded-full text-xs font-mono font-bold border ${
+                    currentShift.status === 'OPEN'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : currentShift.status === 'PENDING_APPROVAL'
+                      ? 'bg-amber-50 text-amber-800 border-amber-300'
+                      : 'bg-stone-100 text-stone-700 border-stone-300'
+                  }`}
                 >
-                  <option value="Nguyễn Văn Tuấn (Bếp trưởng)">Nguyễn Văn Tuấn (Bếp trưởng - BOH)</option>
-                  <option value="Mai Thị Hoa (FOH Lead)">Mai Thị Hoa (FOH Lead)</option>
-                  <option value="Lê Văn An (Phụ bếp)">Lê Văn An (Phụ bếp - BOH)</option>
-                  <option value="Đỗ Thu Thảo (Thu ngân)">Đỗ Thu Thảo (Thu ngân)</option>
-                </select>
+                  {currentShift.status === 'OPEN'
+                    ? 'ĐANG MỞ CA'
+                    : currentShift.status === 'PENDING_APPROVAL'
+                    ? 'CHỜ DUYỆT CHÊNH LỆCH'
+                    : 'ĐÃ ĐÓNG CA'}
+                </span>
+                <div className="text-xs text-ops-muted">
+                  Thu ngân: <strong className="text-ops-ink">{currentShift.cashierName}</strong> · Bắt đầu:{' '}
+                  <strong className="text-ops-ink">{formatTimeVn(currentShift.startTime)}</strong>
+                  {currentShift.endTime && (
+                    <>
+                      {' '}
+                      · Kết thúc: <strong className="text-ops-ink">{formatTimeVn(currentShift.endTime)}</strong>
+                    </>
+                  )}
+                </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-ops-border">
+              {currentShift.status === 'PENDING_APPROVAL' && (
                 <button
                   type="button"
-                  onClick={() => setPettyCashModalOpen(false)}
-                  className="px-3 py-1.5 bg-white border border-ops-border text-ops-muted text-xs font-mono uppercase rounded cursor-pointer"
+                  disabled={submitting}
+                  onClick={() => void handleApprovePendingShift(currentShift.id)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white text-xs font-bold rounded-lg cursor-pointer"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  Ký Duyệt Đóng Ca
+                </button>
+              )}
+            </div>
+
+            {/* KPI Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <KpiCard
+                title="Quỹ Đầu Ca + Thu Tiền Mặt"
+                value={formatVND(currentShift.openingCash + currentShift.cashSales + currentShift.depositCashCollected)}
+                subtext={`Quỹ đầu ca: ${formatVND(currentShift.openingCash)} · Bán tiền mặt: ${formatVND(currentShift.cashSales)}`}
+              />
+              <KpiCard
+                title="Tổng Chi Két Nội Bộ"
+                value={formatVND(currentShift.cashRefundsOrPayouts)}
+                badge={{ text: `${payouts.length} phiếu`, variant: 'warning' }}
+                subtext="Chi mua nguyên liệu khẩn / tạm ứng két"
+              />
+              <KpiCard
+                title="Tiền Mặt Dự Kiến Trong Két"
+                value={formatVND(currentShift.expectedCashInDrawer)}
+                badge={{ text: 'Sổ cái', variant: 'success' }}
+                subtext={
+                  currentShift.actualCountedCash != null
+                    ? `Thực đếm: ${formatVND(currentShift.actualCountedCash)} (Lệch: ${formatVND(currentShift.discrepancy ?? 0)})`
+                    : 'Đầu ca + Thu mặt + Cọc - Chi két'
+                }
+              />
+              <KpiCard
+                title="Doanh Thu VietQR & Thẻ"
+                value={formatVND(currentShift.qrAndCardSales)}
+                subtext={`Tổng doanh thu ca: ${formatVND(currentShift.totalRevenue)} (${currentShift.totalOrdersSettled} đơn)`}
+              />
+            </div>
+
+            {/* Payout Ledger */}
+            <div className="bg-white border border-ops-border rounded-xl p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-ops-ink">Sổ Nhật Ký Chi Khẩn Cấp (Petty Cash)</h2>
+                  <p className="text-xs text-ops-muted">
+                    Tất cả khoản chi tiền mặt tại két được ghi nhận audit trail và đối soát hoàn ứng
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Search className="h-4 w-4 text-ops-muted absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Tìm lý do, người đi mua..."
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-ops-bg border border-ops-border rounded-lg focus:outline-none focus:border-ops-brand"
+                  />
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-ops-border text-ops-muted uppercase font-mono text-[11px]">
+                      <th className="py-2.5 px-3">Thời gian</th>
+                      <th className="py-2.5 px-3">Mục đích chi</th>
+                      <th className="py-2.5 px-3">Người chi</th>
+                      <th className="py-2.5 px-3 text-right">Tạm ứng</th>
+                      <th className="py-2.5 px-3 text-right">Thực chi</th>
+                      <th className="py-2.5 px-3">Chứng từ</th>
+                      <th className="py-2.5 px-3 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-ops-border">
+                    {filteredPayouts.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-8 text-center text-ops-muted">
+                          Chưa có phiếu chi khẩn cấp nào trong ca này.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredPayouts.map((p) => (
+                        <tr key={p.id} className="hover:bg-ops-bg/60">
+                          <td className="py-3 px-3 font-mono text-ops-muted">{formatTimeVn(p.createdAt)}</td>
+                          <td className="py-3 px-3 font-medium text-ops-ink">{p.note}</td>
+                          <td className="py-3 px-3 text-ops-ink">{p.spenderName}</td>
+                          <td className="py-3 px-3 text-right font-mono font-bold text-rose-700">
+                            -{formatVND(p.amount)}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono text-ops-ink">
+                            {p.actualSpentAmount != null ? formatVND(p.actualSpentAmount) : '—'}
+                          </td>
+                          <td className="py-3 px-3">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                p.receiptStatus === 'RECONCILED'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                              }`}
+                            >
+                              {p.receiptStatus === 'RECONCILED' ? 'Đã hoàn ứng' : 'Chờ hóa đơn'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-right space-x-1.5">
+                            {currentShift.status === 'OPEN' && !p.approvedByName && (
+                              <button
+                                type="button"
+                                disabled={submitting}
+                                onClick={() => void handleApprovePayout(p.id)}
+                                className="px-2.5 py-1 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded text-[11px] font-bold text-emerald-800 cursor-pointer"
+                              >
+                                Duyệt chi
+                              </button>
+                            )}
+                            {currentShift.status === 'OPEN' && p.receiptStatus !== 'RECONCILED' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReconcileTarget(p);
+                                  setActualSpentInput(String(p.amount));
+                                  setReceiptUrlInput(p.receiptImageUrl ?? '');
+                                }}
+                                className="px-2.5 py-1 bg-white border border-ops-border hover:bg-ops-bg rounded text-[11px] font-bold text-ops-brand cursor-pointer"
+                              >
+                                Hoàn ứng / HĐ
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        )
+      ) : (
+        /* History & Pending Approvals Tab */
+        <div className="bg-white border border-ops-border rounded-xl p-5 overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-ops-border text-ops-muted uppercase font-mono text-[11px]">
+                <th className="py-2.5 px-3">Thời gian ca</th>
+                <th className="py-2.5 px-3">Thu ngân</th>
+                <th className="py-2.5 px-3 text-right">Dự kiến két</th>
+                <th className="py-2.5 px-3 text-right">Thực đếm</th>
+                <th className="py-2.5 px-3 text-right">Chênh lệch</th>
+                <th className="py-2.5 px-3">Trạng thái</th>
+                <th className="py-2.5 px-3 text-right">Duyệt</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-ops-border">
+              {history.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-8 text-center text-ops-muted">
+                    Chưa có lịch sử ca thu ngân nào.
+                  </td>
+                </tr>
+              ) : (
+                history.map((s) => (
+                  <tr key={s.id} className="hover:bg-ops-bg/60">
+                    <td className="py-3 px-3 font-mono text-ops-muted">
+                      {formatTimeVn(s.startTime)} → {formatTimeVn(s.endTime)}
+                    </td>
+                    <td className="py-3 px-3 font-semibold text-ops-ink">{s.cashierName}</td>
+                    <td className="py-3 px-3 text-right font-mono">{formatVND(s.expectedCashInDrawer)}</td>
+                    <td className="py-3 px-3 text-right font-mono">
+                      {s.actualCountedCash != null ? formatVND(s.actualCountedCash) : '—'}
+                    </td>
+                    <td
+                      className={`py-3 px-3 text-right font-mono font-bold ${
+                        (s.discrepancy ?? 0) === 0
+                          ? 'text-emerald-700'
+                          : (s.discrepancy ?? 0) < 0
+                          ? 'text-rose-700'
+                          : 'text-amber-700'
+                      }`}
+                    >
+                      {s.discrepancy != null ? formatVND(s.discrepancy) : '—'}
+                      {s.discrepancyReason && (
+                        <span className="block text-[10px] font-sans font-normal text-ops-muted truncate max-w-[200px] ml-auto">
+                          {s.discrepancyReason}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                          s.status === 'OPEN'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : s.status === 'PENDING_APPROVAL'
+                            ? 'bg-amber-50 text-amber-800 border-amber-300'
+                            : 'bg-stone-100 text-stone-700 border-stone-200'
+                        }`}
+                      >
+                        {s.status}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      {s.status === 'PENDING_APPROVAL' ? (
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => void handleApprovePendingShift(s.id)}
+                          className="px-3 py-1 bg-ops-brand hover:bg-ops-brand-dark text-white rounded text-[11px] font-bold cursor-pointer"
+                        >
+                          Ký Duyệt
+                        </button>
+                      ) : (
+                        <span className="text-ops-muted">{s.verifiedByName ?? '—'}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Modal Mở Ca Mới */}
+      {openModal && (
+        <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-ops-border rounded-xl shadow-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-ops-border pb-3">
+              <h3 className="font-bold text-ops-ink">Mở Ca Thu Ngân & Niêm Phong Quỹ Đầu Ca</h3>
+              <button type="button" onClick={() => setOpenModal(false)} className="text-ops-muted cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleOpenShift} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-ops-ink mb-1">Số tiền mặt quỹ đầu ca (VND)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1000}
+                  value={openingCashInput}
+                  onChange={(e) => setOpeningCashInput(e.target.value)}
+                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg font-mono text-sm"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ops-ink mb-1">Ghi chú niêm phong</label>
+                <input
+                  type="text"
+                  value={openingNotes}
+                  onChange={(e) => setOpeningNotes(e.target.value)}
+                  placeholder="VD: Ca tối — đủ tiền lẻ thối khách"
+                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setOpenModal(false)}
+                  className="px-4 py-2 border border-ops-border rounded-lg text-xs font-semibold cursor-pointer"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 bg-ops-brand hover:bg-ops-brand-dark text-white text-xs font-mono uppercase rounded font-bold cursor-pointer"
+                  disabled={submitting}
+                  className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold cursor-pointer"
                 >
-                  Lưu & Trừ Két
+                  {submitting ? 'Đang mở...' : 'Xác Nhận Mở Ca'}
                 </button>
               </div>
             </form>
@@ -385,98 +712,218 @@ export default function AdminCashPage() {
         </div>
       )}
 
-      {/* Modal: Biên Bản Chốt Ca Trực */}
-      {shiftCloseModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Biên Bản Kiểm Két Chốt Ca"
-          className="fixed inset-0 bg-stone-900/50 z-50 flex items-center justify-center p-4"
-        >
-          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl border border-ops-border space-y-4 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-2 border-b border-ops-border">
-              <div className="flex items-center gap-2">
-                <Lock className="w-5 h-5 text-ops-brand" />
-                <h3 className="font-sans text-base font-bold text-ops-ink">Biên Bản Kiểm Két Chốt Ca</h3>
-              </div>
-              <button
-                onClick={() => setShiftCloseModalOpen(false)}
-                aria-label="Đóng modal"
-                className="w-7 h-7 rounded hover:bg-ops-bg text-ops-muted flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
+      {/* Modal Phiếu Chi Khẩn Cấp */}
+      {pettyCashModalOpen && (
+        <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-ops-border rounded-xl shadow-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-ops-border pb-3">
+              <h3 className="font-bold text-ops-ink">Tạo & Duyệt Phiếu Chi Két Khẩn Cấp</h3>
+              <button type="button" onClick={() => setPettyCashModalOpen(false)} className="text-ops-muted cursor-pointer">
+                <X className="h-4 w-4" />
               </button>
             </div>
+            <form onSubmit={handleCreatePayout} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-ops-ink mb-1">Số tiền tạm ứng (VND)</label>
+                <input
+                  type="number"
+                  min={1000}
+                  step={1000}
+                  value={pettyAmount}
+                  onChange={(e) => setPettyAmount(e.target.value)}
+                  placeholder="350000"
+                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg font-mono text-sm"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ops-ink mb-1">Người đi mua / Nhận tiền</label>
+                <input
+                  type="text"
+                  value={pettySpender}
+                  onChange={(e) => setPettySpender(e.target.value)}
+                  placeholder="VD: Nguyễn Văn Tuấn (Bếp trưởng)"
+                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ops-ink mb-1">Mục đích chi</label>
+                <textarea
+                  rows={2}
+                  value={pettyReason}
+                  onChange={(e) => setPettyReason(e.target.value)}
+                  placeholder="VD: Mua gấp đá bi + rau thơm bổ sung giờ cao điểm"
+                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg text-sm"
+                  required
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPettyCashModalOpen(false)}
+                  className="px-4 py-2 border border-ops-border rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+                >
+                  {submitting ? 'Đang lưu...' : 'Duyệt Xuất Két'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
-            <form onSubmit={handleShiftCloseSubmit} className="space-y-3 text-xs">
-              <div className="p-3 bg-ops-bg rounded-lg space-y-1 font-mono">
-                <div className="flex justify-between text-ops-muted">
-                  <span>Số dư sổ sách dự kiến:</span>
-                  <strong className="text-ops-ink">{formatVND(expectedCashOnHand)}</strong>
+      {/* Modal Hoàn Ứng & Hóa Đơn */}
+      {reconcileTarget && (
+        <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-ops-border rounded-xl shadow-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-ops-border pb-3">
+              <h3 className="font-bold text-ops-ink">Hoàn Ứng & Đính Kèm Hóa Đơn Bán Lẻ</h3>
+              <button type="button" onClick={() => setReconcileTarget(null)} className="text-ops-muted cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleReconcilePayout} className="space-y-3">
+              <div className="p-3 bg-ops-bg rounded-lg text-xs">
+                <div>Phiếu chi: <strong>{reconcileTarget.note}</strong></div>
+                <div>Số tiền đã tạm ứng: <strong className="font-mono">{formatVND(reconcileTarget.amount)}</strong></div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ops-ink mb-1">Số tiền thực chi trên hóa đơn (VND)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={reconcileTarget.amount}
+                  value={actualSpentInput}
+                  onChange={(e) => setActualSpentInput(e.target.value)}
+                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg font-mono text-sm"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ops-ink mb-1">Link ảnh chụp hóa đơn (tùy chọn)</label>
+                <input
+                  type="url"
+                  value={receiptUrlInput}
+                  onChange={(e) => setReceiptUrlInput(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setReconcileTarget(null)}
+                  className="px-4 py-2 border border-ops-border rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold cursor-pointer"
+                >
+                  Xác Nhận Hoàn Ứng
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Đối Soát & Chốt Ca */}
+      {shiftCloseModalOpen && currentShift && (
+        <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-ops-border rounded-xl shadow-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-ops-border pb-3">
+              <h3 className="font-bold text-ops-ink">Đối Soát Két Tiền & Chốt Ca</h3>
+              <button type="button" onClick={() => setShiftCloseModalOpen(false)} className="text-ops-muted cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSettleShift} className="space-y-4">
+              <div className="p-3 rounded-lg bg-ops-bg border border-ops-border text-xs space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-ops-muted">Tiền mặt sổ cái dự kiến:</span>
+                  <strong className="font-mono text-ops-ink">{formatVND(currentShift.expectedCashInDrawer)}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-ops-muted">Chênh lệch tạm tính:</span>
+                  <strong
+                    className={`font-mono ${
+                      !hasTypedActualCash
+                        ? 'text-ops-muted'
+                        : liveDiscrepancy === 0
+                        ? 'text-emerald-700'
+                        : 'text-rose-700'
+                    }`}
+                  >
+                    {!hasTypedActualCash
+                      ? 'Nhập tiền thực đếm'
+                      : liveDiscrepancy > 0
+                      ? `+${formatVND(liveDiscrepancy)}`
+                      : formatVND(liveDiscrepancy)}
+                  </strong>
                 </div>
               </div>
 
               <div>
-                <label className="font-mono text-[10px] uppercase font-bold text-ops-muted block mb-1">
-                  Số Tiền Thực Tế Đếm Được Tại Két (VND) *
-                </label>
+                <label className="block text-xs font-semibold text-ops-ink mb-1">Tiền mặt kiểm đếm thực tế (VND)</label>
                 <input
                   type="number"
-                  required
+                  min={0}
                   value={actualCashCount}
                   onChange={(e) => setActualCashCount(e.target.value)}
-                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg text-ops-ink focus:outline-none focus:border-ops-brand font-mono font-bold text-base"
+                  placeholder="Tự kiểm đếm và nhập chính xác số tiền mặt trong két..."
+                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg font-mono text-sm font-bold"
+                  required
                 />
               </div>
 
-              <div
-                className={`p-3 rounded-lg border font-mono text-xs flex justify-between items-center ${
-                  discrepancy === 0
-                    ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
-                    : discrepancy < 0
-                    ? 'bg-rose-50 text-rose-900 border-rose-200'
-                    : 'bg-amber-50 text-amber-900 border-amber-200'
-                }`}
-              >
-                <span>Chênh lệch kiểm đếm:</span>
-                <strong className="text-sm">
-                  {discrepancy === 0
-                    ? '0 ₫ (Khớp 100%)'
-                    : `${discrepancy > 0 ? '+' : ''}${formatVND(discrepancy)}`}
-                </strong>
-              </div>
+              {hasTypedActualCash && liveDiscrepancy !== 0 && (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                    <AlertTriangle className="h-4 w-4" />
+                    Bắt buộc lập biên bản giải trình chênh lệch
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={discrepancyReason}
+                    onChange={(e) => setDiscrepancyReason(e.target.value)}
+                    placeholder="Ghi rõ nguyên nhân lệch (thối nhầm, thu thiếu...), người chịu trách nhiệm & phương án xử lý..."
+                    className="w-full px-3 py-2 bg-white border border-amber-300 rounded-lg text-xs"
+                    required
+                  />
+                </div>
+              )}
 
-              <div>
-                <label className="font-mono text-[10px] uppercase font-bold text-ops-muted block mb-1">
-                  Ghi Chú Bàn Giao Niêm Phong
-                </label>
-                <textarea
-                  rows={2}
-                  value={shiftNote}
-                  onChange={(e) => setShiftNote(e.target.value)}
-                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg text-ops-ink focus:outline-none focus:border-ops-brand"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-ops-border">
+              <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setShiftCloseModalOpen(false)}
-                  className="px-3 py-1.5 bg-white border border-ops-border text-ops-muted text-xs font-mono uppercase rounded cursor-pointer"
+                  className="px-4 py-2 border border-ops-border rounded-lg text-xs font-semibold cursor-pointer"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 bg-ops-brand hover:bg-ops-brand-dark text-white text-xs font-mono uppercase rounded font-bold cursor-pointer"
+                  disabled={submitting}
+                  className="px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold cursor-pointer"
                 >
-                  Ký Số & Chốt Ca
+                  {submitting ? 'Đang chốt ca...' : 'Ký Chốt & Niêm Phong Ca'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      <AdminToast message={toastMsg} />
     </div>
   );
 }

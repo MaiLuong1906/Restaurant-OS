@@ -5,750 +5,370 @@ import Link from 'next/link';
 import {
   ArrowRight,
   ShieldAlert,
-  Receipt,
-  X,
-  Lock,
   Search,
-  Printer,
+  RefreshCw,
+  Flame,
+  Clock,
+  Zap,
+  CheckCircle2,
 } from 'lucide-react';
 import { formatVND } from '@/lib/utils';
-import { DASHBOARD_METRICS } from '@/services/mock';
+import { createStaffStompClient } from '@/lib/stomp';
+import { useAuthStore } from '@/stores/useAuthStore';
 import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
+import {
+  adminOpsService,
+  DashboardSummaryDto,
+  KdsSlaMonitorDto,
+} from '@/services/adminOpsService';
 
-interface DashboardAction {
-  id: string;
-  type: string;
-  title: string;
-  badgeClass: string;
-  time: string;
-  dish: string;
-  desc: string;
-  price?: number;
-  approved?: boolean;
-  link?: string;
-  linkText?: string;
-}
-
-interface RecentOrder {
-  id: string;
-  time: string;
-  table: string;
-  items: string;
-  method: string;
-  total: number;
-  subtotal: number;
-  vat: number;
-  waiter: string;
-  status: string;
-  statusClass: string;
+function formatTimeVn(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(d);
 }
 
 export default function AdminDashboardPage() {
-  const MANAGER_PIN = '1234'; // PIN demo
   const [period, setPeriod] = React.useState<'live' | 'week' | 'month'>('live');
-  const { toastMsg, showToast } = useAdminToast();
-
-  // Modal State for Pin Approval
-  const [pinModalOpen, setPinModalOpen] = React.useState(false);
-  const [pinDigits, setPinDigits] = React.useState(['', '', '', '']);
-  const [actionToApprove, setActionToApprove] = React.useState<string | null>(null);
-  const pinInputRefs = React.useRef<(HTMLInputElement | null)[]>([]);
-
-  // Selected Order for Detail Modal (Strictly Typed)
-  const [selectedOrder, setSelectedOrder] = React.useState<RecentOrder | null>(null);
-
-  // Filter Search
+  const [summary, setSummary] = React.useState<DashboardSummaryDto | null>(null);
+  const [sla, setSla] = React.useState<KdsSlaMonitorDto | null>(null);
+  const [loading, setLoading] = React.useState(true);
+  const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [searchQuery, setSearchQuery] = React.useState('');
+  const [prioritizingId, setPrioritizingId] = React.useState<string | null>(null);
+  const { toastMsg, showToast } = useAdminToast(3200);
 
-  // Modal a11y: Escape key listener
+  const loadAll = React.useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const [sumRes, slaRes] = await Promise.all([
+        adminOpsService.getDashboardSummary(period),
+        adminOpsService.getKdsSlaMonitor(),
+      ]);
+      setSummary(sumRes);
+      setSla(slaRes);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể tải dữ liệu Dashboard.');
+    } finally {
+      setLoading(false);
+    }
+  }, [period]);
+
   React.useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setPinModalOpen(false);
-        setSelectedOrder(null);
-      }
+    void loadAll();
+  }, [loadAll]);
+
+  // STOMP realtime + Reconnect REST sync cho Dashboard & KDS SLA
+  React.useEffect(() => {
+    const token = useAuthStore.getState().getAccessToken();
+    if (!token) return;
+    let cancelled = false;
+    const client = createStaffStompClient(token);
+    client.onConnect = () => {
+      if (!cancelled) void loadAll();
+      client.subscribe('/topic/kds/main', () => {
+        if (!cancelled) void loadAll();
+      });
+      client.subscribe('/topic/pos/tables', () => {
+        if (!cancelled) void loadAll();
+      });
+      client.subscribe('/topic/admin/bills', () => {
+        if (!cancelled) void loadAll();
+      });
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+    client.activate();
+    return () => {
+      cancelled = true;
+      void client.deactivate();
+    };
+  }, [loadAll]);
 
-  // Focus first PIN input when PIN modal opens
-  React.useEffect(() => {
-    if (!pinModalOpen) return;
-    const timer = setTimeout(() => pinInputRefs.current[0]?.focus(), 50);
-    return () => clearTimeout(timer);
-  }, [pinModalOpen]);
-
-  // Urgent Actions State
-  const [actions, setActions] = React.useState<DashboardAction[]>([
-    {
-      id: 'ACT-01',
-      type: 'void',
-      title: '[HỦY MÓN] Bàn 04',
-      badgeClass: 'bg-rose-100 text-rose-800 border-rose-200',
-      time: '2p trước',
-      dish: '01x Bò Lúc Lắc Wagyu A4 & Nấm Truffle',
-      desc: 'Khách đổi ý sau khi order 12 phút. Cần xác thực PIN trừ BOM.',
-      price: 480000,
-      approved: false,
-    },
-    {
-      id: 'ACT-02',
-      type: 'sla',
-      title: '[SLA BẾP TRỄ] Bàn 12',
-      badgeClass: 'bg-amber-100 text-amber-800 border-amber-200',
-      time: '17:20s (MAX 15:00)',
-      dish: '02x Tandoori King Prawns & Saffron Pilau',
-      desc: 'Lò nướng Tandoor #02 đang quá tải xào nướng.',
-      link: '/tables',
-      linkText: 'Kiểm Tra Bàn',
-    },
-    {
-      id: 'ACT-03',
-      type: 'swap',
-      title: '[ĐỔI CA] Mai Thị Hoa',
-      badgeClass: 'bg-blue-100 text-blue-800 border-blue-200',
-      time: '15p trước',
-      dish: 'Ca Tối Thứ 7 (08/11)',
-      desc: 'Xin đổi ca trực với Nguyễn Văn Nam do lịch thi đại học.',
-      link: '/roster',
-      linkText: 'Phê Duyệt Ca',
-    },
-  ]);
-
-  // Dynamic Metrics based on period
-  const METRICS = DASHBOARD_METRICS[period];
-
-  const HOURLY_DATA = [
-    { hour: '10H', amount: '1.2M', height: 14, isPeak: false },
-    { hour: '11H', amount: '2.8M', height: 26, isPeak: false },
-    { hour: '12H', amount: '7.4M', height: 78, isPeak: true, label: 'ĐỈNH TRƯA' },
-    { hour: '13H', amount: '5.1M', height: 52, isPeak: false },
-    { hour: '14H', amount: '1.8M', height: 18, isPeak: false },
-    { hour: '15H', amount: '0.9M', height: 10, isPeak: false },
-    { hour: '16H', amount: '1.4M', height: 15, isPeak: false },
-    { hour: '17H', amount: '3.6M', height: 38, isPeak: false },
-    { hour: '18H', amount: '6.2M', height: 65, isPeak: false },
-    { hour: '19H', amount: '9.8M', height: 96, isPeak: true, label: 'ĐỈNH TỐI' },
-    { hour: '20H', amount: '6.5M', height: 68, isPeak: false },
-    { hour: '21H', amount: '2.1M', height: 22, isPeak: false },
-  ];
-
-  const [recentOrders] = React.useState([
-    {
-      id: '#ORD-9024',
-      time: '19:42:15',
-      table: 'Bàn VIP-02',
-      items: 'Royal Lamb Biryani x2, Château Margaux 2015 x1',
-      method: 'VIETQR DYNAMIC',
-      total: 3450000,
-      subtotal: 3194444,
-      vat: 255556,
-      waiter: 'Nguyễn Văn Nam',
-      status: 'ĐÃ THANH TOÁN',
-      statusClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-    },
-    {
-      id: '#ORD-9023',
-      time: '19:38:02',
-      table: 'Bàn A-03',
-      items: 'Tandoori King Prawns x4, Black Lentil Dal Makhani x2',
-      method: 'TIỀN MẶT POS',
-      total: 2180000,
-      subtotal: 2018519,
-      vat: 161481,
-      waiter: 'Mai Thị Hoa',
-      status: 'CHỜ THANH TOÁN',
-      statusClass: 'bg-amber-100 text-amber-900 border-amber-300 font-bold',
-    },
-    {
-      id: '#ORD-9022',
-      time: '19:31:40',
-      table: 'Bàn A-01',
-      items: 'Butter Chicken Masala x2, Garlic Naan x4',
-      method: 'VIETQR DYNAMIC',
-      total: 1250000,
-      subtotal: 1157407,
-      vat: 92593,
-      waiter: 'Lê Văn An',
-      status: 'ĐÃ THANH TOÁN',
-      statusClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-    },
-    {
-      id: '#ORD-9021',
-      time: '19:15:10',
-      table: 'Bàn B-02',
-      items: 'Lobster Thermidor x1, Mango Lassi x2',
-      method: 'THẺ TÍN DỤNG',
-      total: 1980000,
-      subtotal: 1833333,
-      vat: 146667,
-      waiter: 'Mai Thị Hoa',
-      status: 'ĐÃ THANH TOÁN',
-      statusClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-    },
-  ]);
-
-  const handleOpenPin = (actionId: string) => {
-    setActionToApprove(actionId);
-    setPinDigits(['', '', '', '']);
-    setPinModalOpen(true);
+  const handlePrioritize = async (orderItemId: string, dishName: string) => {
+    setPrioritizingId(orderItemId);
+    try {
+      await adminOpsService.prioritizeKdsItem(orderItemId);
+      showToast(`Đã gửi tín hiệu ƯU TIÊN NẤU GẤP món "${dishName}" tới bếp KDS!`);
+      void loadAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể ưu tiên món.');
+    } finally {
+      setPrioritizingId(null);
+    }
   };
 
-  const handleConfirmPin = (e: React.FormEvent) => {
-    e.preventDefault();
-    const pin = pinDigits.join('');
-    if (pin.length < 4) {
-      showToast('Vui lòng nhập đủ 4 chữ số PIN Quản lý');
-      return;
-    }
-    if (pin !== MANAGER_PIN) {
-      showToast('PIN không đúng');
-      return;
-    }
-    setActions((prev) =>
-      prev.map((act) => (act.id === actionToApprove ? { ...act, approved: true } : act))
+  const filteredOrders = React.useMemo(() => {
+    const list = summary?.recentOrders ?? [];
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (ord) =>
+        ord.code.toLowerCase().includes(q) ||
+        ord.tableNumber.toLowerCase().includes(q) ||
+        ord.itemsSummary.toLowerCase().includes(q)
     );
-    setPinModalOpen(false);
-    showToast('Xác thực PIN thành công: Đã duyệt hủy món và hoàn nguyên định lượng kho BOM!');
-  };
-
-  const filteredOrders = recentOrders.filter(
-    (ord) =>
-      ord.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      ord.table.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      ord.items.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  }, [summary, searchQuery]);
 
   return (
-    <div className="w-full">
-      {/* Toast Alert Dùng Chung */}
-      <AdminToast message={toastMsg} />
-
-      {/* Top Command Status Strip */}
-      <div className="px-4 sm:px-6 lg:px-8 pt-5 sm:pt-6 pb-4 sm:pb-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-stone-200">
-        <div className="flex flex-col gap-1 max-w-3xl">
-          <div className="flex flex-wrap sm:flex-nowrap items-baseline gap-2 sm:gap-3">
-            <h1 className="font-ops text-xl sm:text-2xl lg:text-3xl text-stone-900 font-bold tracking-tight">
-              Tổng Quan Điều Hành
-            </h1>
-            <span className="font-mono text-xs font-bold text-stone-700 tracking-wider bg-stone-100 border border-stone-200 px-2.5 py-1 rounded-md sm:ml-2">
-              CA TỐI #02 • 17:00 - 23:30
-            </span>
-          </div>
+    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
+      {/* Header & Period Switcher */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Tổng Quan Điều Hành & Giám Sát SLA Bếp</h1>
         </div>
 
-        {/* Sleek Period Tab Switcher (Realtime / Week / Month) */}
-        <div className="flex items-center gap-2 self-start lg:self-auto shrink-0">
-          <div className="inline-flex items-center bg-white border border-stone-200 rounded-lg p-1 shadow-2xs">
-            <button
-              onClick={() => {
-                setPeriod('live');
-                showToast('Chế độ: Thời gian thực ca hiện tại');
-              }}
-              className={`px-3.5 py-1.5 font-mono text-xs uppercase rounded-md font-bold transition-all cursor-pointer ${
-                period === 'live' ? 'bg-ops-brand text-white shadow-xs' : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
-              }`}
-            >
-              Thời gian thực
-            </button>
-            <button
-              onClick={() => {
-                setPeriod('week');
-                showToast('Chế độ: Tổng hợp 7 ngày gần nhất');
-              }}
-              className={`px-3.5 py-1.5 font-mono text-xs uppercase rounded-md font-bold transition-all cursor-pointer ${
-                period === 'week' ? 'bg-ops-brand text-white shadow-xs' : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
-              }`}
-            >
-              Tuần
-            </button>
-            <button
-              onClick={() => {
-                setPeriod('month');
-                showToast('Chế độ: Tổng hợp tháng 11/2024');
-              }}
-              className={`px-3.5 py-1.5 font-mono text-xs uppercase rounded-md font-bold transition-all cursor-pointer ${
-                period === 'month' ? 'bg-ops-brand text-white shadow-xs' : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
-              }`}
-            >
-              Tháng
-            </button>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex bg-white border border-ops-border rounded-lg p-1 text-xs font-semibold">
+            {(
+              [
+                { id: 'live', label: 'Hôm nay' },
+                { id: 'week', label: '7 ngày' },
+                { id: 'month', label: 'Tháng này' },
+              ] as const
+            ).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setPeriod(p.id)}
+                className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
+                  period === p.id ? 'bg-ops-brand text-white' : 'text-ops-muted hover:text-ops-ink'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
           </div>
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            className="p-2 bg-white border border-ops-border rounded-lg hover:bg-ops-bg cursor-pointer"
+            title="Làm mới dữ liệu"
+          >
+            <RefreshCw className={`h-4 w-4 text-ops-ink ${loading ? 'animate-spin' : ''}`} />
+          </button>
         </div>
       </div>
 
-      {/* 4 Core Metric KPI Blocks (Dùng KpiCard Component) */}
-      <div className="px-4 sm:px-6 lg:px-8 pt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* KPI 1: Doanh thu */}
-        <KpiCard
-          title="DOANH THU TÍCH LŨY"
-          value={formatVND(METRICS.rev)}
-          badge={{ text: METRICS.revGrowth, variant: 'success' }}
-          subtext={
-            <div className="flex items-center justify-between">
-              <span>{METRICS.target}</span>
-              <span className="font-mono font-bold text-emerald-700">{METRICS.targetPct}</span>
-            </div>
-          }
-          className="relative overflow-hidden before:absolute before:top-0 before:left-0 before:right-0 before:h-1 before:bg-ops-brand"
-        />
+      {errorMsg && (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">{errorMsg}</div>
+      )}
 
-        {/* KPI 2: Tải phòng ăn */}
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
-          title="TẢI PHÒNG ĂN"
-          value={METRICS.occ}
-          badge={{ text: '4 BÀN > 90 PHÚT', variant: 'danger' }}
-          subtext={
-            <div className="flex items-center justify-between">
-              <span>{METRICS.occDesc}</span>
-              <span className="font-mono font-bold text-amber-700">{METRICS.occPct}</span>
-            </div>
-          }
-          className="relative overflow-hidden before:absolute before:top-0 before:left-0 before:right-0 before:h-1 before:bg-amber-500"
+          title="Doanh Thu Thực Tế"
+          value={formatVND(summary?.revenue ?? 0)}
+          badge={{ text: `${summary?.orderCount ?? 0} đơn`, variant: 'success' }}
+          subtext={`Bình quân/đơn: ${formatVND(summary?.avgOrderValue ?? 0)}`}
         />
-
-        {/* KPI 3: Tốc độ bếp KDS */}
         <KpiCard
-          title="TỐC ĐỘ BẾP KDS"
-          value={
-            <>
-              {METRICS.kdsTime} <span className="text-sm text-stone-500 font-normal">/ 15:00 MAX</span>
-            </>
-          }
-          badge={{ text: '94% ĐÚNG SLA', variant: 'success' }}
-          subtext={
-            <div className="flex items-center justify-between">
-              <span>Vé đang ra: 14 vé</span>
-              <span className="font-mono font-bold text-emerald-700">TIẾN ĐỘ TỐT</span>
-            </div>
-          }
-          className="relative overflow-hidden before:absolute before:top-0 before:left-0 before:right-0 before:h-1 before:bg-emerald-600"
+          title="Công Suất Bàn Đang Phục Vụ"
+          value={`${summary?.occupiedTables ?? 0} / ${summary?.totalTables ?? 0}`}
+          subtext="Đồng bộ realtime từ sơ đồ bàn POS"
         />
-
-        {/* KPI 4: Food Cost */}
         <KpiCard
-          title="TỶ LỆ FOOD COST"
-          value={
-            <>
-              {METRICS.cogs} <span className="text-sm text-emerald-700 font-bold ml-1">{METRICS.cogsDiff}</span>
-            </>
-          }
-          badge={{ text: 'MỤC TIÊU < 33.0%', variant: 'success' }}
-          subtext={
-            <div className="flex items-center justify-between">
-              <span>Định lượng BOM</span>
-              <span className="font-mono font-bold text-emerald-700">CHUẨN ĐỊNH MỨC</span>
-            </div>
-          }
-          className="relative overflow-hidden before:absolute before:top-0 before:left-0 before:right-0 before:h-1 before:bg-ops-brand"
+          title="Thất Thoát Hủy / Hoàn Tiền"
+          value={formatVND(summary?.voidLossAmount ?? 0)}
+          badge={{
+            text: `${summary?.voidRatePercent ?? 0}%`,
+            variant: (summary?.voidRatePercent ?? 0) > 3 ? 'danger' : 'warning',
+          }}
+        />
+        <KpiCard
+          title="Hàng Chờ Cần Quản Lý Xử Lý"
+          value={String(summary?.pendingApprovalsCount ?? 0)}
+          badge={{
+            text: (summary?.pendingApprovalsCount ?? 0) > 0 ? 'Cần duyệt' : 'Ổn định',
+            variant: (summary?.pendingApprovalsCount ?? 0) > 0 ? 'danger' : 'success',
+          }}
+          subtext="Chốt ca lệch, nghỉ phép & tồn kho thấp"
         />
       </div>
 
-      {/* Main Operational Area: Hourly Chart (Left 8 cols) & Action Feed (Right 4 cols) */}
-      <div className="px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Left: 12-hour revenue chart */}
-        <div className="lg:col-span-8 flex flex-col h-full">
-          <div className="bg-white border border-stone-200 rounded-xl p-5 sm:p-6 shadow-2xs flex flex-col justify-between h-full">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-stone-200">
-              <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 bg-ops-brand rounded-xs" />
-                <h2 className="font-ops text-base sm:text-lg text-stone-900 font-bold tracking-tight">
-                  Phân Bổ Doanh Thu Theo Giờ
-                </h2>
-              </div>
-              <div className="flex items-center gap-4 text-xs font-mono whitespace-nowrap">
-                <div className="flex items-center gap-1.5">
-                  <span className="w-3 h-3 bg-ops-brand rounded-xs" />
-                  <span className="text-stone-900 font-bold">Đỉnh tải / Thực thu</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="w-3 h-3 bg-stone-200 border border-stone-300 rounded-xs" />
-                  <span className="text-stone-600 font-semibold">Giờ thường</span>
-                </div>
-              </div>
+      {/* Main 2-column grid: KDS SLA Monitor (UC_MGR_03) + Pending Approvals */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* KDS SLA Monitor */}
+        <div className="lg:col-span-7 bg-white border border-ops-border rounded-xl p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-ops-ink flex items-center gap-2">
+                <Flame className="h-4 w-4 text-ops-brand" />
+                Giám Sát SLA Bếp KDS Thời Gian Thực (UC_MGR_03)
+              </h2>
+              <p className="text-xs text-ops-muted">
+                Xanh ≤ 8p · Vàng 9–14p · Đỏ ≥ 15p · TB hiện tại: <strong>{sla?.avgWaitMinutes ?? 0} phút</strong>
+              </p>
             </div>
-
-            {/* Bar Chart Visualization */}
-            <div className="w-full pt-7 pb-3 overflow-x-auto">
-              <div className="h-60 flex items-end justify-between gap-2 sm:gap-2.5 px-2 border-b border-stone-200 min-w-[520px]">
-                {HOURLY_DATA.map((item) => (
-                  <div
-                    key={item.hour}
-                    onClick={() => showToast(`Doanh thu khung ${item.hour}: ${item.amount}`)}
-                    className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end group relative cursor-pointer"
-                  >
-                    {item.isPeak && (
-                      <span className="absolute -top-6 font-mono text-[10px] text-ops-brand uppercase tracking-tight font-extrabold bg-rose-50 px-2 py-0.5 rounded border border-rose-200 whitespace-nowrap shadow-2xs">
-                        {item.label}
-                      </span>
-                    )}
-                    <span
-                      className={`font-mono text-xs opacity-0 group-hover:opacity-100 transition-opacity font-bold ${
-                        item.isPeak ? 'text-ops-brand' : 'text-stone-700'
-                      }`}
-                    >
-                      {item.amount}
-                    </span>
-                    <div className="w-full max-w-[28px] flex items-end justify-center gap-1 h-full">
-                      <div
-                        style={{ height: `${item.height}%` }}
-                        className={`w-full rounded-t-xs transition-all ${
-                          item.isPeak
-                            ? 'bg-ops-brand group-hover:bg-ops-brand-dark shadow-xs'
-                            : 'bg-stone-300 group-hover:bg-stone-400'
-                        }`}
-                      />
-                    </div>
-                    <span
-                      className={`font-mono text-xs font-bold mt-1.5 ${
-                        item.isPeak ? 'text-ops-brand' : 'text-stone-700'
-                      }`}
-                    >
-                      {item.hour}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Metric Footer Ribbon */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-stone-200 pt-2 sm:pt-4 mt-2 bg-stone-50 border border-stone-200 rounded-lg p-3 sm:p-4">
-              <div className="px-3 first:pl-1 py-1 sm:py-0">
-                <span className="font-mono text-xs text-stone-600 uppercase block font-bold tracking-wider">
-                  GIÁ TRỊ HÓA ĐƠN TB (AOV)
-                </span>
-                <span className="font-mono text-base text-stone-900 font-extrabold mt-1 block">685.000 ₫</span>
-              </div>
-              <div className="px-3 py-1 sm:py-0">
-                <span className="font-mono text-xs text-stone-600 uppercase block font-bold tracking-wider">
-                  TỐC ĐỘ VÒNG QUAY BÀN
-                </span>
-                <span className="font-mono text-base text-stone-900 font-extrabold mt-1 block">2.4 lượt / bàn</span>
-              </div>
-              <div className="px-3 py-1 sm:py-0">
-                <span className="font-mono text-xs text-stone-600 uppercase block font-bold tracking-wider">
-                  KHÁCH PHỤC VỤ LŨY KẾ
-                </span>
-                <span className="font-mono text-base text-stone-900 font-extrabold mt-1 block">168 lượt khách</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Right: Urgent Action Feed */}
-        <div className="lg:col-span-4 flex flex-col h-full">
-          <div className="bg-white border border-stone-200 rounded-xl p-5 shadow-2xs h-full flex flex-col justify-between">
-            <div className="flex items-center justify-between pb-3 border-b border-stone-200">
-              <div className="flex items-center gap-2">
-                <ShieldAlert className="h-5 w-5 text-ops-brand" />
-                <h3 className="font-ops text-sm font-bold text-stone-900">Hàng Đợi Xử Lý Gấp</h3>
-              </div>
-              <span className="font-mono text-xs uppercase font-extrabold text-rose-800 bg-rose-50 px-2.5 py-0.5 rounded-full border border-rose-200">
-                {actions.filter((a) => !a.approved).length} Yêu cầu
+            <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold">
+              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                Xanh: {sla?.greenCount ?? 0}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-300">
+                Vàng: {sla?.yellowCount ?? 0}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-300">
+                Đỏ: {sla?.redCount ?? 0}
               </span>
             </div>
+          </div>
 
-            <div className="divide-y divide-stone-200 text-xs flex-1">
-              {actions.map((act) => (
-                <div key={act.id} className="py-3.5 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className={`font-mono text-xs font-bold px-2 py-0.5 rounded border ${act.badgeClass}`}>
-                      {act.title}
-                    </span>
-                    <span className="font-mono text-xs font-semibold text-stone-500">{act.time}</span>
-                  </div>
-                  <p className="font-bold text-sm text-stone-900">{act.dish}</p>
-                  <p className="text-xs text-stone-600 font-medium">{act.desc}</p>
-                  <div className="flex items-center justify-between pt-1">
-                    {act.price && (
-                      <span className="font-mono text-sm font-extrabold text-ops-brand">{formatVND(act.price)}</span>
-                    )}
-                    {act.approved ? (
-                      <span className="font-mono text-xs font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200">
-                        ĐÃ DUYỆT PIN ✓
+          <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+            {(sla?.items ?? []).length === 0 ? (
+              <div className="py-10 text-center text-xs text-ops-muted flex flex-col items-center gap-2">
+                <CheckCircle2 className="h-7 w-7 text-emerald-600" />
+                Bếp hiện không có món tồn đọng — SLA đạt chuẩn 100%.
+              </div>
+            ) : (
+              sla!.items.map((item) => (
+                <div
+                  key={item.orderItemId}
+                  className={`p-3 rounded-lg border flex items-center justify-between gap-3 ${
+                    item.slaLevel === 'RED'
+                      ? 'bg-rose-50/70 border-rose-300'
+                      : item.slaLevel === 'YELLOW'
+                      ? 'bg-amber-50/70 border-amber-300'
+                      : 'bg-ops-bg border-ops-border'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-mono font-bold text-ops-ink">{item.tableNumber}</span>
+                      <span className="font-bold text-ops-ink truncate">
+                        {item.quantity}× {item.dishName}
                       </span>
-                    ) : act.type === 'void' ? (
-                      <button
-                        onClick={() => handleOpenPin(act.id)}
-                        className="px-3.5 py-1.5 bg-stone-900 hover:bg-stone-800 text-white rounded-md font-mono text-xs font-bold shadow-xs cursor-pointer transition-colors"
-                      >
-                        Duyệt PIN
-                      </button>
-                    ) : (
-                      <Link
-                        href={act.link || '#'}
-                        className="px-3 py-1.5 bg-stone-100 hover:bg-stone-200 border border-stone-200 text-stone-900 rounded-md font-mono text-xs font-bold shadow-2xs transition-colors"
-                      >
-                        {act.linkText}
-                      </Link>
-                    )}
+                      {item.isExpedited && (
+                        <span className="px-1.5 py-0.5 bg-rose-700 text-white text-[10px] font-bold rounded">
+                          ƯU TIÊN
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-ops-muted flex items-center gap-2 mt-0.5">
+                      <Clock className="h-3 w-3" />
+                      <span>Đã chờ {item.elapsedMinutes} phút · Trạng thái: {item.status}</span>
+                      {item.allergyNote && <span className="text-rose-700 font-semibold">· Dị ứng: {item.allergyNote}</span>}
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    disabled={prioritizingId === item.orderItemId}
+                    onClick={() => void handlePrioritize(item.orderItemId, item.dishName)}
+                    className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    Ưu tiên
+                  </button>
                 </div>
-              ))}
-            </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* Pending Approvals */}
+        <div className="lg:col-span-5 bg-white border border-ops-border rounded-xl p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-bold text-ops-ink flex items-center gap-2">
+              <ShieldAlert className="h-4 w-4 text-amber-600" />
+              Trung Tâm Phê Duyệt & Cảnh Báo
+            </h2>
+            <span className="text-xs font-mono text-ops-muted">
+              {summary?.pendingApprovalsCount ?? 0} mục
+            </span>
+          </div>
+
+          <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
+            {(summary?.pendingApprovals ?? []).length === 0 ? (
+              <div className="py-10 text-center text-xs text-ops-muted">
+                Không có yêu cầu chờ duyệt hay cảnh báo khẩn nào.
+              </div>
+            ) : (
+              summary!.pendingApprovals.map((item) => (
+                <Link
+                  key={`${item.type}-${item.id}`}
+                  href={item.linkHref}
+                  className="block p-3 rounded-lg border border-ops-border hover:border-ops-brand bg-ops-bg/60 transition-colors"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-ops-ink truncate">{item.title}</div>
+                      <div className="text-[11px] text-ops-muted mt-0.5 line-clamp-2">{item.subtitle}</div>
+                    </div>
+                    <ArrowRight className="h-4 w-4 text-ops-brand shrink-0 mt-0.5" />
+                  </div>
+                </Link>
+              ))
+            )}
           </div>
         </div>
       </div>
 
-      {/* Bottom Shift Activity Feed */}
-      <div className="px-4 sm:px-6 lg:px-8 pb-10 sm:pb-12">
-        <div className="bg-white border border-stone-200 rounded-xl p-5 shadow-2xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-stone-200">
-            <div className="flex items-center gap-3">
-              <Receipt className="h-5 w-5 text-ops-brand" />
-              <h2 className="font-ops text-base font-bold text-stone-900">Nhật Ký Giao Dịch Gần Nhất</h2>
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="relative">
-                <Search className="w-4 h-4 text-stone-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Lọc mã đơn, bàn, món..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-9 pr-3 py-1.5 bg-stone-50 border border-stone-200 rounded-lg text-xs font-medium text-stone-900 placeholder:text-stone-500 focus:outline-none focus:border-ops-brand w-52 sm:w-64"
-                />
-              </div>
-              <Link
-                href="/cash"
-                className="px-3 py-1.5 bg-stone-100 hover:bg-stone-200 border border-stone-200 text-stone-800 rounded-lg text-xs font-bold font-mono uppercase flex items-center gap-1.5 shadow-2xs transition-colors whitespace-nowrap"
-              >
-                <span>Xem sổ két</span>
-                <ArrowRight className="h-3.5 w-3.5 text-stone-600" />
-              </Link>
-            </div>
+      {/* Recent Orders */}
+      <div className="bg-white border border-ops-border rounded-xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h2 className="text-base font-bold text-ops-ink">Đơn Hàng Gần Nhất</h2>
+          <div className="relative w-full sm:w-72">
+            <Search className="h-4 w-4 text-ops-muted absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm mã đơn, bàn, món ăn..."
+              className="w-full pl-9 pr-3 py-2 text-xs bg-ops-bg border border-ops-border rounded-lg"
+            />
           </div>
+        </div>
 
-          <div className="overflow-x-auto w-full">
-            <table className="w-full text-left text-xs min-w-[700px]">
-              <thead>
-                <tr className="text-stone-700 font-mono text-xs uppercase bg-stone-100 border-y border-stone-200">
-                  <th className="py-3 px-3 font-bold whitespace-nowrap">Mã Đơn</th>
-                  <th className="py-3 px-3 font-bold whitespace-nowrap">Thời gian</th>
-                  <th className="py-3 px-3 font-bold whitespace-nowrap">Vị trí</th>
-                  <th className="py-3 px-3 font-bold">Món chính</th>
-                  <th className="py-3 px-3 font-bold whitespace-nowrap">Phương thức</th>
-                  <th className="py-3 px-3 text-right font-bold whitespace-nowrap">Tổng tiền</th>
-                  <th className="py-3 px-3 text-center font-bold whitespace-nowrap">Trạng thái</th>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs min-w-[720px]">
+            <thead>
+              <tr className="border-b border-ops-border text-ops-muted uppercase font-mono text-[11px]">
+                <th className="py-2.5 px-3">Mã Đơn</th>
+                <th className="py-2.5 px-3">Bàn</th>
+                <th className="py-2.5 px-3">Chi tiết món</th>
+                <th className="py-2.5 px-3">PTTT</th>
+                <th className="py-2.5 px-3 text-right">Tổng tiền</th>
+                <th className="py-2.5 px-3">Trạng thái</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-ops-border">
+              {filteredOrders.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-ops-muted">
+                    Chưa có đơn hàng nào.
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-200">
-                {filteredOrders.map((ord) => (
-                  <tr
-                    key={ord.id}
-                    onClick={() => setSelectedOrder(ord)}
-                    className="hover:bg-stone-50 transition-colors cursor-pointer group"
-                  >
-                    <td className="py-3.5 px-3 font-mono text-ops-brand font-bold whitespace-nowrap group-hover:underline">
-                      {ord.id}
+              ) : (
+                filteredOrders.map((ord) => (
+                  <tr key={ord.id} className="hover:bg-ops-bg/50">
+                    <td className="py-3 px-3">
+                      <div className="font-mono font-bold text-ops-ink">{ord.code}</div>
+                      <div className="text-[10px] text-ops-muted font-mono">{formatTimeVn(ord.createdAt)}</div>
                     </td>
-                    <td className="py-3.5 px-3 font-mono text-stone-600 font-medium whitespace-nowrap">{ord.time}</td>
-                    <td className="py-3.5 px-3 font-bold text-stone-900 whitespace-nowrap">{ord.table}</td>
-                    <td className="py-3.5 px-3 text-stone-700 font-medium truncate max-w-xs">{ord.items}</td>
-                    <td className="py-3.5 px-3 whitespace-nowrap">
-                      <span className="px-2.5 py-1 bg-stone-100 text-stone-800 rounded border border-stone-200 text-xs font-mono font-medium">
-                        {ord.method}
-                      </span>
+                    <td className="py-3 px-3 font-semibold text-ops-ink">{ord.tableNumber}</td>
+                    <td className="py-3 px-3 text-ops-ink max-w-xs truncate">{ord.itemsSummary}</td>
+                    <td className="py-3 px-3 font-mono text-ops-muted">{ord.paymentMethod}</td>
+                    <td className="py-3 px-3 text-right font-mono font-bold text-ops-ink">
+                      {formatVND(ord.totalAmount)}
                     </td>
-                    <td className="py-3.5 px-3 text-right font-mono text-stone-900 font-extrabold whitespace-nowrap text-sm">
-                      {formatVND(ord.total)}
-                    </td>
-                    <td className="py-3.5 px-3 text-center whitespace-nowrap">
-                      <span className={`px-2.5 py-1 rounded font-mono text-xs font-bold border ${ord.statusClass}`}>
+                    <td className="py-3 px-3">
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-stone-100 text-stone-800 border border-stone-200">
                         {ord.status}
                       </span>
                     </td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 
-      {/* Modal: Xác thực PIN Quản Lý */}
-      {pinModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Xác Thực PIN Duyệt Ngoại Lệ"
-          className="fixed inset-0 bg-stone-900/50 z-50 flex items-center justify-center p-4"
-        >
-          <div className="bg-white rounded-xl max-w-sm w-full p-6 shadow-xl border border-ops-border space-y-4 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-2 border-b border-ops-border">
-              <div className="flex items-center gap-2">
-                <Lock className="w-5 h-5 text-ops-brand" />
-                <h3 className="font-sans text-sm font-bold text-ops-ink">Xác Thực PIN Duyệt Ngoại Lệ</h3>
-              </div>
-              <button
-                onClick={() => setPinModalOpen(false)}
-                aria-label="Đóng modal"
-                className="w-7 h-7 rounded hover:bg-ops-bg text-ops-muted flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleConfirmPin}>
-              <div className="flex justify-center gap-3 py-3">
-                {[0, 1, 2, 3].map((i) => (
-                  <input
-                    key={i}
-                    ref={(el) => {
-                      pinInputRefs.current[i] = el;
-                    }}
-                    type="password"
-                    maxLength={1}
-                    value={pinDigits[i]}
-                    onChange={(e) => {
-                      const val = e.target.value.slice(-1);
-                      const next = [...pinDigits];
-                      next[i] = val;
-                      setPinDigits(next);
-                      if (val && i < 3) {
-                        pinInputRefs.current[i + 1]?.focus();
-                      }
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Backspace' && !pinDigits[i] && i > 0) {
-                        pinInputRefs.current[i - 1]?.focus();
-                      }
-                    }}
-                    className="w-11 h-12 text-center text-xl font-mono font-bold bg-ops-bg border border-ops-border rounded-lg focus:outline-none focus:border-ops-brand"
-                  />
-                ))}
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-ops-border">
-                <button
-                  type="button"
-                  onClick={() => setPinModalOpen(false)}
-                  className="px-3 py-1.5 bg-white border border-ops-border text-ops-muted text-xs font-mono uppercase rounded cursor-pointer"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 bg-ops-brand hover:bg-ops-brand-dark text-white text-xs font-mono uppercase rounded font-bold cursor-pointer"
-                >
-                  Xác Nhận Duyệt
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Chi Tiết Đơn Hàng */}
-      {selectedOrder && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Chi Tiết Hóa Đơn ${selectedOrder.id}`}
-          className="fixed inset-0 bg-stone-900/50 z-50 flex items-center justify-center p-4"
-        >
-          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl border border-ops-border space-y-4 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-3 border-b border-ops-border">
-              <div className="flex items-center gap-2">
-                <Receipt className="w-5 h-5 text-ops-brand" />
-                <h3 className="font-sans text-base font-bold text-ops-ink">
-                  Chi Tiết Hóa Đơn {selectedOrder.id}
-                </h3>
-              </div>
-              <button
-                onClick={() => setSelectedOrder(null)}
-                aria-label="Đóng modal"
-                className="w-7 h-7 rounded hover:bg-ops-bg text-ops-muted flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3 text-sm">
-              <div className="flex justify-between py-1.5 border-b border-stone-200">
-                <span className="text-stone-600 font-medium">Bàn phục vụ:</span>
-                <strong className="text-stone-900 font-bold">{selectedOrder.table}</strong>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-stone-200">
-                <span className="text-stone-600 font-medium">Thời gian tạo:</span>
-                <span className="font-mono text-stone-900 font-semibold">{selectedOrder.time}</span>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-stone-200">
-                <span className="text-stone-600 font-medium">Nhân viên phụ trách:</span>
-                <span className="text-stone-900 font-bold">{selectedOrder.waiter}</span>
-              </div>
-              <div className="py-2 space-y-1.5">
-                <span className="text-stone-700 block text-xs font-bold uppercase tracking-wider">
-                  Chi tiết món đã gọi:
-                </span>
-                <div className="bg-stone-50 rounded-lg border border-stone-200 overflow-hidden">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-stone-100/80 border-b border-stone-200 text-stone-600 font-bold">
-                      <tr>
-                        <th className="py-2 px-3">Tên món</th>
-                        <th className="py-2 px-3 text-right">SL</th>
-                        <th className="py-2 px-3 text-right">Thành tiền</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-stone-200">
-                      {selectedOrder.items.split(', ').map((itemStr, i) => {
-                        const parts = itemStr.split(' x');
-                        const name = parts[0];
-                        const qty = parts[1] || '1';
-                        const itemCount = selectedOrder.items.split(', ').length || 1;
-                        const approxPrice = Math.round(selectedOrder.subtotal / itemCount);
-                        return (
-                          <tr key={i} className="text-stone-800">
-                            <td className="py-2 px-3 font-medium">{name}</td>
-                            <td className="py-2 px-3 text-right font-mono font-bold text-stone-600">x{qty}</td>
-                            <td className="py-2 px-3 text-right font-mono font-bold text-stone-900">
-                              {formatVND(approxPrice)}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-              <div className="space-y-2 pt-2 text-sm">
-                <div className="flex justify-between text-stone-700 font-medium">
-                  <span>Tiền hàng trước thuế:</span>
-                  <span className="font-mono text-stone-900 font-semibold">{formatVND(selectedOrder.subtotal)}</span>
-                </div>
-                <div className="flex justify-between text-stone-700 font-medium">
-                  <span>Thuế VAT (8%):</span>
-                  <span className="font-mono text-stone-900 font-semibold">{formatVND(selectedOrder.vat)}</span>
-                </div>
-                <div className="flex justify-between text-base font-extrabold text-stone-900 pt-2 border-t border-stone-200">
-                  <span>Tổng thanh toán:</span>
-                  <span className="text-ops-brand text-lg font-mono font-black">{formatVND(selectedOrder.total)}</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2.5 pt-3 border-t border-stone-200">
-              <button
-                onClick={() => {
-                  showToast(`Đang in lại phiếu hóa đơn ${selectedOrder.id} ra máy in thu ngân...`);
-                  setSelectedOrder(null);
-                }}
-                className="px-3.5 py-2 bg-white border border-stone-300 hover:bg-stone-50 text-stone-800 text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-2xs cursor-pointer transition-colors"
-              >
-                <Printer className="w-4 h-4 text-stone-600" />
-                <span>In Phiếu 80mm</span>
-              </button>
-              <button
-                onClick={() => setSelectedOrder(null)}
-                className="px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold rounded-lg cursor-pointer transition-colors"
-              >
-                Đóng
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AdminToast message={toastMsg} />
     </div>
   );
 }

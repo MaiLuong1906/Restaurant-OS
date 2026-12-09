@@ -75,11 +75,14 @@ export const useKdsStore = create<KdsState>((set, get) => ({
             // S3: Chỉ tin số liệu server gửi; bỏ qua event thiếu số liệu hoặc trùng/cũ (nudgeCount không tăng)
             set((state) => ({
               items: state.items.map((it) =>
-                it.id === payload.orderItemId && payload.nudgeCount > (it.nudgeCount ?? 0)
+                it.id === payload.orderItemId &&
+                (payload.nudgeCount > (it.nudgeCount ?? 0) ||
+                  (payload.isExpedited === true && !it.isExpedited))
                   ? {
                       ...it,
-                      nudgeCount: payload.nudgeCount,
+                      nudgeCount: Math.max(payload.nudgeCount, it.nudgeCount ?? 0),
                       lastNudgedAt: payload.lastNudgedAt,
+                      isExpedited: payload.isExpedited === true ? true : it.isExpedited,
                     }
                   : it
               ),

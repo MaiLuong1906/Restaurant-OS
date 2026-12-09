@@ -203,11 +203,14 @@ export default function KitchenDisplayScreen() {
                   prev.map((ticket) => ({
                     ...ticket,
                     items: ticket.items.map((item) =>
-                      item.id === payload.orderItemId && payload.nudgeCount > (item.nudgeCount ?? 0)
+                      item.id === payload.orderItemId &&
+                      (payload.nudgeCount > (item.nudgeCount ?? 0) ||
+                        (payload.isExpedited === true && !item.isExpedited))
                         ? {
                             ...item,
-                            nudgeCount: payload.nudgeCount,
+                            nudgeCount: Math.max(payload.nudgeCount, item.nudgeCount ?? 0),
                             lastNudgedAt: payload.lastNudgedAt,
+                            isExpedited: payload.isExpedited === true ? true : item.isExpedited,
                           }
                         : item
                     ),
