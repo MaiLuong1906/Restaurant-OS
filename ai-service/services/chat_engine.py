@@ -1017,7 +1017,7 @@ class ChatEngine:
             extra_policy_topics.append("dipping_sauce_info")
         if any(kw in msg for kw in ["làm từ thịt gì", "lam tu thit gi", "thịt gì", "thit gi", "what meat", "what kind of meat"]):
             extra_policy_topics.append("ingredient_info")
-        if any(kw in msg for kw in ["có hành không", "co hanh khong", "chứa hành", "chua hanh", "hành lá", "hanh la", "hành tây", "hanh tay", "hành tím", "hanh tim", "contain onions", "contains onions", "have onions", "has onions", "without onions", "with onions", "scallion"]) or re.search(r'\bonions?\b', msg):
+        if any(kw in msg for kw in ["có hành không", "co hanh khong", "chứa hành", "chua hanh", "hành lá", "hanh la", "hành tây", "hanh tay", "hành tím", "hanh tim", "contain onions", "contains onions", "have onions", "has onions", "without onions", "with onions", "scallion", "shallot"]) or re.search(r'\bonions?\b', msg):
             extra_policy_topics.append("onion_info")
         if any(kw in msg for kw in ["rau thơm", "rau thom", "có rau thơm", "co rau thom", "have herbs", "has herbs", "contain herbs", "contains herbs", "with herbs", "without herbs"]) or re.search(r'\bherbs?\b', msg):
             extra_policy_topics.append("herbs_info")
@@ -1025,10 +1025,14 @@ class ChatEngine:
             extra_policy_topics.append("ice_info")
         if any(kw in msg for kw in ["có ớt không", "co ot khong", "ớt không", "chứa ớt", "chua ot", "have chili", "has chili", "contain chili", "contains chili", "with chili", "without chili"]) or re.search(r'\bchill?i(?:es)?\b', msg):
             extra_policy_topics.append("chili_info")
-        if any(kw in msg for kw in ["bàn ngoài trời", "ban ngoai troi", "ngồi ngoài trời", "ngoi ngoai troi", "chỗ ngồi ngoài trời", "cho ngoi ngoai troi", "ngoài trời", "ngoai troi", "sân vườn", "san vuon", "outdoor seating", "outdoor table", "outdoor tables", "patio", "terrace", "garden seating"]):
+        if any(kw in msg for kw in ["bàn ngoài trời", "ban ngoai troi", "ngồi ngoài trời", "ngoi ngoai troi", "chỗ ngồi ngoài trời", "cho ngoi ngoai troi", "ngoài trời", "ngoai troi", "sân vườn", "san vuon", "khu vườn", "khu vuon", "ngoài vườn", "ngoai vuon", "outdoor seating", "outdoor table", "outdoor tables", "patio", "terrace", "garden seating", "garden area"]):
             extra_policy_topics.append("outdoor_seating")
         if any(kw in msg for kw in ["gần cửa sổ", "gan cua so", "cửa sổ", "cua so", "window table", "window tables", "window seat", "window seats", "window seating", "by the window", "near the window"]):
             extra_policy_topics.append("window_table")
+        if any(kw in msg for kw in ["yên tĩnh", "yen tinh", "quiet table", "quiet tables", "quiet area", "quiet seating", "quiet corner", "quiet spot"]):
+            extra_policy_topics.append("quiet_table")
+        if any(kw in msg for kw in ["trẻ em", "tre em", "ghế em bé", "ghe em be", "kids table", "kids tables", "kid table", "high chair", "high chairs", "baby chair", "baby chairs", "child seat", "kids chair"]):
+            extra_policy_topics.append("kids_seating")
         if any(kw in msg for kw in ["thú cưng", "thu cung", "mang chó", "mang cho", "mang mèo", "mang meo", "bring pets", "bring my pet", "bring a pet", "bring my dog", "bring a dog", "bring dog", "bring my cat", "bring a cat", "bring cat", "pets allowed", "pet friendly", "dogs allowed"]):
             extra_policy_topics.append("pet_policy")
 
@@ -2150,6 +2154,16 @@ class ChatEngine:
                                 final_text += "\n\nWindow tables: Sorry, our system currently does not have specific information about window tables. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề bàn gần cửa sổ: Dạ hiện tại hệ thống chưa có thông tin cụ thể về khu vực bàn gần cửa sổ tại Nhà hàng Phố Cổ ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "quiet_table" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nQuiet tables: Sorry, our system currently does not have specific information about quiet tables. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề bàn yên tĩnh: Dạ hiện tại hệ thống chưa có thông tin cụ thể về khu vực bàn yên tĩnh tại Nhà hàng Phố Cổ ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "kids_seating" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nKids tables/chairs: Sorry, our system currently does not have specific information about kids tables or baby chairs. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề bàn/ghế trẻ em: Dạ hiện tại hệ thống chưa có thông tin cụ thể về bàn hoặc ghế trẻ em tại Nhà hàng Phố Cổ ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận giúp nhé!"
                         hyp_p = tool_call.get("hypothetical_party_size")
                         if hyp_p and "large_group" not in booking_topics:
                             max_cap = self._get_max_single_table_capacity()
