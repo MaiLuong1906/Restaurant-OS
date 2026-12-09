@@ -6,7 +6,7 @@ from main import app
 from tools.backend_adapter import MockBackendAdapter
 from tools.executor import ToolExecutor
 from services.logger import ChatLogger
-from services.chat_engine import ChatEngine
+from services.chat_engine import ChatEngine, VOUCHER_ENABLED
 
 def test_chat_invalid_session_id():
     from fastapi.testclient import TestClient
@@ -763,6 +763,7 @@ def test_relative_time_shift_hours_and_minutes():
     assert engine._shift_hhmm("19:00", -90) == "17:30"
 
 
+@pytest.mark.skipif(not VOUCHER_ENABLED, reason="voucher hidden 09/12, re-enable with VOUCHER_ENABLED")
 def test_voucher_info_query_calls_get_voucher():
     engine = ChatEngine(force_mock_llm=True)
     sid = str(uuid.uuid4())
@@ -788,6 +789,7 @@ def test_price_range_filter_extracts_min_and_max():
     assert decision.get("strict_under") is False
 
 
+@pytest.mark.skipif(not VOUCHER_ENABLED, reason="voucher hidden 09/12, re-enable with VOUCHER_ENABLED")
 def test_bare_voucher_code_triggers_get_voucher():
     engine = ChatEngine(force_mock_llm=True)
     assert engine._extract_voucher_code("WELCOME15 dùng được cho đơn bao nhiêu") == "WELCOME15"
@@ -1112,6 +1114,7 @@ def test_english_vegetarian_sets_chay_diet_preference():
     assert decision["arguments"]["diet_preference"] == "chay"
 
 
+@pytest.mark.skipif(not VOUCHER_ENABLED, reason="voucher hidden 09/12, re-enable with VOUCHER_ENABLED")
 def test_english_voucher_check_without_booking_asks_booking_code():
     engine = ChatEngine(force_mock_llm=True)
     events = list(engine.process_chat_stream(str(uuid.uuid4()), "can I use PHOCO10"))

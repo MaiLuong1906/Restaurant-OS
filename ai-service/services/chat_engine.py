@@ -13,6 +13,14 @@ from tools.executor import ToolExecutor
 from services.retriever import KnowledgeRetriever
 from services.logger import ChatLogger
 
+# Tạm ẩn luồng voucher từ 09/12/2026 vì 2 mã (PHOCO10, WELCOME15) là dữ liệu mẫu (seed),
+# không phải chương trình khuyến mãi thật của quán.
+# Bật lại bằng cách đổi VOUCHER_ENABLED = True và bỏ skip các golden case + unit test voucher.
+VOUCHER_ENABLED = False
+
+VOUCHER_HIDDEN_REPLY_VI = "Hiện quán chưa có chương trình voucher. Bạn liên hệ hotline 0979880454 để hỏi ưu đãi hiện tại nhé."
+VOUCHER_HIDDEN_REPLY_EN = "We don't have a voucher program at the moment. Please call our hotline 0979880454 for current offers."
+
 class ChatEngine:
     # Lưu trạng thái slot theo session_id giữa các lượt chat
     _session_slots: Dict[str, Dict[str, Any]] = {}
@@ -1180,9 +1188,14 @@ class ChatEngine:
         voucher_keywords = [
             "voucher", "khuyến mãi", "khuyen mai", "giảm giá", "giam gia",
             "ưu đãi", "uu dai", "mã giảm", "ma giam", "áp mã", "ap ma",
-            "mã khuyến mãi", "code",
+            "mã khuyến mãi", "code", "discount", "promo", "coupon",
+            "phoco10", "welcome15", "giam50",
         ]
-        has_voucher_keyword = any(kw in msg for kw in voucher_keywords) or bool(self._extract_voucher_code(message))
+        has_voucher_keyword = (
+            any(kw in msg for kw in voucher_keywords)
+            or bool(self._extract_voucher_code(message))
+            or bool(re.search(r'\bmã\s+[a-z0-9]{4,}\b', msg))
+        )
         can_proceed_booking = (
             has_booking_keyword
             and bool(merged_slots.get("date"))
@@ -1192,50 +1205,59 @@ class ChatEngine:
             and "10:00" <= merged_slots.get("time", "") <= "22:30"
         )
         if has_voucher_keyword and not can_proceed_booking:
-            phone_match = re.search(r'0\d{8,10}', msg)
-            phone = phone_match.group(0) if phone_match else merged_slots.get("phone")
-            req_code = self._extract_voucher_code(message)
-            explicit_code = self._extract_booking_code_from_message(message)
-            is_voucher_info_query = any(kw in msg for kw in [
-                "dùng được cho đơn bao nhiêu", "dung duoc cho don bao nhieu",
-                "đơn bao nhiêu", "don bao nhieu",
-                "đơn tối thiểu", "don toi thieu", "tối thiểu", "toi thieu",
-                "điều kiện", "dieu kien", "giảm bao nhiêu", "giam bao nhieu",
-                "hạn sử dụng", "han su dung", "hết hạn", "het han",
-            ])
-            has_apply_booking_ctx = bool(
-                not is_voucher_info_query
-                and (
-                    explicit_code
-                    or any(kw in msg for kw in [
-                        "booking vừa tạo", "vừa tạo", "vừa đặt", "đơn vừa đặt",
-                        "bàn vừa đặt", "cho booking", "vào booking", "cho đơn", "vào đơn",
-                        "bàn tôi đặt", "ban toi dat", "bàn đã đặt", "ban da dat",
-                        "đơn đã đặt", "don da dat", "đơn hôm qua", "bàn hôm qua", "booking hôm qua",
-                        "for my booking", "to my booking", "on my booking",
-                        "for my reservation", "to my reservation", "on my reservation",
-                    ])
-                    or re.search(r'\b(?:cho|vào|vao)\s+(?:bàn|ban|đơn|don|booking)\b', msg)
+            if not VOUCHER_ENABLED:
+                has_dish_with_voucher = any(
+                    kw in msg for kw in ["phở", "pho", "bún chả", "bun cha", "nem lụi", "nem lui", "cà phê", "ca phe", "trà mãng cầu", "tra mang cau", "thực đơn", "thuc don", "menu"]
                 )
-            )
-            target_booking_code = explicit_code or merged_slots.get("last_booking_code")
-            if req_code and has_apply_booking_ctx:
-                if target_booking_code:
-                    return {
-                        "name": "redeem_voucher",
-                        "arguments": {
-                            "voucher_code": req_code,
-                            "booking_code": target_booking_code,
-                            "phone": phone,
+                if not has_dish_with_voucher:
+                    if session_id and update_state:
+                        self._session_slots.setdefault(session_id, {})["voucher_hidden_notice"] = True
+                    return None
+            else:
+                phone_match = re.search(r'0\d{8,10}', msg)
+                phone = phone_match.group(0) if phone_match else merged_slots.get("phone")
+                req_code = self._extract_voucher_code(message)
+                explicit_code = self._extract_booking_code_from_message(message)
+                is_voucher_info_query = any(kw in msg for kw in [
+                    "dùng được cho đơn bao nhiêu", "dung duoc cho don bao nhieu",
+                    "đơn bao nhiêu", "don bao nhieu",
+                    "đơn tối thiểu", "don toi thieu", "tối thiểu", "toi thieu",
+                    "điều kiện", "dieu kien", "giảm bao nhiêu", "giam bao nhieu",
+                    "hạn sử dụng", "han su dung", "hết hạn", "het han",
+                ])
+                has_apply_booking_ctx = bool(
+                    not is_voucher_info_query
+                    and (
+                        explicit_code
+                        or any(kw in msg for kw in [
+                            "booking vừa tạo", "vừa tạo", "vừa đặt", "đơn vừa đặt",
+                            "bàn vừa đặt", "cho booking", "vào booking", "cho đơn", "vào đơn",
+                            "bàn tôi đặt", "ban toi dat", "bàn đã đặt", "ban da dat",
+                            "đơn đã đặt", "don da dat", "đơn hôm qua", "bàn hôm qua", "booking hôm qua",
+                            "for my booking", "to my booking", "on my booking",
+                            "for my reservation", "to my reservation", "on my reservation",
+                        ])
+                        or re.search(r'\b(?:cho|vào|vao)\s+(?:bàn|ban|đơn|don|booking)\b', msg)
+                    )
+                )
+                target_booking_code = explicit_code or merged_slots.get("last_booking_code")
+                if req_code and has_apply_booking_ctx:
+                    if target_booking_code:
+                        return {
+                            "name": "redeem_voucher",
+                            "arguments": {
+                                "voucher_code": req_code,
+                                "booking_code": target_booking_code,
+                                "phone": phone,
+                            }
                         }
-                    }
-                if session_id and update_state:
-                    self._session_slots.setdefault(session_id, {})["voucher_needs_booking_code"] = req_code
-                return None
-            return {
-                "name": "get_voucher",
-                "arguments": {"phone": phone}
-            }
+                    if session_id and update_state:
+                        self._session_slots.setdefault(session_id, {})["voucher_needs_booking_code"] = req_code
+                    return None
+                return {
+                    "name": "get_voucher",
+                    "arguments": {"phone": phone}
+                }
 
         # Nhóm 5 & 6 & 8: Thực đơn, Món ăn, Dị ứng, Ngân sách (kèm hỗ trợ câu hỏi nối tiếp "còn món nào tương tự?")
         menu_phrase_keywords = [
@@ -1360,6 +1382,7 @@ class ChatEngine:
                 "budget_min": budget_min,
                 "strict_over": strict_over,
                 "include_ingredient": include_ingredient,
+                "voucher_hidden_notice": bool(has_voucher_keyword and not VOUCHER_ENABLED),
             }
 
         # AY4: Đổi ngày sang khoảng mơ hồ ("tuần sau", "cuối tuần sau", "tuần tới") khi đã có booking -> hỏi rõ ngày nào
@@ -1431,10 +1454,12 @@ class ChatEngine:
                         return None
 
             pre_tool = None
-            if has_voucher_keyword:
+            if has_voucher_keyword and VOUCHER_ENABLED:
                 v_phone_match = re.search(r'0\d{8,10}', msg)
                 v_phone = v_phone_match.group(0) if v_phone_match else merged_slots.get("phone")
                 pre_tool = {"name": "get_voucher", "arguments": {"phone": v_phone}}
+            elif has_voucher_keyword and not VOUCHER_ENABLED:
+                extra_policy_topics.append("voucher_hidden")
 
             # Nếu khách muốn đổi giờ/ngày/bàn/số lượng khách/tên/SĐT của booking vừa đặt trong phiên -> hủy đơn cũ trước rồi tạo đơn mới
             is_reschedule = self._is_reschedule_booking_intent(msg) or is_party_delta or is_time_shift or is_cancel_and_rebook
@@ -2032,7 +2057,7 @@ class ChatEngine:
 
                         # Nếu khách đã yêu cầu dùng voucher hợp lệ trước khi tạo booking -> tự gọi redeem_voucher ngay
                         pending_voucher = slot_entry.pop("pending_voucher_code", None)
-                        if pending_voucher and booking.get("booking_code"):
+                        if VOUCHER_ENABLED and pending_voucher and booking.get("booking_code"):
                             redeem_args = {
                                 "voucher_code": pending_voucher,
                                 "booking_code": booking.get("booking_code"),
@@ -2041,12 +2066,18 @@ class ChatEngine:
                             redeem_res = self.tool_executor.execute("redeem_voucher", redeem_args)
                             executed_tools.append({"tool": "redeem_voucher", "args": redeem_args, "result": redeem_res})
 
-                        live_reply = self._generate_live_reply(
-                            full_system, user_message, executed_tools, history=history, session_slots=session_slots
+                        booking_topics = tool_call.get("extra_policy_topics") or []
+                        is_en_book_reply = self._is_english_message(user_message.lower())
+                        live_reply = (
+                            None
+                            if ("voucher_hidden" in booking_topics and not VOUCHER_ENABLED)
+                            else self._generate_live_reply(
+                                full_system, user_message, executed_tools, history=history, session_slots=session_slots
+                            )
                         )
                         if live_reply:
                             final_text = live_reply
-                        elif self._is_english_message(user_message.lower()):
+                        elif is_en_book_reply:
                             final_text = (
                                 f"Pho Co Restaurant has confirmed your reservation at table {booking.get('table_id')} "
                                 f"for {booking.get('party_size')} guests at {booking.get('time')} on {booking.get('date')}! "
@@ -2058,8 +2089,8 @@ class ChatEngine:
                                 f"cho {booking.get('party_size')} người vào lúc {booking.get('time')} ngày {booking.get('date')}! "
                                 f"Mã đặt bàn của bạn là {booking.get('booking_code')}."
                             )
-                        booking_topics = tool_call.get("extra_policy_topics") or []
-                        is_en_book_reply = self._is_english_message(user_message.lower())
+                        if "voucher_hidden" in booking_topics and not VOUCHER_ENABLED:
+                            final_text += "\n\n" + (VOUCHER_HIDDEN_REPLY_EN if is_en_book_reply else VOUCHER_HIDDEN_REPLY_VI)
                         if "bicycle_parking" in booking_topics and "0979880454" not in final_text:
                             if is_en_book_reply:
                                 final_text += "\n\nBicycle parking: Sorry, our system currently does not have specific information about bicycle parking. Please contact our hotline at **0979880454** for confirmation!"
@@ -2710,8 +2741,12 @@ class ChatEngine:
 
                         for d in dishes:
                             yield {"event": "dish_card", "data": json.dumps(d, ensure_ascii=False)}
-                        live_reply = self._generate_live_reply(
-                            full_system, user_message, executed_tools, history=history, session_slots=session_slots
+                        live_reply = (
+                            None
+                            if (tool_call.get("voucher_hidden_notice") and not VOUCHER_ENABLED)
+                            else self._generate_live_reply(
+                                full_system, user_message, executed_tools, history=history, session_slots=session_slots
+                            )
                         )
                         if live_reply:
                             final_text = live_reply
@@ -2758,6 +2793,10 @@ class ChatEngine:
                             )
                             if not has_spicy_info and "chưa có thông tin" not in final_text.lower() and "chưa có dữ liệu" not in final_text.lower():
                                 final_text += "\n\nVề độ cay: Hiện tại hệ thống **chưa có thông tin về độ cay** của món này ạ. Bạn vui lòng hỏi nhân viên khi đến quán để điều chỉnh vị cay phù hợp nhé!"
+                        if tool_call.get("voucher_hidden_notice") and not VOUCHER_ENABLED:
+                            final_text += "\n\n" + (
+                                VOUCHER_HIDDEN_REPLY_EN if self._is_english_message(msg_l) else VOUCHER_HIDDEN_REPLY_VI
+                            )
                         yield {"event": "text", "data": final_text}
                         break
                     elif tool_name == "redeem_voucher":
@@ -2928,6 +2967,12 @@ class ChatEngine:
                                 "Dạ trong phiên trò chuyện này chưa có mã đặt bàn nào được tạo ạ. "
                                 "Nếu bạn đã đặt trước đó, vui lòng cung cấp **mã đặt bàn** hoặc liên hệ hotline **0979880454** để được hỗ trợ kiểm tra nhé?"
                             )
+                    elif session_slots.pop("voucher_hidden_notice", False):
+                        final_text = (
+                            VOUCHER_HIDDEN_REPLY_EN
+                            if self._is_english_message(msg_lower)
+                            else VOUCHER_HIDDEN_REPLY_VI
+                        )
                     elif session_slots.get("voucher_needs_booking_code"):
                         v_code = session_slots.pop("voucher_needs_booking_code")
                         final_text = (

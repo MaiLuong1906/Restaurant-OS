@@ -12,7 +12,11 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import psycopg
 from config import get_settings
-from services.chat_engine import ChatEngine
+from services.chat_engine import ChatEngine, VOUCHER_ENABLED
+
+# Voucher golden cases tạm skip khi VOUCHER_ENABLED = False (09/12/2026) — không xóa để bật lại nguyên vẹn
+VOUCHER_GOLDEN_CASE_IDS = {16, 17, 18, 34, 47, 48, 66, 67, 79, 90, 133, 137, 185, 189, 196}
+VOUCHER_SKIP_REASON = "voucher hidden 09/12, re-enable with VOUCHER_ENABLED"
 from tools.executor import ToolExecutor
 
 chat_engine = ChatEngine(force_mock_llm=True)
@@ -3526,6 +3530,8 @@ def cleanup_test_reservations():
 
 @pytest.mark.parametrize("case", GOLDEN_QUESTIONS)
 def test_golden_eval_mock(case):
+    if not VOUCHER_ENABLED and case["id"] in VOUCHER_GOLDEN_CASE_IDS:
+        pytest.skip(VOUCHER_SKIP_REASON)
     session_id = str(uuid.uuid4())
     turns = case.get("turns") or [case["query"]]
     events = []
@@ -3553,8 +3559,13 @@ def run_live_evaluation(live: bool = True) -> int:
     engine = ChatEngine(force_mock_llm=not live)
     is_real_backend = (settings.backend_mode == "real")
     mode_label = "LIVE" if live else "MOCK"
-    total_cases = len(GOLDEN_QUESTIONS)
-    print(f"=== KHỞI ĐỘNG EVAL {mode_label} {total_cases} CÂU (BACKEND_MODE={settings.backend_mode}) ===")
+    active_questions = [
+        c for c in GOLDEN_QUESTIONS
+        if VOUCHER_ENABLED or c["id"] not in VOUCHER_GOLDEN_CASE_IDS
+    ]
+    skipped_voucher_cases = len(GOLDEN_QUESTIONS) - len(active_questions)
+    total_cases = len(active_questions)
+    print(f"=== KHỞI ĐỘNG EVAL {mode_label} {total_cases} CÂU (skipped {skipped_voucher_cases} voucher cases, BACKEND_MODE={settings.backend_mode}) ===")
 
     results = []
     cleanup_failures = []
@@ -3568,7 +3579,7 @@ def run_live_evaluation(live: bool = True) -> int:
     valid_vouchers = {"PHOCO10", "WELCOME15"}
     mock_valid_tables = {"TB-01", "TB-02", "TB-03"}
 
-    for case in GOLDEN_QUESTIONS:
+    for case in active_questions:
         session_id = str(uuid.uuid4())
         expect_clarify = case.get("expect_clarify", False)
         raw_turns = list(case["turns"]) if case.get("turns") else [case["query"]]
