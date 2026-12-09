@@ -1858,3 +1858,41 @@ def test_outdoor_seating_unknown_after_booking_vn_and_en():
     ))
     txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
     assert "outdoor seating" in txt2 and "0979880454" in txt2
+
+
+def test_garden_seating_unknown_after_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có sân vườn không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "ngoài trời" in txt and "0979880454" in txt
+
+
+def test_hanh_tay_onion_unknown_after_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có hành tây không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "hành" in txt and "0979880454" in txt
+
+
+def test_window_table_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có bàn gần cửa sổ không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "cửa sổ" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, do you have window tables",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "window tables" in txt2 and "0979880454" in txt2
