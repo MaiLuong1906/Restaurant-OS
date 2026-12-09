@@ -1031,7 +1031,13 @@ class ChatEngine:
             extra_policy_topics.append("herbs_info")
         if any(kw in msg for kw in ["rau mùi", "rau mui", "ngò rí", "ngo ri", "có ngò không", "co ngo khong", "cilantro", "coriander"]):
             extra_policy_topics.append("cilantro_info")
-        if any(kw in msg for kw in ["có quế không", "co que khong", "chứa quế", "chua que", "quế không", "vị quế", "mùi quế", "cinnamon"]) or re.search(r'\bquế\b', msg):
+        if any(kw in msg for kw in ["húng quế", "hung que", "rau húng", "rau hung", "thai basil", "sweet basil"]) or re.search(r'\bbasil\b', msg):
+            extra_policy_topics.append("basil_info")
+        if any(kw in msg for kw in ["tía tô", "tia to", "lá tía tô", "la tia to", "perilla", "shiso"]):
+            extra_policy_topics.append("perilla_info")
+        if ("húng quế" not in msg and "hung que" not in msg) and (
+            any(kw in msg for kw in ["có quế không", "co que khong", "chứa quế", "chua que", "quế không", "vị quế", "mùi quế", "cinnamon"]) or re.search(r'\bquế\b', msg)
+        ):
             extra_policy_topics.append("cinnamon_info")
         if any(kw in msg for kw in ["có hồi không", "co hoi khong", "chứa hồi", "chua hoi", "hoa hồi", "hoa hoi", "đại hồi", "dai hoi", "mùi hồi", "vị hồi", "star anise", "anise"]):
             extra_policy_topics.append("star_anise_info")
@@ -2163,6 +2169,16 @@ class ChatEngine:
                                 final_text += "\n\nCilantro/Coriander info: Sorry, our menu description currently does not specify whether this dish contains cilantro. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần rau mùi: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có rau mùi hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "basil_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nBasil info: Sorry, our menu description currently does not specify whether this dish contains basil. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần húng quế: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có húng quế hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "perilla_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nPerilla info: Sorry, our menu description currently does not specify whether this dish contains perilla. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần tía tô: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có tía tô hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
                         if "cinnamon_info" in booking_topics and "0979880454" not in final_text:
                             if is_en_book_reply:
                                 final_text += "\n\nCinnamon info: Sorry, our menu description currently does not specify whether this dish contains cinnamon. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
