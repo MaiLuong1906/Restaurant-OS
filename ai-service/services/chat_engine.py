@@ -1039,6 +1039,12 @@ class ChatEngine:
             extra_policy_topics.append("bean_sprouts_info")
         if any(kw in msg for kw in ["có chanh không", "co chanh khong", "chứa chanh", "chua chanh", "chanh không", "vị chanh", "nước chanh", "miếng chanh"]) or re.search(r'\b(?:chanh|limes?|lemons?)\b', msg):
             extra_policy_topics.append("lime_info")
+        if any(kw in msg for kw in ["nước mắm", "nuoc mam", "fish sauce"]):
+            extra_policy_topics.append("fish_sauce_info")
+        if any(kw in msg for kw in ["rau sống", "rau song"]):
+            extra_policy_topics.append("fresh_greens_info")
+        if any(kw in msg for kw in ["dưa góp", "dua gop", "đồ chua", "do chua", "pickled vegetables", "pickled veggies", "pickled veg", "pickles"]):
+            extra_policy_topics.append("pickled_veg_info")
         msg_no_basil = msg.replace("húng quế", "").replace("hung que", "")
         if any(kw in msg_no_basil for kw in ["có quế không", "co que khong", "chứa quế", "chua que", "quế không", "vị quế", "mùi quế", "cinnamon"]) or re.search(r'\bquế\b', msg_no_basil):
             extra_policy_topics.append("cinnamon_info")
@@ -2172,26 +2178,47 @@ class ChatEngine:
                                 final_text += "\n\nCilantro/Coriander info: Sorry, our menu description currently does not specify whether this dish contains cilantro. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần rau mùi: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có rau mùi hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
-                        if "basil_info" in booking_topics and "0979880454" not in final_text:
+                        if "basil_info" in booking_topics and "húng quế" not in final_text.lower() and "basil info" not in final_text.lower():
                             if is_en_book_reply:
                                 final_text += "\n\nBasil info: Sorry, our menu description currently does not specify whether this dish contains basil. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần húng quế: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có húng quế hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
-                        if "perilla_info" in booking_topics and "0979880454" not in final_text:
+                        if "perilla_info" in booking_topics and "tía tô" not in final_text.lower() and "perilla info" not in final_text.lower():
                             if is_en_book_reply:
                                 final_text += "\n\nPerilla info: Sorry, our menu description currently does not specify whether this dish contains perilla. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần tía tô: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có tía tô hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
-                        if "bean_sprouts_info" in booking_topics and "0979880454" not in final_text:
+                        if "bean_sprouts_info" in booking_topics and "giá đỗ" not in final_text.lower() and "bean sprouts info" not in final_text.lower():
                             if is_en_book_reply:
                                 final_text += "\n\nBean sprouts info: Sorry, our menu description currently does not specify whether this dish contains bean sprouts. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần giá đỗ: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có giá đỗ hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
-                        if "lime_info" in booking_topics and "0979880454" not in final_text:
+                        if "lime_info" in booking_topics and "thành phần chanh" not in final_text.lower() and "lime/lemon info" not in final_text.lower():
                             if is_en_book_reply:
                                 final_text += "\n\nLime/Lemon info: Sorry, our menu description currently does not specify whether this dish contains lime or lemon. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần chanh: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có chanh hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "fish_sauce_info" in booking_topics and "nước mắm" not in final_text.lower() and "fish sauce info" not in final_text.lower():
+                            if is_en_book_reply:
+                                final_text += "\n\nFish sauce info: Sorry, our menu description currently does not specify whether this dish contains fish sauce. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần nước mắm: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có nước mắm hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "fresh_greens_info" in booking_topics and "rau sống" not in final_text.lower():
+                            if "bún chả" in user_message.lower() or "bun cha" in user_message.lower():
+                                if is_en_book_reply:
+                                    final_text += "\n\nFresh greens info: According to our menu description, **Bún Chả Hà Nội** includes **rau sống** (fresh greens/herbs)."
+                                else:
+                                    final_text += "\n\nVề rau sống: Theo mô tả thực đơn của quán, món **Bún Chả Hà Nội** có kèm **rau sống** ạ (\"Chả nướng than hoa, bún tươi, rau sống và nước chấm truyền thống\")."
+                            else:
+                                if is_en_book_reply:
+                                    final_text += "\n\nFresh greens info: Sorry, our menu description currently does not specify whether this dish includes fresh greens. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                else:
+                                    final_text += "\n\nVề rau sống: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có rau sống hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "pickled_veg_info" in booking_topics and "dưa góp" not in final_text.lower() and "pickled vegetables info" not in final_text.lower():
+                            if is_en_book_reply:
+                                final_text += "\n\nPickled vegetables info: Sorry, our menu description currently does not specify whether this dish includes pickled vegetables. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề dưa góp: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có dưa góp hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
                         if "cinnamon_info" in booking_topics and "thành phần quế" not in final_text.lower() and "cinnamon info" not in final_text.lower():
                             if is_en_book_reply:
                                 final_text += "\n\nCinnamon info: Sorry, our menu description currently does not specify whether this dish contains cinnamon. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
