@@ -1023,6 +1023,10 @@ class ChatEngine:
             extra_policy_topics.append("herbs_info")
         if any(kw in msg for kw in ["có đá không", "co da khong", "have ice", "has ice", "with ice", "without ice", "no ice", "less ice", "served iced", "is it iced"]) or re.search(r'\bice\b', msg):
             extra_policy_topics.append("ice_info")
+        if any(kw in msg for kw in ["có ớt không", "co ot khong", "ớt không", "chứa ớt", "chua ot", "have chili", "has chili", "contain chili", "contains chili", "with chili", "without chili"]) or re.search(r'\bchill?i(?:es)?\b', msg):
+            extra_policy_topics.append("chili_info")
+        if any(kw in msg for kw in ["bàn ngoài trời", "ban ngoai troi", "ngồi ngoài trời", "ngoi ngoai troi", "chỗ ngồi ngoài trời", "cho ngoi ngoai troi", "ngoài trời", "ngoai troi", "outdoor seating", "outdoor table", "outdoor tables", "patio", "terrace"]):
+            extra_policy_topics.append("outdoor_seating")
         if any(kw in msg for kw in ["thú cưng", "thu cung", "mang chó", "mang cho", "mang mèo", "mang meo", "bring pets", "bring my pet", "bring a pet", "bring my dog", "bring a dog", "bring dog", "bring my cat", "bring a cat", "bring cat", "pets allowed", "pet friendly", "dogs allowed"]):
             extra_policy_topics.append("pet_policy")
 
@@ -2129,6 +2133,16 @@ class ChatEngine:
                                 final_text += "\n\nIce info: Sorry, our menu description currently does not specify whether this drink is served with ice. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề đá trong đồ uống: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có đá hay không ạ. Bạn vui lòng dặn nhân viên hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "chili_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nChili info: Sorry, our menu description currently does not specify whether this dish contains chili. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần ớt: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có ớt hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "outdoor_seating" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nOutdoor seating: Sorry, our system currently does not have specific information about outdoor seating. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề bàn ngoài trời: Dạ hiện tại hệ thống chưa có thông tin cụ thể về khu vực bàn ngoài trời tại Nhà hàng Phố Cổ ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận giúp nhé!"
                         hyp_p = tool_call.get("hypothetical_party_size")
                         if hyp_p and "large_group" not in booking_topics:
                             max_cap = self._get_max_single_table_capacity()
