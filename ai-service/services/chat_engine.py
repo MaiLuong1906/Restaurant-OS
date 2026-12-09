@@ -963,7 +963,7 @@ class ChatEngine:
             "what time do you close", "what time do you open", "closing time", "opening hours", "open until",
         ]):
             extra_policy_topics.append("opening_hours")
-        if any(kw in msg for kw in ["địa chỉ", "dia chi", "ở đâu", "o dau", "where are you", "your address"]):
+        if any(kw in msg for kw in ["địa chỉ", "dia chi", "ở đâu", "o dau", "where are you", "your address", "the address"]) or re.search(r'\baddress\b', msg):
             extra_policy_topics.append("address")
         if "wifi" in msg or "wi-fi" in msg:
             extra_policy_topics.append("wifi")
@@ -991,7 +991,7 @@ class ChatEngine:
             extra_policy_topics.append("sugar_info")
         if any(kw in msg for kw in ["gluten-free", "gluten free", "gluten", "chứa gluten", "chua gluten"]):
             extra_policy_topics.append("gluten_info")
-        if any(kw in msg for kw in ["có ngọt không", "co ngot khong", "ngọt không", "ngot khong", "is it sweet", "how sweet"]):
+        if any(kw in msg for kw in ["có ngọt không", "co ngot khong", "ngọt không", "ngot khong", "is it sweet", "how sweet"]) or re.search(r'\bsweet\b', msg):
             extra_policy_topics.append("sweetness_info")
         if any(kw in msg for kw in [
             "có chứa đậu phộng", "co chua dau phong", "chứa đậu phộng", "chua dau phong",
@@ -1001,6 +1001,8 @@ class ChatEngine:
             extra_policy_topics.append("peanut_info")
         if any(kw in msg for kw in ["làm từ thịt gì", "lam tu thit gi", "thịt gì", "thit gi", "what meat", "what kind of meat"]):
             extra_policy_topics.append("ingredient_info")
+        if any(kw in msg for kw in ["có hành không", "co hanh khong", "chứa hành", "chua hanh", "hành lá", "hanh la", "contain onions", "contains onions", "have onions", "has onions", "without onions", "with onions"]) or re.search(r'\bonions?\b', msg):
+            extra_policy_topics.append("onion_info")
         if any(kw in msg for kw in ["thú cưng", "thu cung", "mang chó", "mang cho", "mang mèo", "mang meo", "bring pets", "bring my pet", "bring a pet", "bring my dog", "bring a dog", "bring dog", "bring my cat", "bring a cat", "bring cat", "pets allowed", "pet friendly", "dogs allowed"]):
             extra_policy_topics.append("pet_policy")
 
@@ -2056,15 +2058,26 @@ class ChatEngine:
                                 else:
                                     final_text += "\n\nVề độ ngọt: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có thông tin chi tiết về độ ngọt của món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn thêm nhé!"
                         if "peanut_info" in booking_topics and "0979880454" not in final_text:
-                            if is_en_book_reply:
-                                final_text += "\n\nAllergen/Peanut info: Sorry, our menu data currently does not include peanut allergen certification for this dish. Please contact our hotline at **0979880454** for confirmation!"
+                            if "nem lụi" in user_message.lower() or "nem lui" in user_message.lower():
+                                if is_en_book_reply:
+                                    final_text += "\n\nAllergen/Peanut info: According to our menu description, **Nem Lụi Nướng Sả** is served with **peanut dipping sauce** (tương chấm đậu phộng) — please let our staff know or contact our hotline at **0979880454** if you have a peanut allergy!"
+                                else:
+                                    final_text += "\n\nVề dị ứng/đậu phộng: Theo mô tả thực đơn, **Nem Lụi Nướng Sả** có kèm **tương chấm đậu phộng** — nếu bạn bị dị ứng đậu phộng, vui lòng báo nhân viên hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
                             else:
-                                final_text += "\n\nVề dị ứng/đậu phộng: Dạ hiện tại hệ thống chưa có thông tin xác nhận về thành phần đậu phộng cho món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên kiểm tra kỹ giúp nhé!"
+                                if is_en_book_reply:
+                                    final_text += "\n\nAllergen/Peanut info: Sorry, our menu data currently does not include peanut allergen certification for this dish. Please contact our hotline at **0979880454** for confirmation!"
+                                else:
+                                    final_text += "\n\nVề dị ứng/đậu phộng: Dạ hiện tại hệ thống chưa có thông tin xác nhận về thành phần đậu phộng cho món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên kiểm tra kỹ giúp nhé!"
                         if "ingredient_info" in booking_topics and "0979880454" not in final_text:
                             if is_en_book_reply:
                                 final_text += "\n\nIngredients: Sorry, our menu description currently does not specify the exact meat/ingredient details for this dish. Please contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề nguyên liệu/loại thịt: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ loại thịt cụ thể của món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn chi tiết nhé!"
+                        if "onion_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nOnion info: Sorry, our menu description currently does not specify whether this dish contains onions. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần hành: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có hành hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
                         hyp_p = tool_call.get("hypothetical_party_size")
                         if hyp_p and "large_group" not in booking_topics:
                             max_cap = self._get_max_single_table_capacity()
