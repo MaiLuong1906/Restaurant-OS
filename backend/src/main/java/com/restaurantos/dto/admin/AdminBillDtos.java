@@ -58,7 +58,11 @@ public final class AdminBillDtos {
             Integer unpaidCount,
             Integer voidOrRefundCount,
             Long avgBillValue,
-            List<AdminBillResponse> bills
+            List<AdminBillResponse> bills,
+            Integer page,
+            Integer size,
+            Long totalElements,
+            Integer totalPages
     ) {}
 
     public record VoidOrRefundBillRequest(

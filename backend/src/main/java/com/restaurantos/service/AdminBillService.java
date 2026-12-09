@@ -80,6 +80,22 @@ public class AdminBillService {
             Instant from,
             Instant to
     ) {
+        return listBills(status, method, search, from, to, 0, 20);
+    }
+
+    @Transactional(readOnly = true)
+    public AdminBillDtos.AdminBillsSummaryResponse listBills(
+            String status,
+            String method,
+            String search,
+            Instant from,
+            Instant to,
+            int page,
+            int size
+    ) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(Math.max(1, size), 100);
+
         List<BillEntity> rawBills;
         if (from != null && to != null) {
             rawBills = billRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(from, to);
@@ -91,7 +107,8 @@ public class AdminBillService {
         }
 
         if (rawBills.isEmpty()) {
-            return new AdminBillDtos.AdminBillsSummaryResponse(0L, 0L, 0, 0, 0, 0L, List.of());
+            return new AdminBillDtos.AdminBillsSummaryResponse(
+                    0L, 0L, 0, 0, 0, 0L, List.of(), safePage, safeSize, 0L, 0);
         }
 
         List<AdminBillDtos.AdminBillResponse> mapped = mapBills(rawBills);
@@ -128,6 +145,12 @@ public class AdminBillService {
                 .count();
         long avgBillValue = paidCount > 0 ? Math.round((double) totalRevenue / paidCount) : 0L;
 
+        long totalElements = filtered.size();
+        int totalPages = totalElements == 0 ? 0 : (int) Math.ceil((double) totalElements / safeSize);
+        int fromIdx = (int) Math.min((long) safePage * safeSize, totalElements);
+        int toIdx = (int) Math.min((long) fromIdx + safeSize, totalElements);
+        List<AdminBillDtos.AdminBillResponse> pageBills = filtered.subList(fromIdx, toIdx);
+
         return new AdminBillDtos.AdminBillsSummaryResponse(
                 totalRevenue,
                 totalRefundedOrVoided,
@@ -135,7 +158,11 @@ public class AdminBillService {
                 unpaidCount,
                 voidCount,
                 avgBillValue,
-                filtered
+                pageBills,
+                safePage,
+                safeSize,
+                totalElements,
+                totalPages
         );
     }
 

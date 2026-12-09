@@ -89,6 +89,10 @@ export interface AdminBillsSummaryDto {
   voidOrRefundCount: number;
   avgBillValue: number;
   bills: AdminBillDto[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
 }
 
 // ─── Admin Dashboard KPI & KDS SLA Monitor (UC_MGR_03) ──────────────────────
@@ -238,11 +242,15 @@ export const adminOpsService = {
     status?: string;
     method?: string;
     search?: string;
+    page?: number;
+    size?: number;
   }): Promise<AdminBillsSummaryDto> {
     const query = new URLSearchParams();
     if (params?.status && params.status !== 'ALL') query.set('status', params.status);
     if (params?.method && params.method !== 'ALL') query.set('method', params.method);
     if (params?.search?.trim()) query.set('search', params.search.trim());
+    if (typeof params?.page === 'number') query.set('page', String(params.page));
+    if (typeof params?.size === 'number') query.set('size', String(params.size));
     const qs = query.toString();
     return fetchApi<AdminBillsSummaryDto>(`/admin/bills${qs ? `?${qs}` : ''}`);
   },

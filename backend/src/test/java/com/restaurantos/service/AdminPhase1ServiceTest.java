@@ -561,4 +561,47 @@ class AdminPhase1ServiceTest {
                 managerId
         )).isInstanceOf(ResponseStatusException.class);
     }
+
+    @Test
+    void listBills_paginatesWhilePreservingFullSummaryTotals() {
+        List<BillEntity> fiveBills = List.of(
+                BillEntity.builder().id(UUID.randomUUID()).orderId(UUID.randomUUID()).billCode("BILL-05")
+                        .subtotal(100_000L).finalAmount(100_000L).status("PAID").createdAt(Instant.now()).build(),
+                BillEntity.builder().id(UUID.randomUUID()).orderId(UUID.randomUUID()).billCode("BILL-04")
+                        .subtotal(200_000L).finalAmount(200_000L).status("PAID").createdAt(Instant.now()).build(),
+                BillEntity.builder().id(UUID.randomUUID()).orderId(UUID.randomUUID()).billCode("BILL-03")
+                        .subtotal(300_000L).finalAmount(300_000L).status("PAID").createdAt(Instant.now()).build(),
+                BillEntity.builder().id(UUID.randomUUID()).orderId(UUID.randomUUID()).billCode("BILL-02")
+                        .subtotal(150_000L).finalAmount(150_000L).status("UNPAID").createdAt(Instant.now()).build(),
+                BillEntity.builder().id(UUID.randomUUID()).orderId(UUID.randomUUID()).billCode("BILL-01")
+                        .subtotal(50_000L).finalAmount(50_000L).status("CANCELLED").createdAt(Instant.now()).build()
+        );
+
+        when(billRepository.findAllByOrderByCreatedAtDesc()).thenReturn(fiveBills);
+        when(orderRepository.findAllById(any())).thenReturn(List.of());
+        when(orderItemRepository.findByOrderIdInOrderByCreatedAtAsc(any())).thenReturn(List.of());
+        when(paymentRepository.findByBillIdIn(any())).thenReturn(List.of());
+
+        AdminBillService service = newAdminBillService();
+        AdminBillDtos.AdminBillsSummaryResponse page1 = service.listBills("ALL", "ALL", null, null, null, 1, 2);
+
+        assertThat(page1.page()).isEqualTo(1);
+        assertThat(page1.size()).isEqualTo(2);
+        assertThat(page1.totalElements()).isEqualTo(5L);
+        assertThat(page1.totalPages()).isEqualTo(3);
+        assertThat(page1.bills()).extracting(AdminBillDtos.AdminBillResponse::billCode)
+                .containsExactly("BILL-03", "BILL-02");
+        // Tổng KPI vẫn tính trên toàn bộ 5 hóa đơn khớp bộ lọc
+        assertThat(page1.totalRevenue()).isEqualTo(600_000L);
+        assertThat(page1.paidCount()).isEqualTo(3);
+        assertThat(page1.unpaidCount()).isEqualTo(1);
+        assertThat(page1.voidOrRefundCount()).isEqualTo(1);
+
+        // Trang cuối chỉ còn 1 phần tử; trang vượt biên trả rỗng an toàn
+        AdminBillDtos.AdminBillsSummaryResponse page2 = service.listBills("ALL", "ALL", null, null, null, 2, 2);
+        assertThat(page2.bills()).extracting(AdminBillDtos.AdminBillResponse::billCode).containsExactly("BILL-01");
+        AdminBillDtos.AdminBillsSummaryResponse outOfRange = service.listBills("ALL", "ALL", null, null, null, 9, 2);
+        assertThat(outOfRange.bills()).isEmpty();
+        assertThat(outOfRange.totalElements()).isEqualTo(5L);
+    }
 }

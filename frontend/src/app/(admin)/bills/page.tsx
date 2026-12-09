@@ -10,6 +10,8 @@ import {
   RefreshCw,
   Receipt,
   Printer,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { formatVND, generateIdempotencyKey } from '@/lib/utils';
 import { createStaffStompClient } from '@/lib/stomp';
@@ -37,6 +39,8 @@ export default function AdminBillsPage() {
   const [searchQuery, setSearchQuery] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState<string>('ALL');
   const [methodFilter, setMethodFilter] = React.useState<string>('ALL');
+  const [page, setPage] = React.useState(0);
+  const [pageSize, setPageSize] = React.useState(20);
   const { toastMsg, showToast } = useAdminToast(3500);
 
   // Modals
@@ -62,6 +66,8 @@ export default function AdminBillsPage() {
         status: statusFilter,
         method: methodFilter,
         search: searchQuery,
+        page,
+        size: pageSize,
       });
       setSummary(data);
     } catch (err) {
@@ -69,7 +75,7 @@ export default function AdminBillsPage() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, methodFilter, searchQuery]);
+  }, [statusFilter, methodFilter, searchQuery, page, pageSize]);
 
   React.useEffect(() => {
     const timer = setTimeout(() => void loadBills(), 150);
@@ -163,6 +169,12 @@ export default function AdminBillsPage() {
   };
 
   const bills = summary?.bills ?? [];
+  const totalElements = summary?.totalElements ?? bills.length;
+  const totalPages = summary?.totalPages ?? (bills.length > 0 ? 1 : 0);
+  const currentPage = summary?.page ?? page;
+  const currentSize = summary?.size ?? pageSize;
+  const rangeStart = totalElements === 0 ? 0 : currentPage * currentSize + 1;
+  const rangeEnd = Math.min((currentPage + 1) * currentSize, totalElements);
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
@@ -219,7 +231,10 @@ export default function AdminBillsPage() {
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(0);
+              }}
               placeholder="Tìm mã hóa đơn, mã đơn, bàn, thu ngân..."
               className="w-full pl-9 pr-3 py-2 text-xs bg-ops-bg border border-ops-border rounded-lg focus:outline-none focus:border-ops-brand"
             />
@@ -227,7 +242,10 @@ export default function AdminBillsPage() {
           <div className="flex flex-wrap gap-2">
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPage(0);
+              }}
               className="px-3 py-2 text-xs bg-ops-bg border border-ops-border rounded-lg"
             >
               <option value="ALL">Tất cả trạng thái</option>
@@ -238,7 +256,10 @@ export default function AdminBillsPage() {
             </select>
             <select
               value={methodFilter}
-              onChange={(e) => setMethodFilter(e.target.value)}
+              onChange={(e) => {
+                setMethodFilter(e.target.value);
+                setPage(0);
+              }}
               className="px-3 py-2 text-xs bg-ops-bg border border-ops-border rounded-lg"
             >
               <option value="ALL">Tất cả PTTT</option>
@@ -338,6 +359,53 @@ export default function AdminBillsPage() {
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Pagination */}
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-ops-border text-xs text-ops-muted">
+          <div className="flex items-center gap-3">
+            <span>
+              {totalElements === 0
+                ? 'Không có hóa đơn'
+                : `Hiển thị ${rangeStart}–${rangeEnd} / ${totalElements} hóa đơn`}
+            </span>
+            <select
+              aria-label="Số hóa đơn mỗi trang"
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setPage(0);
+              }}
+              className="px-2 py-1 text-xs bg-ops-bg border border-ops-border rounded-lg text-ops-ink"
+            >
+              <option value={10}>10 / trang</option>
+              <option value={20}>20 / trang</option>
+              <option value={50}>50 / trang</option>
+            </select>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={loading || page <= 0}
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-ops-border rounded-lg font-semibold text-ops-ink hover:bg-ops-bg disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              Trước
+            </button>
+            <span className="font-mono font-semibold text-ops-ink px-2">
+              Trang {totalPages === 0 ? 0 : page + 1} / {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={loading || totalPages === 0 || page + 1 >= totalPages}
+              onClick={() => setPage((p) => p + 1)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-ops-border rounded-lg font-semibold text-ops-ink hover:bg-ops-bg disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              Sau
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 

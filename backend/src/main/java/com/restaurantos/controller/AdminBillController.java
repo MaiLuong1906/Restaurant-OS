@@ -34,16 +34,18 @@ public class AdminBillController {
 
     @GetMapping
     @PreAuthorize("hasAnyAuthority('POS:BILL:VIEW', 'POS:BILL_REFUND_VOID:APPROVE')")
-    @Operation(summary = "Danh sách hóa đơn và thống kê tổng hợp theo bộ lọc")
+    @Operation(summary = "Danh sách hóa đơn phân trang và thống kê tổng hợp theo bộ lọc")
     public ResponseEntity<ApiResponse<AdminBillDtos.AdminBillsSummaryResponse>> listBills(
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String method,
             @RequestParam(required = false) String search,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
     ) {
         return ResponseEntity.ok(ApiResponse.success(
-                adminBillService.listBills(status, method, search, from, to),
+                adminBillService.listBills(status, method, search, from, to, page, size),
                 "Lấy danh sách hóa đơn thành công"));
     }
 
