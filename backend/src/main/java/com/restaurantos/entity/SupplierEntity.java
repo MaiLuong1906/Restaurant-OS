@@ -40,6 +40,10 @@ public class SupplierEntity {
     @Column(name = "is_active", nullable = false)
     private Boolean isActive;
 
+    @Builder.Default
+    @Column(name = "debt_offset_vnd", nullable = false)
+    private Long debtOffsetVnd = 0L;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 

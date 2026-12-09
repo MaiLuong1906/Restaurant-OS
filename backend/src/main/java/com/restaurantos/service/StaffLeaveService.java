@@ -4,13 +4,16 @@ import com.restaurantos.common.dto.CreateLeaveRequestDto;
 import com.restaurantos.common.dto.LeaveBalanceDto;
 import com.restaurantos.common.dto.LeaveRequestDto;
 import com.restaurantos.entity.LeaveRequestEntity;
+import com.restaurantos.entity.WorkShiftEntity;
 import com.restaurantos.repository.LeaveRequestRepository;
-import lombok.RequiredArgsConstructor;
+import com.restaurantos.repository.WorkShiftRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -18,12 +21,21 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
-@RequiredArgsConstructor
 public class StaffLeaveService {
 
     public static final int DEFAULT_ANNUAL_LEAVE_QUOTA = 12;
 
     private final LeaveRequestRepository leaveRequestRepository;
+    private final WorkShiftRepository workShiftRepository;
+
+    @Autowired
+    public StaffLeaveService(
+            LeaveRequestRepository leaveRequestRepository,
+            @Autowired(required = false) WorkShiftRepository workShiftRepository
+    ) {
+        this.leaveRequestRepository = leaveRequestRepository;
+        this.workShiftRepository = workShiftRepository;
+    }
 
     @Transactional(readOnly = true)
     public LeaveBalanceDto getLeaveBalance(UUID staffId) {
@@ -149,6 +161,14 @@ public class StaffLeaveService {
         return toDto(saved);
     }
 
+    @Transactional(readOnly = true)
+    public List<LeaveRequestDto> listAllLeaveRequests(String status) {
+        List<LeaveRequestEntity> entities = (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status))
+                ? leaveRequestRepository.findByStatusOrderByCreatedAtDesc(status.trim().toUpperCase())
+                : leaveRequestRepository.findAllByOrderByCreatedAtDesc();
+        return entities.stream().map(this::toDto).collect(Collectors.toList());
+    }
+
     /**
      * Phê duyệt đơn xin nghỉ phép (dành cho Quản lý / Chủ nhà hàng - UC_MGR_09).
      */
@@ -164,7 +184,24 @@ public class StaffLeaveService {
         entity.setStatus("APPROVED");
         entity.setApprovedBy(approverName != null && !approverName.isBlank() ? approverName : "Quản lý");
         entity.setUpdatedAt(OffsetDateTime.now());
-        return toDto(leaveRequestRepository.save(entity));
+        LeaveRequestEntity saved = leaveRequestRepository.save(entity);
+
+        // Đánh dấu các ca làm việc trùng kỳ nghỉ sang trạng thái ON_LEAVE để tránh tính giờ công lương & hiển thị đúng trên lịch tuần
+        if (workShiftRepository != null && entity.getStaffId() != null
+                && entity.getStartDate() != null && entity.getEndDate() != null) {
+            List<WorkShiftEntity> overlappingShifts = workShiftRepository.findByUserIdAndShiftDateBetween(
+                    entity.getStaffId(), entity.getStartDate(), entity.getEndDate());
+            if (!overlappingShifts.isEmpty()) {
+                Instant now = Instant.now();
+                for (WorkShiftEntity shift : overlappingShifts) {
+                    shift.setStatus("ON_LEAVE");
+                    shift.setUpdatedAt(now);
+                }
+                workShiftRepository.saveAll(overlappingShifts);
+            }
+        }
+
+        return toDto(saved);
     }
 
     /**
