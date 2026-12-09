@@ -2060,3 +2060,53 @@ def test_ginger_info_unknown_after_booking_vn_and_en():
     ))
     txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
     assert "ginger" in txt2 and "0979880454" in txt2
+
+
+def test_lemongrass_info_grounded_nem_lui_and_unknown_dishes():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Nem Lụi có sả không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "nướng sả" in txt1 and "chưa ghi rõ" not in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Nem Lui have lemongrass",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "lemongrass" in txt2 and "does not specify" not in txt2
+
+    engine3 = ChatEngine(force_mock_llm=True)
+    ev3 = list(engine3.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234569, bàn nào cũng được, món Phở Bò có sả không",
+    ))
+    txt3 = "\n".join(e["data"] for e in ev3 if e["event"] == "text").lower()
+    assert "sả" in txt3 and "0979880454" in txt3
+
+
+def test_secondary_table_for_8_not_overwriting_party_size_en():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, do you have a table for 8 people",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    cards = [json.loads(e["data"]) for e in ev if e["event"] == "booking_card"]
+    assert len(cards) == 1 and cards[0]["party_size"] == 2
+    assert "6 guests" in txt and "0979880454" in txt
+
+
+def test_secondary_table_8_seats_vn():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có bàn 8 chỗ không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    cards = [json.loads(e["data"]) for e in ev if e["event"] == "booking_card"]
+    assert len(cards) == 1 and cards[0]["party_size"] == 2
+    assert "6 chỗ" in txt and "0979880454" in txt

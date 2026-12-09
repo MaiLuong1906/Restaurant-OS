@@ -677,6 +677,14 @@ class ChatEngine:
                 r'(?:what\s+if\s+(?:we\s+are|there\s+are|we\s+have|it(?:\'s|\s+is)|for)?\s*|if\s+(?:we\s+are|there\s+are|we\s+have)\s+)(\d+)\s*(?:people|guests?|persons?|pax|of\s+us)\b[^,;.]*',
                 party_count_msg,
             )
+        if not hyp_party_match and re.search(r'(?:đặt\s*bàn|dat\s*ban|book\s+a\s+table|reserve\s+a\s+table)', party_count_msg):
+            hyp_party_match = re.search(
+                r'(?:do\s+you\s+have|is\s+there|are\s+there)\s+(?:a\s+|an\s+|any\s+)?tables?\s+for\s+(\d+)\s*(?:people|guests?|persons?|pax)?\b[^,;.?]*',
+                party_count_msg,
+            ) or re.search(
+                r'(?:quán\s+có|quan\s+co)\s+bàn\s+(?:cho\s+)?(\d+)\s*(?:chỗ|cho|người|nguoi|khách|khach)\s*(?:không|khong)?[^,;.?]*',
+                party_count_msg,
+            )
         if hyp_party_match:
             slots["hypothetical_party_size"] = int(hyp_party_match.group(1))
             party_count_msg = party_count_msg[:hyp_party_match.start()] + " " + party_count_msg[hyp_party_match.end():]
@@ -1041,6 +1049,8 @@ class ChatEngine:
             extra_policy_topics.append("garlic_info")
         if any(kw in msg for kw in ["gừng", "co gung khong", "chua gung", "have ginger", "has ginger", "contain ginger", "contains ginger", "with ginger", "without ginger"]) or re.search(r'\bginger\b', msg):
             extra_policy_topics.append("ginger_info")
+        if any(kw in msg for kw in ["có sả không", "co sa khong", "sả không", "chứa sả", "chua sa", "have lemongrass", "has lemongrass", "contain lemongrass", "contains lemongrass", "with lemongrass", "without lemongrass"]) or re.search(r'\blemongrass\b', msg):
+            extra_policy_topics.append("lemongrass_info")
         if any(kw in msg for kw in ["thú cưng", "thu cung", "mang chó", "mang cho", "mang mèo", "mang meo", "bring pets", "bring my pet", "bring a pet", "bring my dog", "bring a dog", "bring dog", "bring my cat", "bring a cat", "bring cat", "pets allowed", "pet friendly", "dogs allowed"]):
             extra_policy_topics.append("pet_policy")
 
@@ -2192,6 +2202,17 @@ class ChatEngine:
                                 final_text += "\n\nGinger info: Sorry, our menu description currently does not specify whether this dish contains ginger. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần gừng: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có gừng hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "lemongrass_info" in booking_topics:
+                            if "nem lụi" in user_message.lower() or "nem lui" in user_message.lower():
+                                if is_en_book_reply:
+                                    final_text += "\n\nLemongrass info: According to our menu description, **Nem Lụi Nướng Sả** is grilled with **lemongrass** (\"nướng sả\")."
+                                else:
+                                    final_text += "\n\nVề thành phần sả: Theo mô tả thực đơn, **Nem Lụi Nướng Sả** có **sả** (\"nem lụi nướng sả\") ạ."
+                            elif "0979880454" not in final_text:
+                                if is_en_book_reply:
+                                    final_text += "\n\nLemongrass info: Sorry, our menu description currently does not specify whether this dish contains lemongrass. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                else:
+                                    final_text += "\n\nVề thành phần sả: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có sả hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
                         hyp_p = tool_call.get("hypothetical_party_size")
                         if hyp_p and "large_group" not in booking_topics:
                             max_cap = self._get_max_single_table_capacity()
