@@ -1035,9 +1035,12 @@ class ChatEngine:
             extra_policy_topics.append("basil_info")
         if any(kw in msg for kw in ["tía tô", "tia to", "lá tía tô", "la tia to", "perilla", "shiso"]):
             extra_policy_topics.append("perilla_info")
-        if ("húng quế" not in msg and "hung que" not in msg) and (
-            any(kw in msg for kw in ["có quế không", "co que khong", "chứa quế", "chua que", "quế không", "vị quế", "mùi quế", "cinnamon"]) or re.search(r'\bquế\b', msg)
-        ):
+        if any(kw in msg for kw in ["giá đỗ", "gia do", "giá sống", "gia song", "bean sprouts", "bean sprout"]) or re.search(r'\bsprouts?\b', msg):
+            extra_policy_topics.append("bean_sprouts_info")
+        if any(kw in msg for kw in ["có chanh không", "co chanh khong", "chứa chanh", "chua chanh", "chanh không", "vị chanh", "nước chanh", "miếng chanh"]) or re.search(r'\b(?:chanh|limes?|lemons?)\b', msg):
+            extra_policy_topics.append("lime_info")
+        msg_no_basil = msg.replace("húng quế", "").replace("hung que", "")
+        if any(kw in msg_no_basil for kw in ["có quế không", "co que khong", "chứa quế", "chua que", "quế không", "vị quế", "mùi quế", "cinnamon"]) or re.search(r'\bquế\b', msg_no_basil):
             extra_policy_topics.append("cinnamon_info")
         if any(kw in msg for kw in ["có hồi không", "co hoi khong", "chứa hồi", "chua hoi", "hoa hồi", "hoa hoi", "đại hồi", "dai hoi", "mùi hồi", "vị hồi", "star anise", "anise"]):
             extra_policy_topics.append("star_anise_info")
@@ -1077,7 +1080,7 @@ class ChatEngine:
             return None
         if "quản lý" in msg or "quan ly" in msg or "gặp ai" in msg:
             return None
-        if "đặt tiệc" in msg or "dat tiec" in msg or "30 người" in msg or "50 người" in msg:
+        if ("đặt tiệc" in msg or "dat tiec" in msg or "30 người" in msg or "50 người" in msg) and not has_full_new_booking_in_msg:
             return None
         if "opening_hours" in extra_policy_topics and not has_full_new_booking_in_msg:
             return None
@@ -2179,7 +2182,17 @@ class ChatEngine:
                                 final_text += "\n\nPerilla info: Sorry, our menu description currently does not specify whether this dish contains perilla. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần tía tô: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có tía tô hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
-                        if "cinnamon_info" in booking_topics and "0979880454" not in final_text:
+                        if "bean_sprouts_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nBean sprouts info: Sorry, our menu description currently does not specify whether this dish contains bean sprouts. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần giá đỗ: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có giá đỗ hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "lime_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nLime/Lemon info: Sorry, our menu description currently does not specify whether this dish contains lime or lemon. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần chanh: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có chanh hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "cinnamon_info" in booking_topics and "thành phần quế" not in final_text.lower() and "cinnamon info" not in final_text.lower():
                             if is_en_book_reply:
                                 final_text += "\n\nCinnamon info: Sorry, our menu description currently does not specify whether this dish contains cinnamon. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
