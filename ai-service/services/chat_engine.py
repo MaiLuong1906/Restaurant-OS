@@ -975,6 +975,10 @@ class ChatEngine:
             extra_policy_topics.append("deposit")
         if any(kw in msg for kw in ["thanh toán thẻ", "thanh toan the", "thanh toán bằng thẻ", "quẹt thẻ", "pay by card", "credit card"]):
             extra_policy_topics.append("payment_card")
+        if any(kw in msg for kw in ["tiền mặt", "tien mat", "pay in cash", "pay by cash", "pay with cash", "accept cash", "cash payment"]):
+            extra_policy_topics.append("payment_cash")
+        if any(kw in msg for kw in ["chuyển khoản", "chuyen khoan", "bank transfer", "wire transfer", "vietqr"]):
+            extra_policy_topics.append("payment_transfer")
         if re.search(r'(?:đoàn|doan|nhóm|nhom)\s+(?:\d+\s*(?:người|nguoi|khách|khach)|đông|dong)', msg):
             extra_policy_topics.append("large_group")
         if any(kw in msg for kw in [
@@ -1004,7 +1008,12 @@ class ChatEngine:
             "peanut-free", "peanut free", "peanut sauce", "come with peanut", "comes with peanut",
         ]):
             extra_policy_topics.append("peanut_info")
-        if any(kw in msg for kw in ["chấm gì", "cham gi", "chấm với gì", "cham voi gi", "nước chấm gì", "nuoc cham gi", "dipping sauce", "what sauce"]):
+        if any(kw in msg for kw in [
+            "chấm gì", "cham gi", "chấm với gì", "cham voi gi", "chấm tương gì", "cham tuong gi",
+            "nước chấm gì", "nuoc cham gi", "có nước chấm không", "co nuoc cham khong",
+            "nước chấm không", "nuoc cham khong", "chấm nước gì", "cham nuoc gi",
+            "dipping sauce", "what sauce",
+        ]):
             extra_policy_topics.append("dipping_sauce_info")
         if any(kw in msg for kw in ["làm từ thịt gì", "lam tu thit gi", "thịt gì", "thit gi", "what meat", "what kind of meat"]):
             extra_policy_topics.append("ingredient_info")
@@ -1012,6 +1021,8 @@ class ChatEngine:
             extra_policy_topics.append("onion_info")
         if any(kw in msg for kw in ["rau thơm", "rau thom", "có rau thơm", "co rau thom", "have herbs", "has herbs", "contain herbs", "contains herbs", "with herbs", "without herbs"]) or re.search(r'\bherbs?\b', msg):
             extra_policy_topics.append("herbs_info")
+        if any(kw in msg for kw in ["có đá không", "co da khong", "have ice", "has ice", "with ice", "without ice", "no ice", "less ice", "served iced", "is it iced"]) or re.search(r'\bice\b', msg):
+            extra_policy_topics.append("ice_info")
         if any(kw in msg for kw in ["thú cưng", "thu cung", "mang chó", "mang cho", "mang mèo", "mang meo", "bring pets", "bring my pet", "bring a pet", "bring my dog", "bring a dog", "bring dog", "bring my cat", "bring a cat", "bring cat", "pets allowed", "pet friendly", "dogs allowed"]):
             extra_policy_topics.append("pet_policy")
 
@@ -2113,6 +2124,11 @@ class ChatEngine:
                                 final_text += "\n\nHerbs info: Sorry, our menu description currently does not specify whether this dish includes herbs. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề rau thơm: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có rau thơm hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "ice_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nIce info: Sorry, our menu description currently does not specify whether this drink is served with ice. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề đá trong đồ uống: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có đá hay không ạ. Bạn vui lòng dặn nhân viên hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
                         hyp_p = tool_call.get("hypothetical_party_size")
                         if hyp_p and "large_group" not in booking_topics:
                             max_cap = self._get_max_single_table_capacity()
@@ -2223,6 +2239,16 @@ class ChatEngine:
                                 final_text += "\n\nPayment methods: Sorry, our system currently does not have details about card payment. Please contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thanh toán thẻ: Dạ hiện tại hệ thống chưa có thông tin chi tiết về phương thức thanh toán thẻ tại Nhà hàng Phố Cổ ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được xác nhận nhé!"
+                        if "payment_cash" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nPayment methods: Sorry, our system currently does not have details about cash payment. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thanh toán tiền mặt: Dạ hiện tại hệ thống chưa có thông tin chi tiết về phương thức thanh toán tiền mặt tại Nhà hàng Phố Cổ ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận nhé!"
+                        if "payment_transfer" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nPayment methods: Sorry, our system currently does not have details about bank transfer payment. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thanh toán chuyển khoản: Dạ hiện tại hệ thống chưa có thông tin chi tiết về phương thức thanh toán chuyển khoản tại Nhà hàng Phố Cổ ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận giúp nhé!"
                         if "pet_policy" in booking_topics and "0979880454" not in final_text:
                             if is_en_book_reply:
                                 final_text += "\n\nPet policy: Sorry, our system currently does not have specific information about bringing pets. Please contact our hotline at **0979880454** for confirmation!"
