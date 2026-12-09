@@ -326,7 +326,7 @@ class ChatEngine:
         if re.search(r'\b(?:quan|ban|khong|nguoi|gio|dat|mon|thuc don|duoi|tren|toi|minh|cho|anh|chi|em)\b', msg):
             return False
         return bool(re.search(
-            r'\b(?:do|does|is|are|can|could|what|which|where|when|how|book|reserve|booking|reservation|table|dishes?|menu|under|below|less|over|above|between|show|private|room|pets?|wifi|wi-fi|close|closing|open|opening|hours|address|parking|outdoor|seating|my|name|phone|bring|own|cake|smoking|area|kids|children|voucher|use|change|reschedule|move)\b',
+            r'\b(?:do|does|is|are|can|could|what|which|where|when|how|any|discount|codes?|book|reserve|booking|reservation|table|dishes?|menu|under|below|less|over|above|between|show|private|room|pets?|wifi|wi-fi|close|closing|open|opening|hours|address|parking|outdoor|seating|my|name|phone|bring|own|cake|smoking|area|kids|children|voucher|use|change|reschedule|move)\b',
             msg,
         ))
 
@@ -1206,8 +1206,11 @@ class ChatEngine:
         )
         if has_voucher_keyword and not can_proceed_booking:
             if not VOUCHER_ENABLED:
-                has_dish_with_voucher = any(
-                    kw in msg for kw in ["phở", "pho", "bún chả", "bun cha", "nem lụi", "nem lui", "cà phê", "ca phe", "trà mãng cầu", "tra mang cau", "thực đơn", "thuc don", "menu"]
+                has_dish_with_voucher = (
+                    any(
+                        kw in msg for kw in ["phở", "bún chả", "bun cha", "nem lụi", "nem lui", "cà phê", "ca phe", "trà mãng cầu", "tra mang cau", "thực đơn", "thuc don", "menu"]
+                    )
+                    or bool(re.search(r'\bpho\b', msg))
                 )
                 if not has_dish_with_voucher:
                     if session_id and update_state:
@@ -2862,6 +2865,12 @@ class ChatEngine:
                             "Dạ nhà hàng Phố Cổ rất xin lỗi vì trải nghiệm chưa hài lòng của bạn ạ. "
                             "Bạn vui lòng chia sẻ thêm chi tiết món ăn hoặc vấn đề bạn gặp phải và để lại số điện thoại để quản lý nhà hàng liên hệ hỗ trợ bạn ngay nhé!"
                         )
+                    elif session_slots.pop("voucher_hidden_notice", False):
+                        final_text = (
+                            VOUCHER_HIDDEN_REPLY_EN
+                            if self._is_english_message(msg_lower)
+                            else VOUCHER_HIDDEN_REPLY_VI
+                        )
                     elif session_slots.get("cancel_date_mismatch"):
                         mm = session_slots.pop("cancel_date_mismatch")
                         req_d = mm.get("requested_date", "")
@@ -2967,12 +2976,6 @@ class ChatEngine:
                                 "Dạ trong phiên trò chuyện này chưa có mã đặt bàn nào được tạo ạ. "
                                 "Nếu bạn đã đặt trước đó, vui lòng cung cấp **mã đặt bàn** hoặc liên hệ hotline **0979880454** để được hỗ trợ kiểm tra nhé?"
                             )
-                    elif session_slots.pop("voucher_hidden_notice", False):
-                        final_text = (
-                            VOUCHER_HIDDEN_REPLY_EN
-                            if self._is_english_message(msg_lower)
-                            else VOUCHER_HIDDEN_REPLY_VI
-                        )
                     elif session_slots.get("voucher_needs_booking_code"):
                         v_code = session_slots.pop("voucher_needs_booking_code")
                         final_text = (
