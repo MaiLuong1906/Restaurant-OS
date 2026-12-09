@@ -32,4 +32,10 @@ public interface OrderItemVoidRepository extends JpaRepository<OrderItemVoidEnti
             WHERE v.id = :id
             """)
     Optional<OrderItemVoidEntity> findByIdWithDetails(@Param("id") UUID id);
+
+    Optional<OrderItemVoidEntity> findByIdempotencyKey(String idempotencyKey);
+
+    List<OrderItemVoidEntity> findByOrderItemId(UUID orderItemId);
+
+    List<OrderItemVoidEntity> findByOrderItemIdIn(java.util.Collection<UUID> orderItemIds);
 }
