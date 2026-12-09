@@ -327,6 +327,16 @@ public class OrderService {
         orderUpdatedEvent.put("timestamp", now);
         publishRealtimeEventAfterCommit(TableService.POS_TABLES_TOPIC, orderUpdatedEvent);
 
+        Map<String, Object> kdsCreatePayload = new LinkedHashMap<>();
+        kdsCreatePayload.put("action", "CREATE_ITEM");
+        kdsCreatePayload.put("orderId", orderId.toString());
+        kdsCreatePayload.put("orderCode", order.getOrderCode());
+        kdsCreatePayload.put("tableId", table.getId().toString());
+        kdsCreatePayload.put("tableNumber", table.getTableNumber());
+        kdsCreatePayload.put("itemCount", itemEntities.size());
+        kdsCreatePayload.put("timestamp", now.toString());
+        publishRealtimeEventAfterCommit("/topic/kds/orders", kdsCreatePayload);
+
         // 7. SF-5: Chỉ xóa giỏ hàng nhóm & broadcast ORDER_SUBMITTED khi đơn được gửi từ giỏ nhóm của khách (fromSharedCart = true),
         // tránh việc nhân viên/POS tạo đơn làm xóa mất giỏ hàng khách đang chọn trên điện thoại.
         if (Boolean.TRUE.equals(req.fromSharedCart()) && tableCartServiceProvider != null) {
