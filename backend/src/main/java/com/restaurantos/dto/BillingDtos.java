@@ -55,7 +55,9 @@ public final class BillingDtos {
             @Size(max = 100, message = "idempotencyKey không vượt quá 100 ký tự")
             String idempotencyKey,
 
-            String managerApprovalToken
+            String managerApprovalToken,
+
+            UUID promotionId
     ) {
         public SettleOrderRequest(
                 String paymentMethod,
@@ -65,7 +67,19 @@ public final class BillingDtos {
                 String transactionCode,
                 String idempotencyKey
         ) {
-            this(paymentMethod, discountAmount, discountReason, tenderedAmount, transactionCode, idempotencyKey, null);
+            this(paymentMethod, discountAmount, discountReason, tenderedAmount, transactionCode, idempotencyKey, null, null);
+        }
+
+        public SettleOrderRequest(
+                String paymentMethod,
+                Long discountAmount,
+                String discountReason,
+                Long tenderedAmount,
+                String transactionCode,
+                String idempotencyKey,
+                String managerApprovalToken
+        ) {
+            this(paymentMethod, discountAmount, discountReason, tenderedAmount, transactionCode, idempotencyKey, managerApprovalToken, null);
         }
     }
 

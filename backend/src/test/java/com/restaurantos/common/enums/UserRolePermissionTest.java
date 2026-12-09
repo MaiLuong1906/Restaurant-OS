@@ -33,6 +33,7 @@ class UserRolePermissionTest {
                 Permission.INVENTORY_PO_CREATE_APPROVE,
                 Permission.HR_PAYROLL_TIP_POOL_APPROVE,
                 Permission.REPORT_FINANCE_PNL_BCG_VIEW,
+                Permission.REPORT_FINANCE_PNL_BCG_MANAGE,
                 Permission.SYS_STORE_PROFILE_LAN_UPDATE
         );
 
