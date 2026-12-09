@@ -680,9 +680,14 @@ class ChatEngine:
         if hyp_party_match:
             slots["hypothetical_party_size"] = int(hyp_party_match.group(1))
             party_count_msg = party_count_msg[:hyp_party_match.start()] + " " + party_count_msg[hyp_party_match.end():]
-        # Loại trừ số người nằm trong vế hỏi chính sách phụ ("quán có phòng riêng cho 10 người không", "quán có bàn vip cho 4 người không")
+        # Loại trừ số người nằm trong vế hỏi chính sách phụ ("quán có phòng riêng cho 10 người không", "do you have a VIP table for 8 people")
         party_count_msg = re.sub(
             r'(?:quán\s+có|quan\s+co|có|co)\s+(?:phòng\s*riêng|phong\s*rieng|không\s*gian\s*riêng|khong\s*gian\s*rieng|khu\s*(?:vực\s*)?riêng|khu\s*(?:vuc\s*)?rieng|phòng\s*vip|phong\s*vip|bàn\s*vip|ban\s*vip)\s+(?:cho\s+)?\d+\s*(?:người|nguoi|khách|khach)[^,;.?]*',
+            ' ',
+            party_count_msg,
+        )
+        party_count_msg = re.sub(
+            r'(?:do\s+you\s+have|is\s+there|are\s+there)\s+(?:a\s+|an\s+|any\s+)?(?:private\s+(?:room|area|space|dining\s+room)|separate\s+(?:area|room)|vip\s+(?:room|table)s?)\s+for\s+\d+\s*(?:people|guests?|persons?|pax)\b[^,;.?]*',
             ' ',
             party_count_msg,
         )
@@ -978,10 +983,14 @@ class ChatEngine:
             extra_policy_topics.append("private_room")
         if any(kw in msg for kw in ["phòng vip", "phong vip", "vip room", "bàn vip", "ban vip", "vip table", "vip tables"]):
             extra_policy_topics.append("vip_room")
-        if any(kw in msg for kw in ["có cay không", "co cay khong", "cay không", "cay khong", "is it spicy", "how spicy"]):
+        if any(kw in msg for kw in ["có cay không", "co cay khong", "cay không", "cay khong", "is it spicy", "how spicy"]) or re.search(r'\bspicy\b', msg):
             extra_policy_topics.append("spice_info")
         if any(kw in msg for kw in ["bao nhiêu calo", "bao nhieu calo", "calo", "calories", "kcal", "thành phần dinh dưỡng"]):
             extra_policy_topics.append("calorie_info")
+        if any(kw in msg for kw in ["có đường không", "co duong khong", "nhiều đường không", "nhieu duong khong", "sugar-free", "sugar free", "contain sugar", "have sugar", "added sugar"]):
+            extra_policy_topics.append("sugar_info")
+        if any(kw in msg for kw in ["gluten-free", "gluten free", "gluten", "chứa gluten", "chua gluten"]):
+            extra_policy_topics.append("gluten_info")
         if any(kw in msg for kw in ["thú cưng", "thu cung", "mang chó", "mang cho", "mang mèo", "mang meo", "bring pets", "bring my pet", "bring a pet", "bring my dog", "bring a dog", "bring dog", "bring my cat", "bring a cat", "bring cat", "pets allowed", "pet friendly", "dogs allowed"]):
             extra_policy_topics.append("pet_policy")
 
@@ -2015,6 +2024,16 @@ class ChatEngine:
                                 final_text += "\n\nCalories/Nutrition: Sorry, our menu data currently does not include calorie or nutrition information. Please contact our hotline at **0979880454** for assistance!"
                             else:
                                 final_text += "\n\nVề calo/dinh dưỡng: Dạ hiện tại hệ thống chưa có dữ liệu thông tin calo cho món ăn này ạ. Bạn vui lòng liên hệ hotline **0979880454** để được hỗ trợ thêm nhé!"
+                        if "sugar_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nSugar content: Sorry, our menu data currently does not include specific sugar content details for this item. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần đường: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có thông tin chi tiết về lượng đường của món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận giúp nhé!"
+                        if "gluten_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nGluten info: Sorry, our menu data currently does not include gluten-free or allergen certification details for this dish. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần gluten: Dạ hiện tại hệ thống chưa có thông tin xác nhận về gluten cho món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên kiểm tra giúp nhé!"
                         hyp_p = tool_call.get("hypothetical_party_size")
                         if hyp_p and "large_group" not in booking_topics:
                             max_cap = self._get_max_single_table_capacity()

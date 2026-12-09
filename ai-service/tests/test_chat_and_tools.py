@@ -1558,3 +1558,45 @@ def test_direct_booking_with_calorie_question_replies_no_info_and_hotline():
     ))
     txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
     assert "calo" in txt and "0979880454" in txt
+
+
+def test_en_vip_table_for_8_people_does_not_override_party_size():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision(
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, do you have a VIP table for 8 people",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d is not None
+    assert d["name"] == "create_booking"
+    assert d["arguments"]["party_size"] == 2
+
+
+def test_en_is_bun_cha_spicy_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, is Bun Cha spicy",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "spiciness" in txt and "0979880454" in txt
+
+
+def test_vn_sugar_question_after_booking_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Trà Mãng Cầu có đường không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "đường" in txt and "0979880454" in txt
+
+
+def test_en_gluten_free_question_after_booking_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, is Pho Bo gluten-free",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "gluten" in txt and "0979880454" in txt
