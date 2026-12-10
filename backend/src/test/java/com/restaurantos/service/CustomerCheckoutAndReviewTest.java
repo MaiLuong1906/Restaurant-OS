@@ -369,33 +369,39 @@ class CustomerCheckoutAndReviewTest {
         }
 
         @Test
-        @DisplayName("M1: Chặn settle 409 khi bàn đang SEATED từ reservation có cọc giữ chỗ (> 0) chống thu thừa 2 lần")
-        void settleOrder_whenTableHasSeatedReservationDeposit_throws409() {
+        @DisplayName("M1: Tự động khấu trừ tiền cọc đặt bàn khi settle và chốt depositAmount = 0 chống trừ 2 lần")
+        void settleOrder_whenTableHasSeatedReservationDeposit_deductsDepositAndClearsReservation() {
             TableReservationEntity depositReservation = TableReservationEntity.builder()
                     .id(UUID.randomUUID())
                     .status(ReservationStatus.SEATED)
                     .depositAmount(200000L)
                     .build();
 
+            OrderItemEntity servedItem = OrderItemEntity.builder()
+                    .id(UUID.randomUUID()).orderId(orderId).quantity(1).unitPrice(250000L).status("SERVED").build();
+
             when(paymentRepository.findByIdempotencyKey("idem-deposit-1")).thenReturn(Optional.empty());
             when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
             when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table));
             when(tableReservationRepository.findActiveSeatedWithDepositByTableId(tableId))
                     .thenReturn(List.of(depositReservation));
+            when(orderItemRepository.findByOrderId(orderId)).thenReturn(List.of(servedItem));
+            when(billRepository.saveAndFlush(any(BillEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+            when(paymentRepository.saveAndFlush(any(PaymentEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+            when(orderRepository.findByTableIdAndStatusIn(eq(tableId), any())).thenReturn(List.of());
 
-            assertThatThrownBy(() -> billingService.settleOrder(
+            SettleOrderResponse res = billingService.settleOrder(
                     orderId, cashierId, UserRole.CASHIER, "idem-deposit-1",
-                    new SettleOrderRequest("CASH", 0L, null, 250000L, null, "idem-deposit-1")
-            ))
-                    .isInstanceOf(BusinessException.class)
-                    .satisfies(ex -> {
-                        BusinessException be = (BusinessException) ex;
-                        assertThat(be.getStatus()).isEqualTo(HttpStatus.CONFLICT);
-                        assertThat(be.getErrorCode()).isEqualTo("RESERVATION_DEPOSIT_UNSUPPORTED_IN_SETTLE");
-                    });
+                    new SettleOrderRequest("CASH", 0L, null, 50000L, null, "idem-deposit-1")
+            );
 
-            verify(billRepository, never()).saveAndFlush(any());
-            verify(paymentRepository, never()).saveAndFlush(any());
+            assertThat(res.subtotal()).isEqualTo(250000L);
+            assertThat(res.depositAmount()).isEqualTo(200000L);
+            assertThat(res.depositApplied()).isEqualTo(200000L);
+            assertThat(res.depositRefund()).isEqualTo(0L);
+            assertThat(res.finalAmount()).isEqualTo(50000L);
+            assertThat(depositReservation.getDepositAmount()).isEqualTo(0L);
+            verify(tableReservationRepository).saveAll(List.of(depositReservation));
         }
 
         @Test
