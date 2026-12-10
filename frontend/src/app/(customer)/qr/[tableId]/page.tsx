@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState, useRef } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
 import { useCartStore } from '@/stores/useCartStore';
 import { customerMenuService, TableInfoDto } from '@/services/customerMenuService';
+import { evaluateQrTableAccess } from '@/lib/qrTableAccess';
 import { TablePinModal } from '@/components/customer/TablePinModal';
 import {
   QrCode,
@@ -85,17 +86,13 @@ function TableQrEntryContent() {
       try {
         const info = await customerMenuService.getTableInfo(tableId);
         if (isMounted) {
-          const status = info.status ? info.status.toUpperCase() : 'VACANT';
-          if (status === 'CLEANING') {
-            setError('Bàn này đang được nhân viên dọn dẹp và chuẩn bị. Quý khách vui lòng đợi giây lát hoặc liên hệ nhân viên phục vụ.');
-            return;
-          }
-          if (status === 'RESERVED') {
-            setError('Bàn này đã được khách hàng khác đặt trước. Quý khách vui lòng liên hệ nhân viên phục vụ để được sắp xếp bàn mới.');
-            return;
-          }
-          if (status === 'BILLING') {
-            setError('Bàn này đang trong quá trình thanh toán. Quý khách vui lòng liên hệ nhân viên phục vụ.');
+          const access = evaluateQrTableAccess(info.status);
+          if (!access.allowed) {
+            // Fail-closed: luôn xóa sạch tableToken & session cũ trong store cho mọi trạng thái bị chặn
+            // (VACANT, CLEANING, RESERVED, BILLING, hoặc trạng thái lạ) để tránh rò rỉ token khi bấm "Xem Thực Đơn Chung"
+            setTable(info.id, info.tableNumber, null, null);
+            setTableSession({ isHost: false, sessionPin: null, pinVerified: false });
+            setError(access.errorMessage);
             return;
           }
 
@@ -149,14 +146,16 @@ function TableQrEntryContent() {
                   setTable(info.id, info.tableNumber, token, info.currentOrderId || null);
                 }
               }
-            } catch {
+            } catch (err: unknown) {
               // Fail-closed: không xác định được phiên bàn thì KHÔNG cấp token, hiện lỗi + nút Thử lại
               if (isMounted) {
                 canJoinTable = false;
                 setTable(info.id, info.tableNumber, null, null);
                 setTableSession({ isHost: false, sessionPin: null, pinVerified: false });
+                const backendMsg = err instanceof Error && err.message ? err.message : null;
                 setError(
-                  'Không thể xác thực phiên bàn lúc này. Quý khách vui lòng bấm Thử Lại hoặc liên hệ nhân viên phục vụ.'
+                  backendMsg ||
+                    'Không thể xác thực phiên bàn lúc này. Quý khách vui lòng bấm Thử Lại hoặc liên hệ nhân viên phục vụ.'
                 );
               }
             }
@@ -179,6 +178,8 @@ function TableQrEntryContent() {
         }
       } catch (err: unknown) {
         if (isMounted) {
+          setTable('', '', null, null);
+          setTableSession({ isHost: false, sessionPin: null, pinVerified: false });
           const apiErr = err as { status?: number; message?: string };
           if (apiErr.status === 400) {
             setError('Mã QR bàn không đúng định dạng. Quý khách vui lòng quét lại mã QR tại bàn.');
