@@ -1,15 +1,18 @@
-import { Ticket, OrderItemStatus } from '@/types';
+import { Batch, OrderItem, OrderItemStatus, Ticket } from '../../../types';
+import { deriveTicketStatus } from '../../../services/kds/kdsSorting';
 
 export interface PendingTicketRef {
-  targetType?: 'ticket' | 'batch';
+  targetType?: 'ticket' | 'batch' | 'item';
   ticketId?: string;
+  itemId?: string;
+  completesTicket?: boolean;
   requestId: string;
 }
 
 export interface TicketUndoToast {
   id: string;
   message: string;
-  targetType: 'ticket';
+  targetType: 'ticket' | 'batch' | 'item';
   targetId: string;
   snapshot: Ticket[];
 }
@@ -24,6 +27,102 @@ export function optimisticallyMarkTicketReady(tickets: Ticket[], ticketId: strin
         }
       : t
   );
+}
+
+export function optimisticallyMarkItemReady(
+  tickets: Ticket[],
+  ticketId: string,
+  itemId: string
+): Ticket[] {
+  return tickets.map((t) => {
+    if (t.id !== ticketId) return t;
+    const nextItems = t.items.map((i) =>
+      i.id === itemId && i.status === 'WAITING' ? { ...i, status: 'READY' as const } : i
+    );
+    return {
+      ...t,
+      items: nextItems,
+      status: deriveTicketStatus(nextItems),
+    };
+  });
+}
+
+export function isTicketAllItemsDone(ticket: Ticket | undefined): boolean {
+  if (!ticket) return false;
+  const actionable = ticket.items.filter((i) => i.status !== 'REJECTED');
+  if (actionable.length === 0) return false;
+  return actionable.every((i) => i.status === 'READY' || i.status === 'SERVED');
+}
+
+/**
+ * Gom các món WAITING & READY theo (dishId, allergy, notes) để đồng bộ 2 view:
+ * - Chỉ giữ mẻ còn ít nhất 1 món WAITING (mẻ tự hoàn tất khi mọi phần đều xong).
+ * - totalQuantity & itemIds chỉ tính các phần WAITING còn lại.
+ * - items giữ cả phần WAITING và phần đã READY để card mẻ hiển thị bàn đã xong.
+ * - slaDeadline = SLA gấp nhất trong số các phần CÒN LẠI (WAITING).
+ */
+export function buildKdsBatches(tickets: Ticket[]): Batch[] {
+  const map = new Map<
+    string,
+    {
+      batch: Batch;
+      waitingItems: OrderItem[];
+    }
+  >();
+
+  tickets.forEach((ticket) => {
+    ticket.items.forEach((item) => {
+      if (item.status !== 'WAITING' && item.status !== 'READY') return;
+
+      const allergyKey = item.allergy?.trim() || 'NO_ALLERGY';
+      const noteKey = item.notes?.trim() || 'NO_NOTE';
+      const key = `${item.dishId}_${allergyKey}_${noteKey}`;
+
+      if (!map.has(key)) {
+        map.set(key, {
+          batch: {
+            id: `batch-${key}`,
+            dishId: item.dishId,
+            dishName: item.dishName,
+            totalQuantity: 0,
+            notes: item.notes,
+            allergy: item.allergy,
+            status: 'WAITING',
+            slaDeadline: undefined,
+            itemIds: [],
+            items: [],
+          },
+          waitingItems: [],
+        });
+      }
+
+      const entry = map.get(key)!;
+      const itemWithTable: OrderItem = {
+        ...item,
+        tableNo: item.tableNo || ticket.tableNo,
+      };
+      entry.batch.items.push(itemWithTable);
+
+      if (item.status === 'WAITING') {
+        entry.waitingItems.push(itemWithTable);
+        entry.batch.totalQuantity += item.quantity;
+        entry.batch.itemIds.push(item.id);
+        if (
+          item.slaDeadline &&
+          (!entry.batch.slaDeadline || item.slaDeadline < entry.batch.slaDeadline)
+        ) {
+          entry.batch.slaDeadline = item.slaDeadline;
+        }
+      }
+    });
+  });
+
+  const result: Batch[] = [];
+  map.forEach(({ batch, waitingItems }) => {
+    if (waitingItems.length === 0) return;
+    result.push(batch);
+  });
+  return result;
 }
 
 export function removeTicketById(tickets: Ticket[], ticketId: string): Ticket[] {
@@ -77,7 +176,13 @@ export function scheduleTicketCompletion(params: ScheduleTicketCompletionParams)
     clearTimeout(pendingUndoTimeout);
     const prevPending = readPending();
     flushPending();
-    if (prevPending && prevPending.targetType !== 'batch' && prevPending.ticketId) {
+    if (
+      prevPending &&
+      prevPending.ticketId &&
+      (prevPending.targetType === 'ticket' ||
+        !prevPending.targetType ||
+        (prevPending.targetType === 'item' && prevPending.completesTicket))
+    ) {
       baseTickets = removeTicketById(baseTickets, prevPending.ticketId);
     }
   }
@@ -112,4 +217,121 @@ export function scheduleTicketCompletion(params: ScheduleTicketCompletionParams)
   }, delayMs);
 
   return { timeoutId, snapshot };
+}
+
+export interface ScheduleItemCompletionParams {
+  ticketId: string;
+  itemId: string;
+  dishName: string;
+  requestId: string;
+  currentTickets: Ticket[];
+  pendingUndoTimeout: ReturnType<typeof setTimeout> | null;
+  readPending: () => PendingTicketRef | null;
+  writePending: (
+    payload: {
+      targetType: 'item';
+      ticketId: string;
+      itemId: string;
+      completesTicket: boolean;
+      requestId: string;
+    } | null
+  ) => void;
+  flushPending: () => void;
+  setTickets: (updater: Ticket[] | ((prev: Ticket[]) => Ticket[])) => void;
+  setUndoToast: (toast: TicketUndoToast | null) => void;
+  updateItemStatus: (
+    ticketId: string,
+    itemId: string,
+    status: OrderItemStatus,
+    requestId: string
+  ) => Promise<Ticket>;
+  onTicketAutoCompleted?: (ticketId: string) => void;
+  onSyncError: (err: unknown, snapshot: Ticket[]) => void;
+  delayMs?: number;
+}
+
+export function scheduleItemCompletion(params: ScheduleItemCompletionParams): {
+  timeoutId: ReturnType<typeof setTimeout>;
+  snapshot: Ticket[];
+  completesTicket: boolean;
+} {
+  const {
+    ticketId,
+    itemId,
+    dishName,
+    requestId,
+    currentTickets,
+    pendingUndoTimeout,
+    readPending,
+    writePending,
+    flushPending,
+    setTickets,
+    setUndoToast,
+    updateItemStatus,
+    onTicketAutoCompleted,
+    onSyncError,
+    delayMs = 5000,
+  } = params;
+
+  let baseTickets = currentTickets;
+
+  if (pendingUndoTimeout) {
+    clearTimeout(pendingUndoTimeout);
+    const prevPending = readPending();
+    flushPending();
+    if (
+      prevPending &&
+      prevPending.ticketId &&
+      (prevPending.targetType === 'ticket' ||
+        !prevPending.targetType ||
+        (prevPending.targetType === 'item' && prevPending.completesTicket))
+    ) {
+      baseTickets = removeTicketById(baseTickets, prevPending.ticketId);
+    }
+  }
+
+  const snapshot = structuredClone(baseTickets);
+  const nextTickets = optimisticallyMarkItemReady(baseTickets, ticketId, itemId);
+  const updatedTicket = nextTickets.find((t) => t.id === ticketId);
+  const completesTicket = isTicketAllItemsDone(updatedTicket);
+
+  setTickets(nextTickets);
+
+  writePending({
+    targetType: 'item',
+    ticketId,
+    itemId,
+    completesTicket,
+    requestId,
+  });
+
+  setUndoToast({
+    id: requestId,
+    message: completesTicket
+      ? `Đã xong ${dishName} — Hoàn tất ticket #${ticketId}`
+      : `Đã xong ${dishName}`,
+    targetType: 'item',
+    targetId: itemId,
+    snapshot,
+  });
+
+  const timeoutId = setTimeout(async () => {
+    const stillPending = readPending();
+    setUndoToast(null);
+    if (!stillPending || stillPending.requestId !== requestId) return;
+    writePending(null);
+    try {
+      const serverTicket = await updateItemStatus(ticketId, itemId, 'READY', requestId);
+      if (completesTicket || isTicketAllItemsDone(serverTicket)) {
+        setTickets((prev) => removeTicketById(prev, ticketId));
+        onTicketAutoCompleted?.(ticketId);
+      } else {
+        setTickets((prev) => prev.map((t) => (t.id === serverTicket.id ? serverTicket : t)));
+      }
+    } catch (err) {
+      onSyncError(err, snapshot);
+    }
+  }, delayMs);
+
+  return { timeoutId, snapshot, completesTicket };
 }

@@ -14,6 +14,14 @@ interface KdsBatchCardProps {
 
 export function KdsBatchCard({ batch, onComplete, isCompleting }: KdsBatchCardProps) {
   const isDone = batch.status === 'READY' || batch.status === 'SERVED';
+  const waitingItems = batch.items.filter((i) => i.status === 'WAITING');
+  const earliestWaitingCreatedAt =
+    waitingItems.reduce<string | undefined>(
+      (earliest, item) => (!earliest || item.createdAt < earliest ? item.createdAt : earliest),
+      undefined
+    ) ||
+    batch.items[0]?.createdAt ||
+    new Date().toISOString();
 
   return (
     <div className="bg-white rounded-lg border border-ops-border shadow-warm p-4 flex flex-col justify-between transition-all">
@@ -25,7 +33,7 @@ export function KdsBatchCard({ batch, onComplete, isCompleting }: KdsBatchCardPr
             <span className="text-3xl font-black text-ops-brand">{batch.totalQuantity}×</span>
             <h3 className="font-extrabold text-xl text-ops-ink">{batch.dishName}</h3>
           </div>
-          <SlaTimer createdAt={batch.items[0]?.createdAt || new Date().toISOString()} slaDeadline={batch.slaDeadline} />
+          <SlaTimer createdAt={earliestWaitingCreatedAt} slaDeadline={batch.slaDeadline} />
         </div>
 
         {batch.notes && (
@@ -36,18 +44,31 @@ export function KdsBatchCard({ batch, onComplete, isCompleting }: KdsBatchCardPr
 
         <div className="mb-4">
           <span className="text-xs uppercase font-bold text-ops-muted tracking-wider block mb-2">
-            Gồm các bàn ({batch.items.length} phần):
+            Gồm các bàn ({batch.totalQuantity} phần còn lại):
           </span>
           <div className="space-y-1">
-            {batch.items.map((item) => (
-              <div
-                key={item.id}
-                className="flex items-center justify-between text-xs py-1 border-b border-dashed border-ops-border/60"
-              >
-                <span className="font-semibold text-ops-ink">{item.tableNo}</span>
-                <span className="text-ops-muted">{item.quantity} phần</span>
-              </div>
-            ))}
+            {batch.items.map((item) => {
+              const itemDone = item.status === 'READY' || item.status === 'SERVED';
+              return (
+                <div
+                  key={item.id}
+                  className={`flex items-center justify-between text-xs py-1 border-b border-dashed border-ops-border/60 ${
+                    itemDone ? 'opacity-50' : ''
+                  }`}
+                >
+                  <span className={`font-semibold text-ops-ink ${itemDone ? 'line-through' : ''}`}>
+                    {item.tableNo}
+                  </span>
+                  {itemDone ? (
+                    <span className="text-emerald-700 font-semibold flex items-center gap-0.5">
+                      <Check className="h-3 w-3" /> Đã xong ({item.quantity} phần)
+                    </span>
+                  ) : (
+                    <span className="text-ops-muted">{item.quantity} phần</span>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
