@@ -515,5 +515,27 @@ class CustomerRealtimeOrdersAndCallStaffTest {
             CallStaffResponse fresh = customerSupportService.callStaff(otherTableId, "token-08", sharedKey, null);
             assertThat(fresh.tableId()).isEqualTo(otherTableId);
         }
+
+        @Test
+        @DisplayName("Chặn spam chuông gọi nhân viên (403) khi bàn chưa mở (VACANT/RESERVED/CLEANING)")
+        void callStaff_blockedWhenTableNotOpenForAssistance() {
+            TableEntity vacantTable = TableEntity.builder()
+                    .id(tableId)
+                    .tableNumber("Bàn 06")
+                    .qrCodeToken(validToken)
+                    .status("VACANT")
+                    .build();
+            when(tableRepository.findById(tableId)).thenReturn(Optional.of(vacantTable));
+            doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "Bàn chưa được mở"))
+                    .when(customerTableAuthService).verifyTableOpenForAssistance(vacantTable);
+
+            assertThatThrownBy(() -> customerSupportService.callStaff(
+                    tableId, validToken, UUID.randomUUID().toString(), null))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode())
+                            .isEqualTo(HttpStatus.FORBIDDEN));
+
+            verify(messagingTemplate, never()).convertAndSend(any(String.class), any(Object.class));
+        }
     }
 }
