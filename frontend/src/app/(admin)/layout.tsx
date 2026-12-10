@@ -71,7 +71,7 @@ const NAV_GROUPS: NavGroup[] = [
   },
   {
     groupTitle: '4.0 Tài chính & AI Hub',
-    badge: 'Palace',
+    badge: 'Phố Cổ',
     items: [
       { label: 'Báo cáo P&L', href: '/pnl', icon: BarChart3 },
       { label: 'Ma trận BCG', href: '/bcg', icon: Grid3X3 },
@@ -232,10 +232,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               </div>
               <div className="flex flex-col">
                 <span className="font-ops text-sm text-stone-900 tracking-wider uppercase font-bold leading-tight">
-                  Bombay Palace
+                  Nhà hàng Phố Cổ
                 </span>
                 <span className="font-mono text-[11px] uppercase tracking-wider text-stone-600 font-semibold">
-                  Connaught Village • 1982
+                  Restaurant OS
                 </span>
               </div>
             </Link>
@@ -319,8 +319,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                   Hệ Thống Chi Nhánh
                 </span>
                 <span className="text-xs font-bold text-stone-900 truncate max-w-[200px] md:max-w-none">
-                  Bombay Palace Connaught Village{' '}
-                  <span className="text-ops-brand font-mono font-bold hidden md:inline">• Ca Tối #02</span>
+                  Nhà hàng Phố Cổ
                 </span>
               </div>
             </div>

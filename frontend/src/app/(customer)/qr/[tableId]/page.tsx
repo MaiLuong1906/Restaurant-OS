@@ -86,6 +86,12 @@ function TableQrEntryContent() {
         const info = await customerMenuService.getTableInfo(tableId);
         if (isMounted) {
           const status = info.status ? info.status.toUpperCase() : 'VACANT';
+          if (status === 'VACANT') {
+            setTable(info.id, info.tableNumber, null, null);
+            setTableSession({ isHost: false, sessionPin: null, pinVerified: false });
+            setError('Bàn chưa được mở. Quý khách vui lòng liên hệ nhân viên phục vụ để mở bàn.');
+            return;
+          }
           if (status === 'CLEANING') {
             setError('Bàn này đang được nhân viên dọn dẹp và chuẩn bị. Quý khách vui lòng đợi giây lát hoặc liên hệ nhân viên phục vụ.');
             return;
@@ -149,14 +155,16 @@ function TableQrEntryContent() {
                   setTable(info.id, info.tableNumber, token, info.currentOrderId || null);
                 }
               }
-            } catch {
+            } catch (err: unknown) {
               // Fail-closed: không xác định được phiên bàn thì KHÔNG cấp token, hiện lỗi + nút Thử lại
               if (isMounted) {
                 canJoinTable = false;
                 setTable(info.id, info.tableNumber, null, null);
                 setTableSession({ isHost: false, sessionPin: null, pinVerified: false });
+                const backendMsg = err instanceof Error && err.message ? err.message : null;
                 setError(
-                  'Không thể xác thực phiên bàn lúc này. Quý khách vui lòng bấm Thử Lại hoặc liên hệ nhân viên phục vụ.'
+                  backendMsg ||
+                    'Không thể xác thực phiên bàn lúc này. Quý khách vui lòng bấm Thử Lại hoặc liên hệ nhân viên phục vụ.'
                 );
               }
             }
