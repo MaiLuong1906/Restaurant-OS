@@ -158,7 +158,7 @@ export function KdsTicketCard({
                       if (hasPendingAlert || isCompleting) return;
                       onCompleteItem(ticket.id, item.id, item.dishName);
                     }}
-                    className="min-h-[40px] px-3 py-1.5 rounded-md border border-ops-border bg-ops-bg hover:bg-neutral-200/70 active:scale-98 text-ops-ink text-xs font-bold flex items-center gap-1 shrink-0 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="min-h-[48px] px-3 py-1.5 rounded-md border border-ops-border bg-ops-bg hover:bg-neutral-200/70 active:scale-98 text-ops-ink text-xs font-bold flex items-center gap-1 shrink-0 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <Check className="h-3.5 w-3.5" />
                     <span>Xong món</span>

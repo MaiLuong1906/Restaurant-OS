@@ -462,5 +462,72 @@ describe('KDS per-dish completion & batch synchronization', () => {
     );
     expect(unlockedHtml).toContain('aria-label="Xong món Nem Rán Phố Cổ"');
     expect(unlockedHtml).not.toMatch(/disabled=""[^>]*aria-label="Xong món Nem Rán Phố Cổ"/);
+    expect(unlockedHtml).toContain('min-h-[48px]');
+  });
+
+  it('keeps ticket visible if a new WAITING dish arrives during the 5s undo window', async () => {
+    let tickets = makeMultiItemTickets();
+    tickets[0].items[0].status = 'READY';
+    let pending: PendingTicketRef | null = null;
+    let toast: TicketUndoToast | null = null;
+    const onTicketAutoCompleted = vi.fn();
+
+    const setTickets = (updater: Ticket[] | ((prev: Ticket[]) => Ticket[])) => {
+      tickets = typeof updater === 'function' ? updater(tickets) : updater;
+    };
+    const updateItemStatus = vi.fn().mockImplementation(async () => ({
+      ...tickets[0],
+      status: 'WAITING' as const,
+      items: [
+        ...tickets[0].items.map((i) => ({ ...i, status: 'READY' as const })),
+        {
+          id: 'item-04-new',
+          orderId: 't-04',
+          dishId: 'dish-pho',
+          dishName: 'Phở Bò Đặc Biệt',
+          quantity: 1,
+          unitPrice: 75000,
+          modifiers: [],
+          status: 'WAITING' as const,
+          tableNo: 'Bàn 04',
+          createdAt: '2026-12-10T01:06:00Z',
+          slaDeadline: '2026-12-10T01:21:00Z',
+        },
+      ],
+    }));
+
+    const { completesTicket } = scheduleItemCompletion({
+      ticketId: 't-04',
+      itemId: 'item-04-goi',
+      dishName: 'Gỏi Ngó Sen Tôm Thịt',
+      requestId: 'req-item-race',
+      currentTickets: tickets,
+      pendingUndoTimeout: null,
+      readPending: () => pending,
+      writePending: (p) => {
+        pending = p;
+      },
+      flushPending: vi.fn(),
+      setTickets,
+      setUndoToast: (next) => {
+        toast = next;
+      },
+      updateItemStatus,
+      onTicketAutoCompleted,
+      onSyncError: vi.fn(),
+    });
+
+    // Tại thời điểm bấm nút, snapshot thấy hết món chờ
+    expect(completesTicket).toBe(true);
+    expect(toast).not.toBeNull();
+
+    // Sau 5s, BE trả serverTicket có thêm món WAITING mới -> KHÔNG xóa ticket
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(onTicketAutoCompleted).not.toHaveBeenCalled();
+    const updatedT04 = tickets.find((t) => t.id === 't-04');
+    expect(updatedT04).toBeDefined();
+    expect(updatedT04?.items.some((i) => i.id === 'item-04-new' && i.status === 'WAITING')).toBe(
+      true
+    );
   });
 });

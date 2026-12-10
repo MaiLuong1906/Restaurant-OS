@@ -322,7 +322,11 @@ export function scheduleItemCompletion(params: ScheduleItemCompletionParams): {
     writePending(null);
     try {
       const serverTicket = await updateItemStatus(ticketId, itemId, 'READY', requestId);
-      if (completesTicket || isTicketAllItemsDone(serverTicket)) {
+      const shouldRemoveTicket = serverTicket
+        ? isTicketAllItemsDone(serverTicket)
+        : completesTicket;
+
+      if (shouldRemoveTicket) {
         setTickets((prev) => removeTicketById(prev, ticketId));
         onTicketAutoCompleted?.(ticketId);
       } else {
