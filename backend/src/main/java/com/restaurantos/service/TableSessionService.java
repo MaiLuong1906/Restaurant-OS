@@ -78,6 +78,13 @@ public class TableSessionService {
         Optional<TableSessionEntity> activeSessionOpt = tableSessionRepository.findByTableIdAndIsActiveTrue(tableId);
 
         if (activeSessionOpt.isEmpty()) {
+            // Chỉ khởi tạo phiên MỚI (người quét đầu tiên thành Chủ bàn) khi bàn đang phục vụ.
+            // Bàn đang BILLING (khóa thanh toán) mà không còn phiên thì người lạ không được chiếm quyền chủ bàn.
+            if (!"SERVING".equalsIgnoreCase(table.getStatus())) {
+                throw new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "Bàn đang trong quá trình thanh toán, không thể mở phiên gọi món mới. Vui lòng liên hệ nhân viên phục vụ.");
+            }
             if (normalizedDeviceId == null) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,

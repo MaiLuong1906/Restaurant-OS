@@ -24,13 +24,17 @@ import java.util.UUID;
 public class CustomerTableAuthService {
 
     /**
-     * Allow-list các trạng thái bàn hợp lệ cho phép Khách hàng quét QR gửi đơn gọi món.
+     * Allow-list trạng thái bàn cho phép Khách hàng gửi đơn / thao tác giỏ hàng nhóm.
+     * Chỉ khi nhân viên đã MỞ BÀN (SERVING, gồm cả bàn đã check-in đặt trước) khách mới được gọi món;
+     * VACANT / RESERVED / CLEANING / BILLING đều bị chặn để tránh đặt món phá từ xa bằng ảnh QR.
      */
-    private static final Set<TableStatus> ORDERABLE_TABLE_STATUSES = EnumSet.of(
-            TableStatus.VACANT,
-            TableStatus.SERVING,
-            TableStatus.RESERVED
-    );
+    private static final Set<TableStatus> ORDERABLE_TABLE_STATUSES = EnumSet.of(TableStatus.SERVING);
+
+    /**
+     * Trạng thái bàn cho phép khách dùng các chức năng hỗ trợ tại bàn (gọi nhân viên...).
+     */
+    private static final Set<TableStatus> ASSISTABLE_TABLE_STATUSES =
+            EnumSet.of(TableStatus.SERVING, TableStatus.BILLING);
 
     private final TableRepository tableRepository;
 
@@ -44,10 +48,44 @@ public class CustomerTableAuthService {
 
         TableStatus currentStatus = parseTableStatus(table.getStatus());
         if (currentStatus == null || !ORDERABLE_TABLE_STATUSES.contains(currentStatus)) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "Bàn hiện đang ở trạng thái " + table.getStatus() + ", không thể gọi thêm món lúc này.");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, notOpenMessage(currentStatus, true));
         }
+    }
+
+    /**
+     * Chặn khách dùng chức năng hỗ trợ tại bàn (gọi nhân viên) khi bàn chưa được mở / đang dọn / đã đặt trước.
+     */
+    public void verifyTableOpenForAssistance(TableEntity table) {
+        TableStatus currentStatus = parseTableStatus(table.getStatus());
+        if (currentStatus == null || !ASSISTABLE_TABLE_STATUSES.contains(currentStatus)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, notOpenMessage(currentStatus, false));
+        }
+    }
+
+    /**
+     * Dùng cho kênh STOMP SEND của khách: token hợp lệ VÀ bàn đã được nhân viên mở (SERVING).
+     */
+    public boolean isValidTableTokenForOrdering(UUID tableId, String tableToken) {
+        if (tableId == null || tableToken == null || tableToken.isBlank()) {
+            return false;
+        }
+        return tableRepository.findById(tableId)
+                .filter(t -> t.getQrCodeToken() != null && t.getQrCodeToken().equals(tableToken.trim()))
+                .map(t -> ORDERABLE_TABLE_STATUSES.contains(parseTableStatus(t.getStatus())))
+                .orElse(false);
+    }
+
+    private String notOpenMessage(TableStatus status, boolean forOrdering) {
+        if (status == TableStatus.CLEANING) {
+            return "Bàn đang được dọn dẹp, vui lòng đợi trong giây lát hoặc liên hệ nhân viên phục vụ.";
+        }
+        if (status == TableStatus.RESERVED) {
+            return "Bàn này đã được đặt trước. Vui lòng liên hệ nhân viên để làm thủ tục nhận bàn.";
+        }
+        if (status == TableStatus.BILLING && forOrdering) {
+            return "Bàn đang trong quá trình thanh toán, không thể gọi thêm món. Vui lòng liên hệ nhân viên phục vụ.";
+        }
+        return "Bàn chưa được mở, vui lòng liên hệ nhân viên phục vụ.";
     }
 
     public void verifyCanViewOrder(UUID orderTableId, String tableToken, Authentication auth) {

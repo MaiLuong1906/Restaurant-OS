@@ -557,6 +557,60 @@ class CustomerNudgeAndCollaborativeCartTest {
             verify(tableSessionRepository).save(activeSession);
             verify(tableRepository, never()).save(any());
         }
+
+        @Test
+        @DisplayName("Bàn BILLING không có phiên active -> Chặn 403 không cho người lạ mở phiên mới làm Chủ bàn")
+        void testGetSessionStatus_BillingWithoutActiveSession_Throws403() {
+            table.setStatus("BILLING");
+            when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table));
+            when(tableSessionRepository.findByTableIdAndIsActiveTrue(tableId)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> tableSessionService.getSessionStatus(tableId, "stranger-device", "token-qr-table-8"))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .hasFieldOrPropertyWithValue("status", HttpStatus.FORBIDDEN)
+                    .hasMessageContaining("thanh toán");
+
+            verify(tableSessionRepository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        @DisplayName("Bàn BILLING đang có phiên active -> Chủ bàn vẫn đọc được trạng thái phiên (không bị văng giữa chừng khi thanh toán)")
+        void testGetSessionStatus_BillingWithActiveSession_AllowsExistingHost() {
+            table.setStatus("BILLING");
+            TableSessionEntity activeSession = TableSessionEntity.builder()
+                    .id(UUID.randomUUID())
+                    .tableId(tableId)
+                    .sessionPin("9988")
+                    .hostDeviceId("device-host-1")
+                    .isActive(true)
+                    .build();
+            when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table));
+            when(tableSessionRepository.findByTableIdAndIsActiveTrue(tableId)).thenReturn(Optional.of(activeSession));
+
+            TableSessionDtos.TableSessionStatusResponse res =
+                    tableSessionService.getSessionStatus(tableId, "device-host-1", "token-qr-table-8");
+
+            assertThat(res.tableStatus()).isEqualTo("BILLING");
+            assertThat(res.hasActiveSession()).isTrue();
+            assertThat(res.isHost()).isTrue();
+            assertThat(res.sessionPin()).isEqualTo("9988");
+        }
+
+        @Test
+        @DisplayName("joinSession chặn 403 khi bàn ở trạng thái VACANT, RESERVED hoặc CLEANING")
+        void testJoinSession_BlocksWhenTableNotOpen() {
+            when(tableRepository.findById(tableId)).thenReturn(Optional.of(table));
+            TableSessionDtos.JoinTableSessionRequest req =
+                    new TableSessionDtos.JoinTableSessionRequest("1234", "dev-guest", "Khách lạ");
+
+            for (String blockedStatus : List.of("VACANT", "RESERVED", "CLEANING")) {
+                table.setStatus(blockedStatus);
+                assertThatThrownBy(() -> tableSessionService.joinSession(tableId, req, "token-qr-table-8"))
+                        .as("joinSession phải chặn 403 khi bàn %s", blockedStatus)
+                        .isInstanceOf(ResponseStatusException.class)
+                        .hasFieldOrPropertyWithValue("status", HttpStatus.FORBIDDEN);
+            }
+        }
     }
 
     @Nested

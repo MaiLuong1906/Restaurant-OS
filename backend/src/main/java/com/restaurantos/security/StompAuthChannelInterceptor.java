@@ -152,7 +152,7 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
         if (destination.startsWith("/topic/")) {
             if ((destination.startsWith("/topic/table/") || destination.startsWith("/topic/tables/"))
                     && destination.endsWith("/cart")) {
-                authorizeTableTopic(destination, auth, accessor);
+                authorizeTableMutation(destination, auth, accessor);
                 return;
             }
             throw new AccessDeniedException("Không được phép gửi trực tiếp STOMP SEND vào kênh broadcast: " + destination);
@@ -161,7 +161,7 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
         // Các destination /app/** yêu cầu đã xác thực Staff hoặc có X-Table-Token tồn tại hợp lệ trong DB
         if (destination.startsWith("/app/")) {
             if (destination.startsWith("/app/table/") || destination.startsWith("/app/tables/")) {
-                authorizeTableTopic(destination, auth, accessor);
+                authorizeTableMutation(destination, auth, accessor);
                 return;
             }
             if (auth != null && auth.isAuthenticated()) {
@@ -172,6 +172,21 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
                 throw new AccessDeniedException("Yêu cầu xác thực hợp lệ khi gửi STOMP SEND tới: " + destination);
             }
         }
+    }
+
+    /**
+     * STOMP SEND làm thay đổi giỏ hàng bàn: nhân viên như cũ; khách phải có token hợp lệ VÀ bàn đã được mở (SERVING).
+     */
+    private void authorizeTableMutation(String destination, Authentication auth, StompHeaderAccessor accessor) {
+        if (hasAnyAuthority(auth, TABLE_VIEW_AUTHORITIES)) {
+            return;
+        }
+        UUID tableId = extractTableIdFromTopic(destination);
+        String tableToken = extractSessionTableToken(accessor);
+        if (tableId != null && customerTableAuthService.isValidTableTokenForOrdering(tableId, tableToken)) {
+            return;
+        }
+        throw new AccessDeniedException("Bàn chưa được mở hoặc không có quyền thao tác kênh bàn: " + destination);
     }
 
     private void authorizeTableTopic(String destination, Authentication auth, StompHeaderAccessor accessor) {
