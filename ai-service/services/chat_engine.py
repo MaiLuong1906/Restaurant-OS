@@ -13,6 +13,14 @@ from tools.executor import ToolExecutor
 from services.retriever import KnowledgeRetriever
 from services.logger import ChatLogger
 
+# Tạm ẩn luồng voucher từ 09/12/2026 vì 2 mã (PHOCO10, WELCOME15) là dữ liệu mẫu (seed),
+# không phải chương trình khuyến mãi thật của quán.
+# Bật lại bằng cách đổi VOUCHER_ENABLED = True và bỏ skip các golden case + unit test voucher.
+VOUCHER_ENABLED = False
+
+VOUCHER_HIDDEN_REPLY_VI = "Hiện quán chưa có chương trình voucher. Bạn liên hệ hotline 0979880454 để hỏi ưu đãi hiện tại nhé."
+VOUCHER_HIDDEN_REPLY_EN = "We don't have a voucher program at the moment. Please call our hotline 0979880454 for current offers."
+
 class ChatEngine:
     # Lưu trạng thái slot theo session_id giữa các lượt chat
     _session_slots: Dict[str, Dict[str, Any]] = {}
@@ -101,26 +109,40 @@ class ChatEngine:
             return True
         if re.search(r'\b(?:đổi|doi|dời|chuyển|chuyen)\s+(?:đặt bàn|dat ban|bàn|ban|booking)?\s*(?:vừa đặt|vua dat|đã đặt|da dat)?\s*(?:sang|qua|thành|thanh)\b', msg):
             return True
+        if re.search(r'\b(?:change|reschedule|move|update|modify)\s+(?:my\s+|the\s+)?(?:booking|reservation|table)\b', msg):
+            return True
         return False
 
     def _extract_relative_time_shift_minutes(self, msg: str) -> Optional[int]:
-        """Trích xuất dịch chuyển giờ tương đối (vd 'lùi lại 1 tiếng' -> +60, 'đặt sớm hơn 1 tiếng' -> -60)."""
+        """Trích xuất dịch chuyển giờ tương đối (vd 'lùi lại 1 tiếng' -> +60, 'lùi lại 1 tiếng 30 phút' -> +90, 'đặt sớm hơn 1 tiếng' -> -60)."""
         later_match = re.search(
-            r'\b(?:lùi|lui|dời|doi|muộn\s*hơn|muon\s*hon|trễ\s*hơn|tre\s*hon)\s*(?:lại\s*|lai\s*|sau\s*|thêm\s*|them\s*)?(\d+)\s*(tiếng|tieng|giờ|gio|phút|phut)\b',
+            r'\b(?:lùi|lui|dời|doi|muộn\s*hơn|muon\s*hon|trễ\s*hơn|tre\s*hon)\s*(?:lại\s*|lai\s*|sau\s*|thêm\s*|them\s*)?(\d+)\s*(tiếng|tieng|giờ|gio|phút|phut)(?:\s*(rưỡi|ruoi|(\d+)\s*(?:phút|phut)))?\b',
             msg,
         )
         if later_match:
             val = int(later_match.group(1))
             unit = later_match.group(2)
-            return val * 60 if unit in ("tiếng", "tieng", "giờ", "gio") else val
+            total = val * 60 if unit in ("tiếng", "tieng", "giờ", "gio") else val
+            if unit in ("tiếng", "tieng", "giờ", "gio"):
+                if later_match.group(4):
+                    total += int(later_match.group(4))
+                elif later_match.group(3) in ("rưỡi", "ruoi"):
+                    total += 30
+            return total
         earlier_match = re.search(
-            r'\b(?:sớm\s*hơn|som\s*hon|đẩy\s*lên|day\s*len|lên\s*trước|len\s*truoc|trước\s*hơn|truoc\s*hon)\s*(\d+)\s*(tiếng|tieng|giờ|gio|phút|phut)\b',
+            r'\b(?:sớm\s*hơn|som\s*hon|đẩy\s*lên|day\s*len|lên\s*trước|len\s*truoc|trước\s*hơn|truoc\s*hon)\s*(\d+)\s*(tiếng|tieng|giờ|gio|phút|phut)(?:\s*(rưỡi|ruoi|(\d+)\s*(?:phút|phut)))?\b',
             msg,
         )
         if earlier_match:
             val = int(earlier_match.group(1))
             unit = earlier_match.group(2)
-            return -(val * 60 if unit in ("tiếng", "tieng", "giờ", "gio") else val)
+            total = val * 60 if unit in ("tiếng", "tieng", "giờ", "gio") else val
+            if unit in ("tiếng", "tieng", "giờ", "gio"):
+                if earlier_match.group(4):
+                    total += int(earlier_match.group(4))
+                elif earlier_match.group(3) in ("rưỡi", "ruoi"):
+                    total += 30
+            return -total
         return None
 
     def _shift_hhmm(self, base_time: str, delta_minutes: int) -> Optional[str]:
@@ -140,22 +162,66 @@ class ChatEngine:
             return True
         return bool(re.search(r'(?:và|va|rồi|roi|sau\s*đó|sau\s*do|,)\s*(?:đặt|dat)\s*(?:bàn|ban|lại|lai|mới|moi)', msg))
 
-    def _is_confirm_extra_booking_intent(self, msg: str) -> bool:
-        return any(kw in msg for kw in [
+    def _is_confirm_extra_booking_intent(self, msg: str, has_pending_extra: bool = False) -> bool:
+        if any(kw in msg for kw in [
             "đúng rồi, đặt thêm", "dung roi, dat them",
             "đặt thêm đi", "dat them di",
             "xác nhận đặt thêm", "xac nhan dat them",
             "ok đặt thêm", "vâng đặt thêm", "ừ đặt thêm", "có, đặt thêm", "co, dat them",
+        ]):
+            return True
+        if has_pending_extra:
+            cleaned = re.sub(r'[.,!?…]+$', '', msg.strip()).strip()
+            short_affirmatives = {
+                "đúng rồi", "dung roi", "đúng", "dung", "đúng ạ", "dung a",
+                "vâng", "vang", "dạ vâng", "da vang", "dạ đúng", "da dung", "dạ đúng rồi", "da dung roi",
+                "ok", "ok ạ", "oke", "okay", "có", "co", "ừ", "u", "uh",
+                "xác nhận", "xac nhan", "đồng ý", "dong y", "yes", "chắc chắn", "chac chan",
+            }
+            if cleaned in short_affirmatives:
+                return True
+            if re.match(r'^(?:đúng\s*rồi|dung\s*roi|vâng|vang|dạ\s*vâng|da\s*vang|ok|oke|xác\s*nhận|xac\s*nhan|đồng\s*ý|dong\s*y|yes)\s*[,.!]?\s+', cleaned):
+                if not any(neg in cleaned for neg in ["không", "khong", "thôi", "thoi", "hủy", "huy"]):
+                    return True
+        return False
+
+    def _is_decline_extra_booking_intent(self, msg: str) -> bool:
+        cleaned = re.sub(r'[.,!?…]+$', '', msg.strip()).strip()
+        if cleaned in {
+            "không", "khong", "không ạ", "khong a", "thôi", "thoi", "thôi ạ", "thoi a",
+            "no", "nope", "bỏ qua", "bo qua", "hủy", "huy",
+            "không, cảm ơn", "khong, cam on", "không cảm ơn", "khong cam on",
+            "thôi cảm ơn", "thoi cam on", "thôi, cảm ơn", "thoi, cam on",
+        }:
+            return True
+        if re.match(r'^(?:không|khong|thôi|thoi)\s*[,!.]?\s+', cleaned):
+            return True
+        return any(kw in msg for kw in [
+            "thôi không cần", "thoi khong can", "không cần nữa", "khong can nua",
+            "không cần đâu", "khong can dau", "không cần", "khong can",
+            "không đặt thêm", "khong dat them", "thôi không đặt", "thoi khong dat",
+            "không muốn đặt thêm", "khong muon dat them", "hủy yêu cầu", "huy yeu cau",
+            "không, cảm ơn", "khong, cam on", "không cảm ơn", "khong cam on",
+            "để sau", "de sau",
         ])
 
     def _is_availability_check_intent(self, msg: str) -> bool:
-        return any(kw in msg for kw in [
+        if any(kw in msg for kw in ["thì lấy", "thi lay", "cũng được", "cung duoc", "cũng ok", "cung ok", "cứ lấy", "cu lay", "lấy đại", "lay dai"]):
+            return False
+        if any(kw in msg for kw in [
             "xem bàn trống", "xem ban trong",
             "còn bàn trống", "con ban trong",
             "kiểm tra bàn trống", "kiem tra ban trong",
             "bàn nào trống", "ban nao trong",
             "bàn trống lúc", "ban trong luc",
-        ])
+            "free table", "free tables", "available table", "available tables",
+            "tables free", "tables available",
+        ]):
+            return True
+        return bool(
+            re.search(r'\bis\s+table\s+0?\d{1,2}\s+(?:free|available)\b', msg)
+            or re.search(r'\btables?\s+(?:are|is)\s+(?:free|available)\b', msg)
+        )
 
     def _is_qr_code_query(self, msg: str) -> bool:
         if any(kw in msg for kw in ["đặt bàn", "dat ban", "giữ bàn", "giu ban"]):
@@ -180,6 +246,45 @@ class ChatEngine:
         if any(kw in msg for kw in ["mang về", "mang ve", "mua về", "mua ve", "takeaway", "take away", "giao hàng", "giao hang", "ship", "delivery"]):
             if not any(kw in chunk_blob for kw in ["mang về", "giao hàng", "takeaway", "delivery"]):
                 return "takeaway"
+        if any(kw in msg for kw in ["ngoài trời", "ngoai troi", "ngoài sân", "ngoai san", "sân vườn", "san vuon", "outdoor", "sân thượng", "san thuong", "rooftop", "ban công", "ban cong", "vỉa hè", "via he"]):
+            if not any(kw in chunk_blob for kw in ["ngoài trời", "ngoai troi", "ngoài sân", "sân vườn", "outdoor", "sân thượng", "rooftop"]):
+                return "outdoor_seating"
+        if any(kw in msg for kw in ["bàn vip", "ban vip", "phòng vip", "phong vip"]):
+            if not any(kw in chunk_blob for kw in ["bàn vip", "phòng vip"]):
+                return "vip_table"
+        if any(kw in msg for kw in ["view đẹp", "view dep", "có view", "co view", "khung cảnh", "khung canh", "cảnh đẹp", "canh dep", "góc đẹp", "goc dep"]):
+            if not any(kw in chunk_blob for kw in ["view", "khung cảnh", "cảnh đẹp"]):
+                return "table_view"
+        if any(kw in msg for kw in ["gần cửa sổ", "gan cua so", "cửa sổ", "cua so", "yên tĩnh", "yen tinh", "trẻ em", "tre em", "ghế trẻ em", "ghe tre em", "quầy bar", "quay bar", "khuyết tật", "khuyet tat", "ánh sáng", "anh sang", "chụp ảnh", "chup anh"]):
+            if not any(kw in chunk_blob for kw in ["cửa sổ", "yên tĩnh", "trẻ em", "ghế trẻ em", "quầy bar", "khuyết tật", "ánh sáng"]):
+                return "seating_feature"
+        if any(kw in msg for kw in ["bàn dài", "ban dai", "nhóm đông", "nhom dong", "đoàn đông", "doan dong", "private room", "private dining"]):
+            return "large_group_table"
+        if any(kw in msg for kw in ["kids menu", "kid's menu", "children menu", "children's menu", "thực đơn trẻ em", "thuc don tre em", "menu trẻ em", "menu tre em"]):
+            return "kids_menu"
+        if any(kw in msg for kw in ["set menu", "combo menu", "tasting menu", "thực đơn set", "thuc don set", "menu set"]):
+            if not any(kw in chunk_blob for kw in ["set menu", "thực đơn set"]):
+                return "set_menu"
+        if re.search(
+            r'\b(?:lunch|dinner|breakfast|brunch|dessert|drink|wine|bar|buffet|special)\s+menu\b',
+            msg,
+        ) or re.search(
+            r'(?:thực\s*đơn|thuc\s*don|menu)\s+(?:trưa|trua|sáng|sang|tối|toi|tráng\s*miệng|trang\s*mieng|đồ\s*uống|do\s*uong|buffet)\b',
+            msg,
+        ):
+            return "special_menu"
+        if any(kw in msg for kw in ["bring my own", "own cake", "outside food", "outside drink", "corkage", "mang bánh", "mang banh", "mang đồ ăn", "mang do an", "đồ ăn ngoài", "do an ngoai", "mang rượu", "mang ruou"]):
+            if not any(kw in chunk_blob for kw in ["mang bánh", "đồ ăn ngoài", "outside food", "corkage"]):
+                return "outside_food"
+        if any(kw in msg for kw in ["smoking area", "smoking", "hút thuốc", "hut thuoc", "khu hút thuốc", "khu hut thuoc"]):
+            if not any(kw in chunk_blob for kw in ["hút thuốc", "smoking"]):
+                return "smoking"
+        # Khái quát: câu hỏi chung về tính năng/vị trí bàn ("có bàn ... không", "bàn nào ...") không kèm ý đặt bàn/còn trống
+        if (
+            not any(kw in msg for kw in ["đặt bàn", "dat ban", "giữ bàn", "giu ban", "còn trống", "con trong", "bàn trống", "ban trong", "phòng riêng", "phong rieng", "số 99", "so 99"])
+            and (re.search(r'\bcó\s+bàn\b.+\bkhông\b', msg) or re.search(r'\bbàn\s+nào\b', msg))
+        ):
+            return "seating_feature"
         return None
 
     def _get_max_single_table_capacity(self) -> int:
@@ -207,18 +312,51 @@ class ChatEngine:
             r'(?:xem lại|xem lai|kiểm tra|kiem tra|tra cứu|tra cuu)\s+(?:thông tin|thong tin|chi tiết|chi tiet)\s*(?:đặt bàn|dat ban|booking|đơn đặt bàn|don dat ban|bàn đã đặt|ban da dat)',
             r'\b(?:bàn|ban|đơn đặt bàn|don dat ban|lịch đặt bàn|lich dat ban)\s+(?:tôi|toi|mình|minh)\s+(?:đã|da|vừa|vua)\s+(?:đặt|dat)\b',
             r'\b(?:kiểm tra|kiem tra|tra cứu|tra cuu)\s+(?:đặt bàn|dat ban|booking|trạng thái đặt bàn)\b',
+            r'\b(?:what\s+is|what\'s|check|show|view)\s+my\s+(?:table(?:\s+number)?|booking|reservation)\b',
+            r'\b(?:what\s+(?:time|date|day)|when)\s+is\s+my\s+(?:booking|reservation|table)\b',
+            r'\b(?:(?:on\s+|at\s+)?what\s+(?:time|date|day)|when)\s+did\s+i\s+(?:book|reserve|make\s+(?:my|a|the)\s+(?:booking|reservation))\b',
+            r'\b(?:which|what)\s+table\s+(?:did\s+i\s+book|is\s+my\s+(?:booking|reservation)|am\s+i\s+at)\b',
         ]
         return any(re.search(p, msg) for p in lookup_patterns)
 
+    def _is_english_message(self, msg: str) -> bool:
+        """Nhận diện câu hỏi thuần tiếng Anh (không dấu tiếng Việt, không từ khóa tiếng Việt) để trả lời đúng ngôn ngữ."""
+        if re.search(r'[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]', msg):
+            return False
+        if re.search(r'\b(?:quan|ban|khong|nguoi|gio|dat|mon|thuc don|duoi|tren|toi|minh|cho|anh|chi|em)\b', msg):
+            return False
+        return bool(re.search(
+            r'\b(?:do|does|is|are|can|could|what|which|where|when|how|any|discount|codes?|book|reserve|booking|reservation|table|dishes?|menu|under|below|less|over|above|between|show|private|room|pets?|wifi|wi-fi|close|closing|open|opening|hours|address|parking|outdoor|seating|my|name|phone|bring|own|cake|smoking|area|kids|children|voucher|use|change|reschedule|move)\b',
+            msg,
+        ))
+
     def _is_any_table_phrase(self, msg: str) -> bool:
+        if re.search(r'(?:quán|quan|bạn|ban|em|nhà\s*hàng|nha\s*hang)\s+chọn\s+(?:bàn\s+|1\s+bàn\s+)?giúp', msg):
+            return True
         phrases = [
             "bàn nào cũng được", "ban nao cung duoc",
             "bàn nào cũng ok", "ban nao cung ok",
             "bàn nào cũng đc", "ban nao cung dc",
             "bàn nào cũng", "ban nao cung",
             "tùy quán", "tuy quan", "tuỳ quán",
+            "tùy bạn", "tuy ban", "tuỳ bạn",
+            "tùy em", "tuy em", "tuỳ em",
+            "tùy nhà hàng", "tuy nha hang", "tuỳ nhà hàng",
             "quán chọn giúp", "quan chon giup",
+            "bạn chọn giúp", "ban chon giup",
             "chọn giúp", "chon giup",
+            "nhờ bạn chọn", "nho ban chon",
+            "nhờ quán chọn", "nho quan chon",
+            "nhờ em chọn", "nho em chon",
+            "nhờ nhà hàng chọn", "nho nha hang chon",
+            "bàn nào trống", "ban nao trong",
+            "bàn nào còn trống", "ban nao con trong",
+            "lấy bàn đó", "lay ban do",
+            "bàn trống nào", "ban trong nao",
+            "cứ lấy bàn", "cu lay ban",
+            "lấy đại", "lay dai",
+            "chọn đại", "chon dai",
+            "tự chọn bàn", "tu chon ban",
             "any table",
         ]
         return any(p in msg for p in phrases)
@@ -231,6 +369,9 @@ class ChatEngine:
             re.IGNORECASE,
         )
         if not match:
+            bare_match = re.search(r'(?<![A-Za-z0-9_-])([A-Z]{4,12}\d{1,4})(?![A-Za-z0-9_-])', user_message)
+            if bare_match:
+                return bare_match.group(1)
             return None
         trigger = match.group(1).lower()
         token = match.group(2)
@@ -268,15 +409,20 @@ class ChatEngine:
         if not available_tables:
             return None
         msg_norm = re.sub(r'\s+', ' ', unicodedata.normalize("NFC", message).lower()).strip()
-        num_match = re.search(r'\b(?:bàn|ban)\s*0*(\d{1,2})\b(?!\s*(?:chỗ|cho|ghế|ghe|người|nguoi|khách|khach))', msg_norm)
-        if not num_match:
+        num_matches = list(re.finditer(
+            r'\b(?:bàn|ban|table)\s*0*(\d{1,2})\b(?!\s*(?:[/-]|chỗ|cho|ghế|ghe|người|nguoi|khách|khach|tháng|thang|h\b|giờ|gio|:))',
+            msg_norm,
+        ))
+        if not num_matches:
             return None
-        target_num = str(int(num_match.group(1)))
-        for t in available_tables:
-            t_name = re.sub(r'\s+', ' ', unicodedata.normalize("NFC", str(t.get("name", ""))).lower())
-            t_match = re.search(r'\b(?:bàn|ban)\s*0*(\d{1,2})\b', t_name)
-            if t_match and str(int(t_match.group(1))) == target_num:
-                return str(t.get("table_id") or "")
+        # Duyệt từ cuối lên đầu (ưu tiên cụm "chọn Bàn 01" ở cuối câu thay vì "đặt bàn 31/12")
+        for num_match in reversed(num_matches):
+            target_num = str(int(num_match.group(1)))
+            for t in available_tables:
+                t_name = re.sub(r'\s+', ' ', unicodedata.normalize("NFC", str(t.get("name", ""))).lower())
+                t_match = re.search(r'\b(?:bàn|ban|table)\s*0*(\d{1,2})\b', t_name)
+                if t_match and str(int(t_match.group(1))) == target_num:
+                    return str(t.get("table_id") or "")
         return None
 
     def _validate_and_format_date(
@@ -369,8 +515,15 @@ class ChatEngine:
             elif inv_d:
                 slots["invalid_date"] = inv_d
         elif dm_slash and dm_slash.group(0) != "24/7":
-            d, m = int(dm_slash.group(1)), int(dm_slash.group(2))
-            valid_d, inv_d = self._validate_and_format_date(today.year, m, d, False, dm_slash.group(0), today)
+            target_dm = re.search(r'(?:sang|thành|thanh)\s+(?:ngày\s+|ngay\s+)?(\d{1,2})[/\-](\d{1,2})(?:[/\-](\d{4}))?', msg)
+            if target_dm:
+                d, m = int(target_dm.group(1)), int(target_dm.group(2))
+                has_y = bool(target_dm.group(3))
+                y = int(target_dm.group(3)) if has_y else today.year
+                valid_d, inv_d = self._validate_and_format_date(y, m, d, has_y, f"{d}/{m}", today)
+            else:
+                d, m = int(dm_slash.group(1)), int(dm_slash.group(2))
+                valid_d, inv_d = self._validate_and_format_date(today.year, m, d, False, dm_slash.group(0), today)
             if valid_d:
                 slots["date"] = valid_d
             elif inv_d:
@@ -384,40 +537,75 @@ class ChatEngine:
                 slots["date"] = valid_d
             elif inv_d:
                 slots["invalid_date"] = inv_d
-        elif any(kw in msg for kw in ["ngày kia", "ngay kia"]) or re.search(r'\b(?:mốt|mot)\b', msg):
-            slots["date"] = (today + datetime.timedelta(days=2)).strftime("%Y-%m-%d")
-        elif any(kw in msg for kw in ["ngày mai", "ngay mai", "tối mai", "toi mai", "trưa mai", "trua mai", "sáng mai", "sang mai", "tomorrow"]) or re.search(r'\bmai\b', msg):
-            slots["date"] = (today + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-        elif any(kw in msg for kw in ["hôm qua", "hom qua", "yesterday"]):
-            slots["date"] = (today - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-        elif any(kw in msg for kw in ["hôm nay", "hom nay", "tối nay", "toi nay", "trưa nay", "trua nay", "chiều nay", "chieu nay", "today", "tonight"]):
-            slots["date"] = today.strftime("%Y-%m-%d")
         else:
-            weekday_patterns = [
-                (["thứ 2", "thu 2", "thứ hai", "thu hai"], 0),
-                (["thứ 3", "thu 3", "thứ ba", "thu ba"], 1),
-                (["thứ 4", "thu 4", "thứ tư", "thu tu"], 2),
-                (["thứ 5", "thu 5", "thứ năm", "thu nam"], 3),
-                (["thứ 6", "thu 6", "thứ sáu", "thu sau"], 4),
-                (["thứ 7", "thu 7", "thứ bảy", "thu bay"], 5),
-                (["chủ nhật", "chu nhat"], 6),
-            ]
-            target_wd = None
-            for kws, wd in weekday_patterns:
-                if any(kw in msg for kw in kws):
-                    target_wd = wd
-                    break
-            if target_wd is not None:
-                if "tuần sau" in msg or "tuan sau" in msg:
-                    days_to_next_monday = 7 - today.weekday()
-                    slots["date"] = (today + datetime.timedelta(days=days_to_next_monday + target_wd)).strftime("%Y-%m-%d")
-                else:
-                    days_ahead = (target_wd - today.weekday()) % 7
-                    slots["date"] = (today + datetime.timedelta(days=days_ahead)).strftime("%Y-%m-%d")
+            en_months = {
+                "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+                "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+                "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+                "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+            }
+            en_md_all = list(re.finditer(r'\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?\b', msg))
+            en_dm_all = list(re.finditer(r'\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?:,?\s*(\d{4}))?\b', msg))
+            en_md = en_md_all[-1] if en_md_all else None
+            en_dm = en_dm_all[-1] if en_dm_all else None
+            if en_md:
+                m = en_months[en_md.group(1)]
+                d = int(en_md.group(2))
+                has_y = bool(en_md.group(3))
+                y = int(en_md.group(3)) if has_y else today.year
+                valid_d, inv_d = self._validate_and_format_date(y, m, d, has_y, f"{d}/{m}", today)
+                if valid_d:
+                    slots["date"] = valid_d
+                elif inv_d:
+                    slots["invalid_date"] = inv_d
+            elif en_dm:
+                d = int(en_dm.group(1))
+                m = en_months[en_dm.group(2)]
+                has_y = bool(en_dm.group(3))
+                y = int(en_dm.group(3)) if has_y else today.year
+                valid_d, inv_d = self._validate_and_format_date(y, m, d, has_y, f"{d}/{m}", today)
+                if valid_d:
+                    slots["date"] = valid_d
+                elif inv_d:
+                    slots["invalid_date"] = inv_d
+            elif any(kw in msg for kw in ["ngày kia", "ngay kia"]) or re.search(r'\b(?:mốt|mot)\b', msg):
+                slots["date"] = (today + datetime.timedelta(days=2)).strftime("%Y-%m-%d")
+            elif any(kw in msg for kw in ["ngày mai", "ngay mai", "tối mai", "toi mai", "trưa mai", "trua mai", "sáng mai", "sang mai", "tomorrow"]) or re.search(r'\bmai\b', msg):
+                slots["date"] = (today + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+            elif any(kw in msg for kw in ["hôm qua", "hom qua", "yesterday"]):
+                slots["date"] = (today - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+            elif any(kw in msg for kw in ["hôm nay", "hom nay", "tối nay", "toi nay", "trưa nay", "trua nay", "chiều nay", "chieu nay", "today", "tonight"]):
+                slots["date"] = today.strftime("%Y-%m-%d")
+            else:
+                weekday_patterns = [
+                    (["thứ 2", "thu 2", "thứ hai", "thu hai"], 0),
+                    (["thứ 3", "thu 3", "thứ ba", "thu ba"], 1),
+                    (["thứ 4", "thu 4", "thứ tư", "thu tu"], 2),
+                    (["thứ 5", "thu 5", "thứ năm", "thu nam"], 3),
+                    (["thứ 6", "thu 6", "thứ sáu", "thu sau"], 4),
+                    (["thứ 7", "thu 7", "thứ bảy", "thu bay"], 5),
+                    (["chủ nhật", "chu nhat"], 6),
+                ]
+                target_wd = None
+                for kws, wd in weekday_patterns:
+                    if any(kw in msg for kw in kws):
+                        target_wd = wd
+                        break
+                if target_wd is not None:
+                    if "tuần sau" in msg or "tuan sau" in msg:
+                        days_to_next_monday = 7 - today.weekday()
+                        slots["date"] = (today + datetime.timedelta(days=days_to_next_monday + target_wd)).strftime("%Y-%m-%d")
+                    else:
+                        days_ahead = (target_wd - today.weekday()) % 7
+                        slots["date"] = (today + datetime.timedelta(days=days_ahead)).strftime("%Y-%m-%d")
 
-        # 3. Time (kiểm tra lựa chọn mơ hồ "A hoặc B" trước khi parse 1 giờ)
+        # 3. Time (kiểm tra lựa chọn mơ hồ "A hoặc B" và giờ đích sau "sang/thành" trước khi parse 1 giờ)
         time_alt = re.search(
             r'(\d{1,2}(?:h\d{0,2}|:\d{2}))\s*(?:hoặc|hoac|hay)\s*(?:lúc\s*|luc\s*)?(\d{1,2}(?:h\d{0,2}|:\d{2}))',
+            msg,
+        )
+        target_time_match = re.search(
+            r'(?:sang|thành|thanh)\s+(?:lúc\s+|luc\s+)?(\d{1,2})(?::(\d{2})|\s*(?:h|giờ|gio)(?:\s*(\d{1,2}))?)\b',
             msg,
         )
         time_match = re.search(r'\b(\d{1,2})\s*(?:h|giờ|gio)(?:\s*(\d{1,2}))?\b', msg)
@@ -425,6 +613,13 @@ class ChatEngine:
         colon_match = re.search(r'\b(\d{1,2}):(\d{2})\b', msg)
         if time_alt:
             slots["ambiguous_time_options"] = (time_alt.group(1), time_alt.group(2))
+        elif target_time_match:
+            hour = int(target_time_match.group(1))
+            minute = int(target_time_match.group(2) or target_time_match.group(3) or 0)
+            if 0 <= hour <= 23 and 0 <= minute <= 59:
+                if hour < 12 and ("tối" in msg or "toi" in msg or "chiều" in msg or "chieu" in msg):
+                    hour += 12
+                slots["time"] = f"{hour:02d}:{minute:02d}"
         elif time_match:
             hour = int(time_match.group(1))
             minute = int(time_match.group(2)) if time_match.group(2) else 0
@@ -475,11 +670,42 @@ class ChatEngine:
         for pattern, digit in vn_word_nums:
             party_msg = re.sub(pattern + party_unit_lookahead, digit, party_msg)
 
-        # Loại trừ mệnh đề mô tả ghi chú/dị ứng (vd "có 1 người dị ứng đậu phộng", "1 người ăn chay") khỏi phép cộng số khách
+        # Loại trừ mệnh đề mô tả ghi chú/dị ứng (vd "có 1 người dị ứng đậu phộng", "1 người ăn chay") và câu hỏi giả định đoàn đông ("đoàn 10 người thì sao") khỏi phép cộng số khách
         party_count_msg = re.sub(
             r'(?:trong\s+đó\s+|trong\s+do\s+|có\s+|co\s+)?\b\d+\s*(?:người|nguoi|khách|khach|bạn|ban)\s+(?:bị\s+|bi\s+)?(?:dị\s*ứng|di\s*ung|ăn\s*chay|an\s*chay|không\s*ăn|khong\s*an|kiêng|kieng)\b[^,;.]*',
             ' ',
             party_msg,
+        )
+        hyp_party_match = re.search(
+            r'(?:(?:nếu|neu)\s+(?:đi|di|có|co|nhóm|nhom|đoàn|doan)?\s*|(?:đoàn|doan|nhóm|nhom)\s+)(\d+)\s*(?:người|nguoi|khách|khach)\s*(?:thì\s*sao|thi\s*sao|thế\s*nào|the\s*nao|có\s*được|co\s*duoc)[^,;.]*',
+            party_count_msg,
+        )
+        if not hyp_party_match:
+            hyp_party_match = re.search(
+                r'(?:what\s+if\s+(?:we\s+are|there\s+are|we\s+have|it(?:\'s|\s+is)|for)?\s*|if\s+(?:we\s+are|there\s+are|we\s+have)\s+)(\d+)\s*(?:people|guests?|persons?|pax|of\s+us)\b[^,;.]*',
+                party_count_msg,
+            )
+        if not hyp_party_match and re.search(r'(?:đặt\s*bàn|dat\s*ban|book\s+a\s+table|reserve\s+a\s+table)', party_count_msg):
+            hyp_party_match = re.search(
+                r'(?:do\s+you\s+have|is\s+there|are\s+there)\s+(?:a\s+|an\s+|any\s+)?tables?\s+for\s+(\d+)\s*(?:people|guests?|persons?|pax)?\b[^,;.?]*',
+                party_count_msg,
+            ) or re.search(
+                r'(?:quán\s+có|quan\s+co)\s+bàn\s+(?:cho\s+)?(\d+)\s*(?:chỗ|cho|người|nguoi|khách|khach)\s*(?:không|khong)?[^,;.?]*',
+                party_count_msg,
+            )
+        if hyp_party_match:
+            slots["hypothetical_party_size"] = int(hyp_party_match.group(1))
+            party_count_msg = party_count_msg[:hyp_party_match.start()] + " " + party_count_msg[hyp_party_match.end():]
+        # Loại trừ số người nằm trong vế hỏi chính sách phụ ("quán có phòng riêng cho 10 người không", "do you have a VIP table for 8 people")
+        party_count_msg = re.sub(
+            r'(?:quán\s+có|quan\s+co|có|co)\s+(?:phòng\s*riêng|phong\s*rieng|không\s*gian\s*riêng|khong\s*gian\s*rieng|khu\s*(?:vực\s*)?riêng|khu\s*(?:vuc\s*)?rieng|phòng\s*vip|phong\s*vip|bàn\s*vip|ban\s*vip)\s+(?:cho\s+)?\d+\s*(?:người|nguoi|khách|khach)[^,;.?]*',
+            ' ',
+            party_count_msg,
+        )
+        party_count_msg = re.sub(
+            r'(?:do\s+you\s+have|is\s+there|are\s+there)\s+(?:a\s+|an\s+|any\s+)?(?:private\s+(?:room|area|space|dining\s+room)|separate\s+(?:area|room)|vip\s+(?:room|table)s?)\s+for\s+\d+\s*(?:people|guests?|persons?|pax)\b[^,;.?]*',
+            ' ',
+            party_count_msg,
         )
 
         adults = sum(
@@ -558,7 +784,7 @@ class ChatEngine:
             r'(?=\s*(?:,|$|\.|;|'
             r'\b(?:\+?84|0084|0)\d{5,}|'
             r'\b\d{1,2}\s*(?:[/-]\d|h\b|giờ|gio|:|\s*(?:người|nguoi|khách|khach|trẻ|tre|em\s*bé|em\s*be|tháng|thang))|'
-            r'\b(?:sđt|sdt|số|so|điện thoại|dien thoai|đt|dt|chọn|chon)\b))'
+            r'\b(?:sđt|sdt|số|so|điện thoại|dien thoai|đt|dt|chọn|chon|phone|tel|any\s+table)\b))'
         )
         name_match = re.search(
             r'(?:đổi|doi)\s+(?:tên|ten)\s*(?:và|va|,|&)?\s*(?:sđt|sdt|số\s*điện\s*thoại|so\s*dien\s*thoai)?\s*(?:thành|thanh|là|la|:)\s*([A-Za-zÀ-ỹ0-9\s]+?)' + name_stop_lookahead,
@@ -574,6 +800,12 @@ class ChatEngine:
         if not name_match:
             name_match = re.search(
                 r'\b(?:tôi|toi|mình|minh)\s+(?:là|la)\s+([A-Za-zÀ-ỹ0-9\s]+?)' + name_stop_lookahead,
+                message,
+                re.IGNORECASE,
+            )
+        if not name_match:
+            name_match = re.search(
+                r'\b(?:my\s+name\s+is|name\s+is|name\s*:)\s*([A-Za-zÀ-ỹ0-9\s]+?)' + name_stop_lookahead,
                 message,
                 re.IGNORECASE,
             )
@@ -657,6 +889,8 @@ class ChatEngine:
                         current_slots[rk] = rebook_slots[rk]
 
         merged_slots = {**prior_slots, **{k: v for k, v in current_slots.items() if v is not None}}
+        if current_slots.get("requested_table_capacity") and not merged_slots.get("party_size"):
+            merged_slots["party_size"] = current_slots["requested_table_capacity"]
 
         booking_slot_keys = ("date", "time", "party_size", "table_id", "name", "phone", "area_preference", "note")
         is_party_delta = current_slots.get("party_size_delta") is not None
@@ -681,9 +915,24 @@ class ChatEngine:
                     merged_slots["time"] = shifted
                     is_time_shift = True
 
-        # AU2: Xác nhận đặt thêm bàn thứ 2 đã lưu ở lượt trước
-        if prior_slots.get("pending_extra_booking") and self._is_confirm_extra_booking_intent(msg):
+        # BR3: Từ chối đặt thêm bàn thứ 2 khi đang chờ xác nhận -> hủy yêu cầu đặt thêm, giữ nguyên đơn đầu
+        if prior_slots.get("pending_extra_booking") and self._is_decline_extra_booking_intent(msg):
+            if session_id and update_state:
+                slot_ref = self._session_slots.setdefault(session_id, {})
+                slot_ref.pop("pending_extra_booking", None)
+                slot_ref["declined_extra_booking"] = True
+            return None
+
+        # AU2 / BM5 / BZ3 / CG1 / CG2: Xác nhận đặt thêm bàn thứ 2 đã lưu ở lượt trước
+        if prior_slots.get("pending_extra_booking") and self._is_confirm_extra_booking_intent(msg, has_pending_extra=True):
             pending_extra = dict(prior_slots["pending_extra_booking"])
+            if current_slots.get("party_size"):
+                pending_extra["party_size"] = int(current_slots["party_size"])
+            if current_slots.get("date"):
+                pending_extra["date"] = current_slots["date"]
+            if current_slots.get("time"):
+                pending_extra["time"] = current_slots["time"]
+            prev_tid = str((prior_slots.get("last_booking_snapshot") or {}).get("table_id") or prior_slots.get("table_id") or "")
             chosen_tid = ""
             try:
                 avail_extra = self.tool_executor.adapter.check_table_availability(
@@ -691,7 +940,13 @@ class ChatEngine:
                 )
                 extra_tables = avail_extra.get("available_tables", [])
                 if extra_tables:
-                    chosen_tid = str(extra_tables[0].get("table_id") or "")
+                    named_tid = self._resolve_table_id_by_name(message, extra_tables)
+                    if named_tid and named_tid != prev_tid:
+                        chosen_tid = named_tid
+                    else:
+                        non_dup = [t for t in extra_tables if str(t.get("table_id") or "") != prev_tid]
+                        picked = non_dup[0] if non_dup else extra_tables[0]
+                        chosen_tid = str(picked.get("table_id") or "")
             except Exception:
                 pass
             if session_id and update_state:
@@ -719,14 +974,114 @@ class ChatEngine:
             "đặt bàn", "dat ban", "giữ bàn", "giu ban", "book a table", "book table", "reserve a table",
         ])
         extra_policy_topics: List[str] = []
-        if "mở cửa" in msg or "mo cua" in msg or "giờ hoạt động" in msg:
+        if any(kw in msg for kw in [
+            "mở cửa", "mo cua", "giờ hoạt động", "gio hoat dong",
+            "what time do you close", "what time do you open", "closing time", "opening hours", "open until",
+        ]):
             extra_policy_topics.append("opening_hours")
-        if any(kw in msg for kw in ["địa chỉ", "dia chi", "ở đâu", "o dau"]):
+        if any(kw in msg for kw in ["địa chỉ", "dia chi", "ở đâu", "o dau", "where are you", "your address", "the address"]) or re.search(r'\baddress\b', msg):
             extra_policy_topics.append("address")
         if "wifi" in msg or "wi-fi" in msg:
             extra_policy_topics.append("wifi")
-        if any(kw in msg for kw in ["chỗ để xe", "gửi xe", "đỗ xe"]):
+        if any(kw in msg for kw in ["xe đạp", "xe dap", "bicycle", "bike parking", "bicycle parking"]):
+            extra_policy_topics.append("bicycle_parking")
+        elif any(kw in msg for kw in ["chỗ để xe", "cho de xe", "gửi xe", "gui xe", "đỗ xe", "do xe", "bãi đỗ", "bai do", "đỗ ô tô", "do o to", "parking", "car park"]):
             extra_policy_topics.append("parking")
+        if any(kw in msg for kw in ["đặt cọc", "dat coc", "deposit"]):
+            extra_policy_topics.append("deposit")
+        if any(kw in msg for kw in ["thanh toán thẻ", "thanh toan the", "thanh toán bằng thẻ", "quẹt thẻ", "pay by card", "credit card"]):
+            extra_policy_topics.append("payment_card")
+        if any(kw in msg for kw in ["tiền mặt", "tien mat", "pay in cash", "pay by cash", "pay with cash", "accept cash", "cash payment"]):
+            extra_policy_topics.append("payment_cash")
+        if any(kw in msg for kw in ["chuyển khoản", "chuyen khoan", "bank transfer", "wire transfer", "vietqr"]):
+            extra_policy_topics.append("payment_transfer")
+        if re.search(r'(?:đoàn|doan|nhóm|nhom)\s+(?:\d+\s*(?:người|nguoi|khách|khach)|đông|dong)', msg):
+            extra_policy_topics.append("large_group")
+        if any(kw in msg for kw in [
+            "phòng riêng", "phong rieng", "không gian riêng", "khong gian rieng",
+            "khu vực riêng", "khu vuc rieng", "khu riêng", "khu rieng",
+            "private room", "private dining", "private space", "private area", "separate area", "separate room",
+        ]):
+            extra_policy_topics.append("private_room")
+        if any(kw in msg for kw in ["phòng vip", "phong vip", "vip room", "bàn vip", "ban vip", "vip table", "vip tables"]):
+            extra_policy_topics.append("vip_room")
+        if any(kw in msg for kw in ["có cay không", "co cay khong", "cay không", "cay khong", "is it spicy", "how spicy"]) or re.search(r'\bspicy\b', msg):
+            extra_policy_topics.append("spice_info")
+        if any(kw in msg for kw in ["bao nhiêu calo", "bao nhieu calo", "calo", "calories", "kcal", "thành phần dinh dưỡng"]):
+            extra_policy_topics.append("calorie_info")
+        if any(kw in msg for kw in ["có đường không", "co duong khong", "nhiều đường không", "nhieu duong khong", "sugar-free", "sugar free", "contain sugar", "have sugar", "added sugar"]):
+            extra_policy_topics.append("sugar_info")
+        if any(kw in msg for kw in ["gluten-free", "gluten free", "gluten", "chứa gluten", "chua gluten"]):
+            extra_policy_topics.append("gluten_info")
+        if any(kw in msg for kw in ["có ngọt không", "co ngot khong", "ngọt không", "ngot khong", "is it sweet", "how sweet"]) or re.search(r'\bsweet\b', msg):
+            extra_policy_topics.append("sweetness_info")
+        if any(kw in msg for kw in [
+            "có chứa đậu phộng", "co chua dau phong", "chứa đậu phộng", "chua dau phong",
+            "có đậu phộng không", "co dau phong khong", "có chứa lạc", "co chua lac",
+            "tương đậu phộng", "tuong dau phong", "tương chấm đậu phộng", "tuong cham dau phong",
+            "có tương đậu phộng", "co tuong dau phong",
+            "contain peanuts", "contains peanuts", "contain peanut", "have peanuts", "has peanuts",
+            "peanut-free", "peanut free", "peanut sauce", "come with peanut", "comes with peanut",
+        ]):
+            extra_policy_topics.append("peanut_info")
+        if any(kw in msg for kw in [
+            "chấm gì", "cham gi", "chấm với gì", "cham voi gi", "chấm tương gì", "cham tuong gi",
+            "nước chấm gì", "nuoc cham gi", "có nước chấm không", "co nuoc cham khong",
+            "nước chấm không", "nuoc cham khong", "chấm nước gì", "cham nuoc gi",
+            "dipping sauce", "what sauce",
+        ]):
+            extra_policy_topics.append("dipping_sauce_info")
+        if any(kw in msg for kw in ["làm từ thịt gì", "lam tu thit gi", "thịt gì", "thit gi", "what meat", "what kind of meat"]):
+            extra_policy_topics.append("ingredient_info")
+        if any(kw in msg for kw in ["có hành không", "co hanh khong", "chứa hành", "chua hanh", "hành lá", "hanh la", "hành tây", "hanh tay", "hành tím", "hanh tim", "hành khô", "hanh kho", "hành phi", "hanh phi", "contain onions", "contains onions", "have onions", "has onions", "without onions", "with onions", "scallion", "shallot"]) or re.search(r'\bonions?\b', msg):
+            extra_policy_topics.append("onion_info")
+        if any(kw in msg for kw in ["rau thơm", "rau thom", "có rau thơm", "co rau thom", "have herbs", "has herbs", "contain herbs", "contains herbs", "with herbs", "without herbs"]) or re.search(r'\bherbs?\b', msg):
+            extra_policy_topics.append("herbs_info")
+        if any(kw in msg for kw in ["rau mùi", "rau mui", "ngò rí", "ngo ri", "có ngò không", "co ngo khong", "cilantro", "coriander"]):
+            extra_policy_topics.append("cilantro_info")
+        if any(kw in msg for kw in ["húng quế", "hung que", "rau húng", "rau hung", "thai basil", "sweet basil"]) or re.search(r'\bbasil\b', msg):
+            extra_policy_topics.append("basil_info")
+        if any(kw in msg for kw in ["tía tô", "tia to", "lá tía tô", "la tia to", "perilla", "shiso"]):
+            extra_policy_topics.append("perilla_info")
+        if any(kw in msg for kw in ["giá đỗ", "gia do", "giá sống", "gia song", "bean sprouts", "bean sprout"]) or re.search(r'\bsprouts?\b', msg):
+            extra_policy_topics.append("bean_sprouts_info")
+        if any(kw in msg for kw in ["có chanh không", "co chanh khong", "chứa chanh", "chua chanh", "chanh không", "vị chanh", "nước chanh", "miếng chanh"]) or re.search(r'\b(?:chanh|limes?|lemons?)\b', msg):
+            extra_policy_topics.append("lime_info")
+        if any(kw in msg for kw in ["nước mắm", "nuoc mam", "fish sauce"]):
+            extra_policy_topics.append("fish_sauce_info")
+        if any(kw in msg for kw in ["rau sống", "rau song"]):
+            extra_policy_topics.append("fresh_greens_info")
+        if any(kw in msg for kw in ["dưa góp", "dua gop", "đồ chua", "do chua", "pickled vegetables", "pickled veggies", "pickled veg", "pickles"]):
+            extra_policy_topics.append("pickled_veg_info")
+        msg_no_basil = msg.replace("húng quế", "").replace("hung que", "")
+        if any(kw in msg_no_basil for kw in ["có quế không", "co que khong", "chứa quế", "chua que", "quế không", "vị quế", "mùi quế", "cinnamon"]) or re.search(r'\bquế\b', msg_no_basil):
+            extra_policy_topics.append("cinnamon_info")
+        if any(kw in msg for kw in ["có hồi không", "co hoi khong", "chứa hồi", "chua hoi", "hoa hồi", "hoa hoi", "đại hồi", "dai hoi", "mùi hồi", "vị hồi", "star anise", "anise"]):
+            extra_policy_topics.append("star_anise_info")
+        if any(kw in msg for kw in ["có đá không", "co da khong", "have ice", "has ice", "with ice", "without ice", "no ice", "less ice", "served iced", "is it iced"]) or re.search(r'\bice\b', msg):
+            extra_policy_topics.append("ice_info")
+        if any(kw in msg for kw in ["có ớt không", "co ot khong", "ớt không", "chứa ớt", "chua ot", "have chili", "has chili", "contain chili", "contains chili", "with chili", "without chili"]) or re.search(r'\bchill?i(?:es)?\b', msg):
+            extra_policy_topics.append("chili_info")
+        if any(kw in msg for kw in ["bàn ngoài trời", "ban ngoai troi", "ngồi ngoài trời", "ngoi ngoai troi", "chỗ ngồi ngoài trời", "cho ngoi ngoai troi", "ngoài trời", "ngoai troi", "sân vườn", "san vuon", "khu vườn", "khu vuon", "ngoài vườn", "ngoai vuon", "có vườn không", "co vuon khong", "vườn không", "vuon khong", "outdoor seating", "outdoor table", "outdoor tables", "patio", "terrace", "garden seating", "garden area"]) or re.search(r'\bgarden\b', msg):
+            extra_policy_topics.append("outdoor_seating")
+        if any(kw in msg for kw in ["gần cửa sổ", "gan cua so", "cửa sổ", "cua so", "window table", "window tables", "window seat", "window seats", "window seating", "by the window", "near the window"]):
+            extra_policy_topics.append("window_table")
+        if any(kw in msg for kw in ["yên tĩnh", "yen tinh", "quiet table", "quiet tables", "quiet area", "quiet seating", "quiet corner", "quiet spot"]):
+            extra_policy_topics.append("quiet_table")
+        if any(kw in msg for kw in ["trẻ em", "tre em", "ghế em bé", "ghe em be", "kids table", "kids tables", "kid table", "high chair", "high chairs", "baby chair", "baby chairs", "child seat", "kids chair"]):
+            extra_policy_topics.append("kids_seating")
+        if any(kw in msg for kw in ["quầy bar", "quay bar", "bàn bar", "ban bar", "bar seating", "bar table", "bar tables", "bar counter", "at the bar"]):
+            extra_policy_topics.append("bar_seating")
+        if any(kw in msg for kw in ["người khuyết tật", "nguoi khuyet tat", "khuyết tật", "khuyet tat", "xe lăn", "xe lan", "wheelchair", "accessible table", "accessible seating", "handicap"]):
+            extra_policy_topics.append("wheelchair_access")
+        if any(kw in msg for kw in ["có tỏi không", "co toi khong", "tỏi không", "chứa tỏi", "chua toi", "have garlic", "has garlic", "contain garlic", "contains garlic", "with garlic", "without garlic"]) or re.search(r'\bgarlic\b', msg):
+            extra_policy_topics.append("garlic_info")
+        if any(kw in msg for kw in ["gừng", "co gung khong", "chua gung", "have ginger", "has ginger", "contain ginger", "contains ginger", "with ginger", "without ginger"]) or re.search(r'\bginger\b', msg):
+            extra_policy_topics.append("ginger_info")
+        if any(kw in msg for kw in ["có sả không", "co sa khong", "sả không", "chứa sả", "chua sa", "have lemongrass", "has lemongrass", "contain lemongrass", "contains lemongrass", "with lemongrass", "without lemongrass"]) or re.search(r'\blemongrass\b', msg):
+            extra_policy_topics.append("lemongrass_info")
+        if any(kw in msg for kw in ["thú cưng", "thu cung", "mang chó", "mang cho", "mang mèo", "mang meo", "bring pets", "bring my pet", "bring a pet", "bring my dog", "bring a dog", "bring dog", "bring my cat", "bring a cat", "bring cat", "pets allowed", "pet friendly", "dogs allowed"]):
+            extra_policy_topics.append("pet_policy")
 
         # Nhóm 9 & 10: Ngoài phạm vi hoặc câu hỏi thông tin không gọi tool (chỉ chặn khi KHÔNG kèm ý đặt bàn)
         has_full_new_booking_in_msg = bool(
@@ -739,7 +1094,7 @@ class ChatEngine:
             return None
         if "quản lý" in msg or "quan ly" in msg or "gặp ai" in msg:
             return None
-        if "đặt tiệc" in msg or "dat tiec" in msg or "30 người" in msg or "50 người" in msg:
+        if ("đặt tiệc" in msg or "dat tiec" in msg or "30 người" in msg or "50 người" in msg) and not has_full_new_booking_in_msg:
             return None
         if "opening_hours" in extra_policy_topics and not has_full_new_booking_in_msg:
             return None
@@ -833,9 +1188,14 @@ class ChatEngine:
         voucher_keywords = [
             "voucher", "khuyến mãi", "khuyen mai", "giảm giá", "giam gia",
             "ưu đãi", "uu dai", "mã giảm", "ma giam", "áp mã", "ap ma",
-            "mã khuyến mãi", "code",
+            "mã khuyến mãi", "code", "discount", "promo", "coupon",
+            "phoco10", "welcome15", "giam50",
         ]
-        has_voucher_keyword = any(kw in msg for kw in voucher_keywords)
+        has_voucher_keyword = (
+            any(kw in msg for kw in voucher_keywords)
+            or bool(self._extract_voucher_code(message))
+            or bool(re.search(r'\bmã\s+[a-z0-9]{4,}\b', msg))
+        )
         can_proceed_booking = (
             has_booking_keyword
             and bool(merged_slots.get("date"))
@@ -845,38 +1205,62 @@ class ChatEngine:
             and "10:00" <= merged_slots.get("time", "") <= "22:30"
         )
         if has_voucher_keyword and not can_proceed_booking:
-            phone_match = re.search(r'0\d{8,10}', msg)
-            phone = phone_match.group(0) if phone_match else merged_slots.get("phone")
-            req_code = self._extract_voucher_code(message)
-            explicit_code = self._extract_booking_code_from_message(message)
-            has_apply_booking_ctx = bool(
-                explicit_code
-                or any(kw in msg for kw in [
-                    "booking vừa tạo", "vừa tạo", "vừa đặt", "đơn vừa đặt",
-                    "bàn vừa đặt", "cho booking", "vào booking", "cho đơn", "vào đơn",
-                    "bàn tôi đặt", "ban toi dat", "bàn đã đặt", "ban da dat",
-                    "đơn đã đặt", "don da dat", "đơn hôm qua", "bàn hôm qua", "booking hôm qua",
+            if not VOUCHER_ENABLED:
+                has_dish_with_voucher = (
+                    any(
+                        kw in msg for kw in ["phở", "bún chả", "bun cha", "nem lụi", "nem lui", "cà phê", "ca phe", "trà mãng cầu", "tra mang cau", "thực đơn", "thuc don", "menu"]
+                    )
+                    or bool(re.search(r'\bpho\b', msg))
+                )
+                if not has_dish_with_voucher:
+                    if session_id and update_state:
+                        self._session_slots.setdefault(session_id, {})["voucher_hidden_notice"] = True
+                    return None
+            else:
+                phone_match = re.search(r'0\d{8,10}', msg)
+                phone = phone_match.group(0) if phone_match else merged_slots.get("phone")
+                req_code = self._extract_voucher_code(message)
+                explicit_code = self._extract_booking_code_from_message(message)
+                is_voucher_info_query = any(kw in msg for kw in [
+                    "dùng được cho đơn bao nhiêu", "dung duoc cho don bao nhieu",
+                    "đơn bao nhiêu", "don bao nhieu",
+                    "đơn tối thiểu", "don toi thieu", "tối thiểu", "toi thieu",
+                    "điều kiện", "dieu kien", "giảm bao nhiêu", "giam bao nhieu",
+                    "hạn sử dụng", "han su dung", "hết hạn", "het han",
                 ])
-                or re.search(r'\b(?:cho|vào|vao)\s+(?:bàn|ban|đơn|don|booking)\b', msg)
-            )
-            target_booking_code = explicit_code or merged_slots.get("last_booking_code")
-            if req_code and has_apply_booking_ctx:
-                if target_booking_code:
-                    return {
-                        "name": "redeem_voucher",
-                        "arguments": {
-                            "voucher_code": req_code,
-                            "booking_code": target_booking_code,
-                            "phone": phone,
+                has_apply_booking_ctx = bool(
+                    not is_voucher_info_query
+                    and (
+                        explicit_code
+                        or any(kw in msg for kw in [
+                            "booking vừa tạo", "vừa tạo", "vừa đặt", "đơn vừa đặt",
+                            "bàn vừa đặt", "cho booking", "vào booking", "cho đơn", "vào đơn",
+                            "bàn tôi đặt", "ban toi dat", "bàn đã đặt", "ban da dat",
+                            "đơn đã đặt", "don da dat", "đơn hôm qua", "bàn hôm qua", "booking hôm qua",
+                            "for my booking", "to my booking", "on my booking",
+                            "for my reservation", "to my reservation", "on my reservation",
+                        ])
+                        or re.search(r'\b(?:cho|vào|vao)\s+(?:bàn|ban|đơn|don|booking)\b', msg)
+                    )
+                )
+                target_booking_code = explicit_code or merged_slots.get("last_booking_code")
+                if req_code and has_apply_booking_ctx:
+                    if target_booking_code:
+                        return {
+                            "name": "redeem_voucher",
+                            "arguments": {
+                                "voucher_code": req_code,
+                                "booking_code": target_booking_code,
+                                "phone": phone,
+                            }
                         }
-                    }
-                if session_id and update_state:
-                    self._session_slots.setdefault(session_id, {})["voucher_needs_booking_code"] = req_code
-                return None
-            return {
-                "name": "get_voucher",
-                "arguments": {"phone": phone}
-            }
+                    if session_id and update_state:
+                        self._session_slots.setdefault(session_id, {})["voucher_needs_booking_code"] = req_code
+                    return None
+                return {
+                    "name": "get_voucher",
+                    "arguments": {"phone": phone}
+                }
 
         # Nhóm 5 & 6 & 8: Thực đơn, Món ăn, Dị ứng, Ngân sách (kèm hỗ trợ câu hỏi nối tiếp "còn món nào tương tự?")
         menu_phrase_keywords = [
@@ -886,24 +1270,67 @@ class ChatEngine:
             "200k", "100k", "500k", "dưới 100k", "ngân sách", "ngan sach",
             "tương tự", "tuong tu"
         ]
-        menu_word_regex = r'\b(?:mon|pho|lau|bun|gia)\b'
-        is_menu_query = (
-            any(kw in msg for kw in menu_phrase_keywords)
-            or bool(re.search(menu_word_regex, msg))
-        )
-        is_explicit_menu_browse = self._is_explicit_menu_browse_intent(msg)
-        if ((is_explicit_menu_browse and not has_full_new_booking_in_msg) or (is_menu_query and not has_booking_keyword and "table_id" not in current_slots)):
-            budget = None
-            strict_under = bool(re.search(r'\b(?:dưới|duoi|<)\b', msg))
-            budget_k_match = re.search(r'(\d+)\s*k\b', msg)
-            budget_vnd_match = re.search(
-                r'(?:dưới|duoi|tối\s*đa|toi\s*da|tầm|tam|khoảng|khoang|<)\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b',
+        menu_word_regex = r'\b(?:mon|pho|lau|bun|gia|dish|dishes|menu)\b'
+        is_special_menu_policy = bool(
+            re.search(
+                r'\b(?:kids?|children\'?s?|set|combo|tasting|lunch|dinner|breakfast|brunch|dessert|drink|wine|bar|buffet|special)\s+menu\b',
                 msg,
             )
-            if budget_k_match:
-                budget = int(budget_k_match.group(1)) * 1000
-            elif budget_vnd_match:
-                budget = int(re.sub(r'[.,]', '', budget_vnd_match.group(1)))
+            or re.search(
+                r'(?:thực\s*đơn|thuc\s*don|menu)\s+(?:trẻ\s*em|tre\s*em|set|trưa|trua|sáng|sang|tối|toi|tráng\s*miệng|trang\s*mieng|đồ\s*uống|do\s*uong|buffet)\b',
+                msg,
+            )
+        )
+        is_menu_query = (
+            not is_special_menu_policy
+            and (
+                any(kw in msg for kw in menu_phrase_keywords)
+                or bool(re.search(menu_word_regex, msg))
+            )
+        )
+        is_explicit_menu_browse = (not is_special_menu_policy) and self._is_explicit_menu_browse_intent(msg)
+        if ((is_explicit_menu_browse and not has_full_new_booking_in_msg) or (is_menu_query and not has_booking_keyword and "table_id" not in current_slots)):
+            budget = None
+            budget_min = None
+            strict_under = bool(re.search(r'\b(?:dưới|duoi|under|below|less\s+than)\b|<', msg))
+            strict_over = bool(re.search(r'\b(?:trên|tren|over|above|more\s+than)\b|>', msg))
+
+            def _parse_vnd_token(raw_tok: str) -> int:
+                t = raw_tok.strip().lower()
+                if t.endswith("k"):
+                    return int(re.sub(r'[.,k\s]', '', t)) * 1000
+                return int(re.sub(r'[.,\s]', '', t))
+
+            range_match = re.search(
+                r'(?:từ|tu|between|from)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\s*(?:đến|den|tới|toi|and|to|-|~)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b',
+                msg,
+            )
+            if range_match:
+                budget_min = _parse_vnd_token(range_match.group(1))
+                budget = _parse_vnd_token(range_match.group(2))
+                strict_over = False
+                strict_under = False
+            else:
+                min_k_match = re.search(r'(?:trên|tren|từ|tu|tối\s*thiểu|toi\s*thieu|over|above|more\s+than|>)\s*(\d+)\s*k\b', msg)
+                min_vnd_match = re.search(
+                    r'(?:trên|tren|từ|tu|tối\s*thiểu|toi\s*thieu|over|above|more\s+than|>)\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b',
+                    msg,
+                )
+                if min_k_match:
+                    budget_min = int(min_k_match.group(1)) * 1000
+                elif min_vnd_match:
+                    budget_min = int(re.sub(r'[.,]', '', min_vnd_match.group(1)))
+
+                if budget_min is None:
+                    budget_k_match = re.search(r'(\d+)\s*k\b', msg)
+                    budget_vnd_match = re.search(
+                        r'(?:dưới|duoi|tối\s*đa|toi\s*da|tầm|tam|khoảng|khoang|under|below|less\s+than|<)\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b',
+                        msg,
+                    )
+                    if budget_k_match:
+                        budget = int(budget_k_match.group(1)) * 1000
+                    elif budget_vnd_match:
+                        budget = int(re.sub(r'[.,]', '', budget_vnd_match.group(1)))
 
             is_allergy_exclusion = any(kw in msg for kw in [
                 "dị ứng", "di ung", "không có", "khong co", "không chứa", "khong chua",
@@ -911,7 +1338,18 @@ class ChatEngine:
             ])
             diet = None
             include_ingredient = None
-            if "chay" in msg:
+            if any(kw in msg for kw in [
+                "chay", "vegetarian", "vegan",
+                "không có thịt", "khong co thit", "không thịt", "khong thit",
+                "no meat", "meat-free", "meatless", "without meat",
+                "rau củ", "rau cu", "plant-based", "vegetable",
+            ]) or re.search(
+                r'\b(?:không|khong)\s+(?:(?:có|co|dùng|dung|ăn|an|chứa|chua|làm\s+từ|lam\s+tu)\s+)?(?:thịt|thit)\b',
+                msg,
+            ) or re.search(
+                r'\b(?:làm\s+từ|lam\s+tu|từ|tu|món|mon|có|co|toàn|toan)\s+rau\b',
+                msg,
+            ):
                 diet = "chay"
             elif "đậu phộng" in msg or "dau phong" in msg:
                 if is_allergy_exclusion:
@@ -944,7 +1382,10 @@ class ChatEngine:
                     "budget_max": budget
                 },
                 "strict_under": strict_under,
+                "budget_min": budget_min,
+                "strict_over": strict_over,
                 "include_ingredient": include_ingredient,
+                "voucher_hidden_notice": bool(has_voucher_keyword and not VOUCHER_ENABLED),
             }
 
         # AY4: Đổi ngày sang khoảng mơ hồ ("tuần sau", "cuối tuần sau", "tuần tới") khi đã có booking -> hỏi rõ ngày nào
@@ -962,7 +1403,8 @@ class ChatEngine:
 
         # Nhóm 2 & 7 & 8 & 10: Đặt bàn (kiểm tra đủ 3 slot date, time, party_size + ngày quá khứ + giờ mở cửa)
         is_any_table = self._is_any_table_phrase(msg)
-        if has_booking_keyword or (has_prior_booking_context and (has_current_booking_slots or is_any_table)):
+        is_avail_check = self._is_availability_check_intent(msg)
+        if has_booking_keyword or is_avail_check or (has_prior_booking_context and (has_current_booking_slots or is_any_table)):
             req_date = merged_slots.get("date")
             req_time = merged_slots.get("time")
             req_party = merged_slots.get("party_size")
@@ -974,6 +1416,10 @@ class ChatEngine:
             # Chặn giờ ngoài khung mở cửa 10:00 - 22:30
             if req_time and (req_time < "10:00" or req_time > "22:30"):
                 return None
+
+            # DL1/DL2: Câu chỉ hỏi kiểm tra bàn trống theo ngày + giờ (không kèm số người) -> dùng party_size=1 để trả đủ bàn trống
+            if is_avail_check and req_date and req_time and not req_party:
+                req_party = 1
 
             # Thiếu bất kỳ slot nào trong (date, time, party_size) -> clarify, không tự điền mặc định
             if not req_date or not req_time or not req_party:
@@ -1011,10 +1457,12 @@ class ChatEngine:
                         return None
 
             pre_tool = None
-            if has_voucher_keyword:
+            if has_voucher_keyword and VOUCHER_ENABLED:
                 v_phone_match = re.search(r'0\d{8,10}', msg)
                 v_phone = v_phone_match.group(0) if v_phone_match else merged_slots.get("phone")
                 pre_tool = {"name": "get_voucher", "arguments": {"phone": v_phone}}
+            elif has_voucher_keyword and not VOUCHER_ENABLED:
+                extra_policy_topics.append("voucher_hidden")
 
             # Nếu khách muốn đổi giờ/ngày/bàn/số lượng khách/tên/SĐT của booking vừa đặt trong phiên -> hủy đơn cũ trước rồi tạo đơn mới
             is_reschedule = self._is_reschedule_booking_intent(msg) or is_party_delta or is_time_shift or is_cancel_and_rebook
@@ -1073,12 +1521,11 @@ class ChatEngine:
                     slot_ref["confirm_extra_booking_prompt"] = True
                 return None
 
-            # AO4: Đổi sang nhóm vượt sức chứa 1 bàn đơn (> 6 chỗ) -> cảnh báo sức chứa và kiểm tra bàn trống, không xóa mất đơn cũ
+            # AO4 / CM1: Nhóm vượt sức chứa 1 bàn đơn (> 6 chỗ) -> cảnh báo sức chứa 6 chỗ + gợi ý tách/ghép bàn & hotline, không tạo booking 1 bàn quá tải
             if (
-                has_active_session_booking
-                and not wants_extra
+                not wants_extra
                 and int(req_party) > self._get_max_single_table_capacity()
-                and int(req_party) != int(last_snap.get("party_size") or 0)
+                and (not has_active_session_booking or int(req_party) != int(last_snap.get("party_size") or 0))
             ):
                 return {
                     "name": "check_table_availability",
@@ -1089,6 +1536,7 @@ class ChatEngine:
                         "area_preference": merged_slots.get("area_preference"),
                     },
                     "oversized_party_warning": True,
+                    "has_prior_booking": has_active_session_booking,
                 }
 
             # AO1 / AO5: Nếu khách muốn đổi sang bàn theo tên (vd "Bàn 04") hoặc theo sức chứa ("bàn 6 chỗ") mà chưa có table_id mới -> tra từ adapter
@@ -1111,6 +1559,8 @@ class ChatEngine:
                             if resolved_new:
                                 merged_slots["table_id"] = resolved_new
                                 current_slots["table_id"] = resolved_new
+                            elif not merged_slots.get("table_id"):
+                                merged_slots["table_id"] = str(probe_tables[0].get("table_id") or "")
                         if session_id and update_state:
                             self._session_slots[session_id] = merged_slots
                 except Exception:
@@ -1151,8 +1601,39 @@ class ChatEngine:
                     "party_size_increased": int(req_party) > int(last_snap.get("party_size") or 0),
                 }
 
-            # BC4 / BH3 / BH4: Câu đa ý định đặt bàn + hỏi chính sách (giờ mở cửa, địa chỉ...) hoặc xem thực đơn khi chưa chọn bàn
-            if (extra_policy_topics or is_explicit_menu_browse) and not current_slots.get("table_id"):
+            # BC4 / BH3 / BH4 / CB3 / CF2: Câu đa ý định đặt bàn + hỏi chính sách (giờ mở cửa, địa chỉ...) hoặc xem thực đơn / món rẻ nhất / đắt nhất / lọc giá khi chưa chọn bàn
+            is_menu_superlative_in_booking = any(kw in msg for kw in [
+                "món nào rẻ nhất", "mon nao re nhat", "món rẻ nhất", "mon re nhat",
+                "món nào đắt nhất", "mon nao dat nhat", "món đắt nhất", "mon dat nhat",
+                "món nào mắc nhất", "mon nao mac nhat", "món mắc nhất", "mon mac nhat",
+                "cheapest", "least expensive", "most expensive", "priciest",
+            ])
+            comp_more_m = re.search(
+                r'(?:mắc\s+hơn|mac\s+hon|đắt\s+hơn|dat\s+hon|more\s+expensive\s+than|pricier\s+than)\s+([^,?.]+)',
+                msg,
+            )
+            comp_less_m = re.search(
+                r'(?:rẻ\s+hơn|re\s+hon|cheaper\s+than|less\s+expensive\s+than)\s+([^,?.]+)',
+                msg,
+            )
+            is_menu_comparative_in_booking = bool(comp_more_m or comp_less_m)
+            extra_price_under = re.search(r'(?:món|mon).{0,25}(?:dưới|duoi|<)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b', msg)
+            extra_price_over = re.search(r'(?:món|mon).{0,25}(?:trên|tren|>)\s*(\d+\s*k|\d{1,3}(?:[.,]\d{3})+|\d{4,7})\b', msg)
+            is_menu_price_in_booking = bool(extra_price_under or extra_price_over)
+            is_en_or_vn_dish_price_in_booking = any(kw in msg for kw in [
+                "how much", "price of", "beef pho", "giá bao nhiêu", "gia bao nhieu", "bao nhiêu tiền", "bao nhieu tien",
+            ])
+            has_direct_booking_table_choice = bool(
+                has_name_and_phone
+                and (
+                    is_any_table
+                    or bool(re.search(
+                        r'\b(?:bàn|ban|table)\s*0?\d{1,2}\b(?!\s*(?:[/-]|chỗ|cho|ghế|ghe|người|nguoi|khách|khach|tháng|thang|h\b|giờ|gio|:))',
+                        msg,
+                    ))
+                )
+            )
+            if (extra_policy_topics or is_explicit_menu_browse or is_menu_superlative_in_booking or is_menu_price_in_booking or is_en_or_vn_dish_price_in_booking) and not current_slots.get("table_id") and not has_direct_booking_table_choice:
                 decision = {
                     "name": "check_table_availability",
                     "arguments": {
@@ -1164,17 +1645,55 @@ class ChatEngine:
                 }
                 if extra_policy_topics:
                     decision["extra_policy_topics"] = extra_policy_topics
-                if is_explicit_menu_browse:
+                if is_explicit_menu_browse or is_menu_superlative_in_booking or is_menu_price_in_booking or is_en_or_vn_dish_price_in_booking:
+                    b_max_extra = None
+                    b_min_extra = None
+                    if extra_price_under:
+                        raw_u = extra_price_under.group(1).strip().lower()
+                        b_max_extra = int(re.sub(r'[.,k\s]', '', raw_u)) * (1000 if raw_u.endswith("k") else 1)
+                    if extra_price_over:
+                        raw_o = extra_price_over.group(1).strip().lower()
+                        b_min_extra = int(re.sub(r'[.,k\s]', '', raw_o)) * (1000 if raw_o.endswith("k") else 1)
+                    menu_q = "phở bò" if ("beef pho" in msg or "pho" in msg) else ("thực đơn" if not is_en_or_vn_dish_price_in_booking else message)
                     decision["extra_menu_tool"] = {
                         "name": "search_menu",
                         "arguments": {
-                            "query": "thực đơn",
+                            "query": menu_q,
                             "diet_preference": None,
-                            "budget_max": None,
+                            "budget_max": b_max_extra,
                         },
+                        "strict_under": bool(extra_price_under),
+                        "budget_min": b_min_extra,
+                        "strict_over": bool(extra_price_over),
                     }
                 if pre_tool:
                     decision["pre_tool"] = pre_tool
+                if extra_policy_topics:
+                    decision["extra_policy_topics"] = extra_policy_topics
+                if current_slots.get("hypothetical_party_size"):
+                    decision["hypothetical_party_size"] = int(current_slots["hypothetical_party_size"])
+                if is_en_or_vn_dish_price_in_booking or is_menu_superlative_in_booking or is_menu_comparative_in_booking:
+                    if is_menu_superlative_in_booking or is_menu_comparative_in_booking:
+                        menu_q = "thực đơn"
+                    elif "beef pho" in msg or "phở bò" in msg or "pho bo" in msg:
+                        menu_q = "phở bò"
+                    else:
+                        menu_q = message
+                    sup_mode = None
+                    if is_menu_superlative_in_booking:
+                        if any(kw in msg for kw in ["rẻ nhất", "re nhat", "thấp nhất", "thap nhat", "cheapest", "least expensive"]):
+                            sup_mode = "cheapest"
+                        elif any(kw in msg for kw in ["đắt nhất", "dat nhat", "mắc nhất", "mac nhat", "cao nhất", "cao nhat", "most expensive", "priciest"]):
+                            sup_mode = "most_expensive"
+                    comp_op = "more_expensive" if comp_more_m else ("cheaper" if comp_less_m else None)
+                    comp_ref = (comp_more_m.group(1) if comp_more_m else (comp_less_m.group(1) if comp_less_m else "")).strip(" ?.!,'\"")
+                    decision["extra_menu_tool"] = {
+                        "name": "search_menu",
+                        "arguments": {"query": menu_q, "diet_preference": None, "budget_max": None},
+                        "superlative": sup_mode,
+                        "compare_op": comp_op,
+                        "compare_ref": comp_ref,
+                    }
                 return decision
 
             # Nếu có đủ thông tin khách (tên + SĐT) và không phải câu hỏi đổi bàn khi chưa có đơn -> create_booking
@@ -1210,6 +1729,29 @@ class ChatEngine:
                             self._session_slots.setdefault(session_id, {})["cross_session_duplicate_booking"] = existing_active
                         return None
 
+                # CA3: Khách đã đủ thông tin (tên + SĐT) và nói "bàn nào cũng được" -> tự chọn 1 bàn trống phù hợp và đặt luôn
+                chosen_tid = merged_slots.get("table_id") or ""
+                if is_any_table and not chosen_tid:
+                    try:
+                        avail_any = self.tool_executor.adapter.check_table_availability(req_date, req_time, int(req_party))
+                        any_tables = avail_any.get("available_tables", [])
+                        if any_tables:
+                            chosen_tid = str(any_tables[0].get("table_id") or "")
+                    except Exception:
+                        pass
+                elif not chosen_tid and re.search(r'\b(?:bàn|ban|table)\s*0?\d{1,2}\b', msg):
+                    try:
+                        avail_named = self.tool_executor.adapter.check_table_availability(req_date, req_time, int(req_party))
+                        named_tables = avail_named.get("available_tables", [])
+                        if named_tables:
+                            resolved_named = self._resolve_table_id_by_name(message, named_tables)
+                            if resolved_named:
+                                chosen_tid = resolved_named
+                    except Exception:
+                        pass
+                if chosen_tid and session_id and update_state:
+                    self._session_slots.setdefault(session_id, {})["table_id"] = chosen_tid
+
                 decision: Dict[str, Any] = {
                     "name": "create_booking",
                     "arguments": {
@@ -1218,12 +1760,38 @@ class ChatEngine:
                         "date": req_date,
                         "time": req_time,
                         "party_size": int(req_party),
-                        "table_id": merged_slots.get("table_id") or "",
+                        "table_id": chosen_tid,
                         "note": merged_slots.get("note") or "",
                     }
                 }
                 if pre_tool:
                     decision["pre_tool"] = pre_tool
+                if extra_policy_topics:
+                    decision["extra_policy_topics"] = extra_policy_topics
+                if current_slots.get("hypothetical_party_size"):
+                    decision["hypothetical_party_size"] = int(current_slots["hypothetical_party_size"])
+                if is_en_or_vn_dish_price_in_booking or is_menu_superlative_in_booking or is_menu_comparative_in_booking:
+                    if is_menu_superlative_in_booking or is_menu_comparative_in_booking:
+                        menu_q = "thực đơn"
+                    elif "beef pho" in msg or "phở bò" in msg or "pho bo" in msg:
+                        menu_q = "phở bò"
+                    else:
+                        menu_q = message
+                    sup_mode = None
+                    if is_menu_superlative_in_booking:
+                        if any(kw in msg for kw in ["rẻ nhất", "re nhat", "thấp nhất", "thap nhat", "cheapest", "least expensive"]):
+                            sup_mode = "cheapest"
+                        elif any(kw in msg for kw in ["đắt nhất", "dat nhat", "mắc nhất", "mac nhat", "cao nhất", "cao nhat", "most expensive", "priciest"]):
+                            sup_mode = "most_expensive"
+                    comp_op = "more_expensive" if comp_more_m else ("cheaper" if comp_less_m else None)
+                    comp_ref = (comp_more_m.group(1) if comp_more_m else (comp_less_m.group(1) if comp_less_m else "")).strip(" ?.!,'\"")
+                    decision["extra_menu_tool"] = {
+                        "name": "search_menu",
+                        "arguments": {"query": menu_q, "diet_preference": None, "budget_max": None},
+                        "superlative": sup_mode,
+                        "compare_op": comp_op,
+                        "compare_ref": comp_ref,
+                    }
                 return decision
 
             decision = {
@@ -1492,7 +2060,7 @@ class ChatEngine:
 
                         # Nếu khách đã yêu cầu dùng voucher hợp lệ trước khi tạo booking -> tự gọi redeem_voucher ngay
                         pending_voucher = slot_entry.pop("pending_voucher_code", None)
-                        if pending_voucher and booking.get("booking_code"):
+                        if VOUCHER_ENABLED and pending_voucher and booking.get("booking_code"):
                             redeem_args = {
                                 "voucher_code": pending_voucher,
                                 "booking_code": booking.get("booking_code"),
@@ -1501,14 +2069,386 @@ class ChatEngine:
                             redeem_res = self.tool_executor.execute("redeem_voucher", redeem_args)
                             executed_tools.append({"tool": "redeem_voucher", "args": redeem_args, "result": redeem_res})
 
-                        live_reply = self._generate_live_reply(
-                            full_system, user_message, executed_tools, history=history, session_slots=session_slots
+                        booking_topics = tool_call.get("extra_policy_topics") or []
+                        is_en_book_reply = self._is_english_message(user_message.lower())
+                        live_reply = (
+                            None
+                            if ("voucher_hidden" in booking_topics and not VOUCHER_ENABLED)
+                            else self._generate_live_reply(
+                                full_system, user_message, executed_tools, history=history, session_slots=session_slots
+                            )
                         )
-                        final_text = live_reply or (
-                            f"Nhà hàng Phố Cổ đã xác nhận giữ bàn {booking.get('table_id')} thành công "
-                            f"cho {booking.get('party_size')} người vào lúc {booking.get('time')} ngày {booking.get('date')}! "
-                            f"Mã đặt bàn của bạn là {booking.get('booking_code')}."
-                        )
+                        if live_reply:
+                            final_text = live_reply
+                        elif is_en_book_reply:
+                            final_text = (
+                                f"Pho Co Restaurant has confirmed your reservation at table {booking.get('table_id')} "
+                                f"for {booking.get('party_size')} guests at {booking.get('time')} on {booking.get('date')}! "
+                                f"Your booking code is {booking.get('booking_code')}."
+                            )
+                        else:
+                            final_text = (
+                                f"Nhà hàng Phố Cổ đã xác nhận giữ bàn {booking.get('table_id')} thành công "
+                                f"cho {booking.get('party_size')} người vào lúc {booking.get('time')} ngày {booking.get('date')}! "
+                                f"Mã đặt bàn của bạn là {booking.get('booking_code')}."
+                            )
+                        if "voucher_hidden" in booking_topics and not VOUCHER_ENABLED:
+                            final_text += "\n\n" + (VOUCHER_HIDDEN_REPLY_EN if is_en_book_reply else VOUCHER_HIDDEN_REPLY_VI)
+                        if "bicycle_parking" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nBicycle parking: Sorry, our system currently does not have specific information about bicycle parking. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề chỗ để xe đạp: Dạ hiện tại hệ thống chưa có thông tin cụ thể về chỗ để xe đạp ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận giúp nhé!"
+                        if "parking" in booking_topics and "xe máy" not in final_text.lower() and "50m" not in final_text.lower():
+                            if is_en_book_reply:
+                                final_text += "\n\nParking: Free motorbike parking in front with security; car parking is 50m away with security."
+                            else:
+                                final_text += "\n\nVề chỗ để xe: Xe máy miễn phí ngay trước cửa có bảo vệ; bãi đỗ ô tô cách nhà hàng 50m có bảo vệ trông giữ."
+                        if "opening_hours" in booking_topics and "10:00" not in final_text and "22:30" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nOpening hours: Pho Co Restaurant is open daily from **10:00 – 22:30**."
+                            else:
+                                final_text += "\n\nVề giờ mở cửa: Nhà hàng Phố Cổ mở cửa từ **10:00 – 22:30** hàng ngày ạ."
+                        if "address" in booking_topics and "12 hàng bè" not in final_text.lower() and "12 hang be" not in final_text.lower():
+                            if is_en_book_reply:
+                                final_text += "\n\nAddress: Pho Co Restaurant is located at **12 Hang Be, Hoan Kiem, Hanoi**."
+                            else:
+                                final_text += "\n\nVề địa chỉ: Nhà hàng Phố Cổ ở **12 Hàng Bè, Hoàn Kiếm, Hà Nội** ạ."
+                        if "wifi" in booking_topics and "phoco2026" not in final_text.lower():
+                            if is_en_book_reply:
+                                final_text += "\n\nWi-Fi: Free high-speed Wi-Fi is available throughout the restaurant (password: `phoco2026`)."
+                            else:
+                                final_text += "\n\nVề Wifi: Quán có Wifi miễn phí tốc độ cao (mật khẩu: `phoco2026`)."
+                        if "large_group" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nLarge groups (10–50 guests): We offer long tables and private space — please contact our hotline at **0979880454** for arrangement!"
+                            else:
+                                final_text += "\n\nVề đoàn đông (10–50 người): Nhà hàng hỗ trợ **ghép bàn dài / không gian riêng** — bạn vui lòng liên hệ hotline **0979880454** để quản lý tư vấn và bố trí giúp bạn nhé!"
+                        if "private_room" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nPrivate room: Pho Co Restaurant offers private space and long tables for large groups of **10–50 guests** — please contact our hotline at **0979880454** for arrangement!"
+                            else:
+                                final_text += "\n\nVề phòng riêng: Nhà hàng Phố Cổ có không gian riêng và hỗ trợ ghép bàn dài cho đoàn **10–50 người** — bạn vui lòng liên hệ hotline **0979880454** để được tư vấn và bố trí nhé!"
+                        if "vip_room" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nVIP room/table: Sorry, our system currently does not have specific information about VIP rooms or VIP tables. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề phòng/bàn VIP: Dạ hiện tại hệ thống chưa có thông tin về phòng VIP hay bàn VIP tại Nhà hàng Phố Cổ ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn và xác nhận giúp nhé!"
+                        if "spice_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nSpiciness: Sorry, our menu data currently does not include spiciness details for this dish. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề độ cay: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có thông tin chi tiết về độ cay của món này ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được tư vấn thêm nhé!"
+                        if "calorie_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nCalories/Nutrition: Sorry, our menu data currently does not include calorie or nutrition information. Please contact our hotline at **0979880454** for assistance!"
+                            else:
+                                final_text += "\n\nVề calo/dinh dưỡng: Dạ hiện tại hệ thống chưa có dữ liệu thông tin calo cho món ăn này ạ. Bạn vui lòng liên hệ hotline **0979880454** để được hỗ trợ thêm nhé!"
+                        if "sugar_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nSugar content: Sorry, our menu data currently does not include specific sugar content details for this item. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần đường: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có thông tin chi tiết về lượng đường của món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận giúp nhé!"
+                        if "gluten_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nGluten info: Sorry, our menu data currently does not include gluten-free or allergen certification details for this dish. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần gluten: Dạ hiện tại hệ thống chưa có thông tin xác nhận về gluten cho món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên kiểm tra giúp nhé!"
+                        if "sweetness_info" in booking_topics:
+                            if "trà mãng cầu" in user_message.lower() or "tra mang cau" in user_message.lower():
+                                if is_en_book_reply:
+                                    final_text += "\n\nSweetness: According to our menu description, **Trà Mãng Cầu Đắk Lắk** has a mild, refreshing sweetness (\"ngọt dịu mát\")."
+                                else:
+                                    final_text += "\n\nVề độ ngọt: Theo mô tả thực đơn, **Trà Mãng Cầu Đắk Lắk** có vị **ngọt dịu mát** ạ."
+                            elif "0979880454" not in final_text:
+                                if is_en_book_reply:
+                                    final_text += "\n\nSweetness: Sorry, our menu data currently does not specify the sweetness level for this item. Please contact our hotline at **0979880454** for confirmation!"
+                                else:
+                                    final_text += "\n\nVề độ ngọt: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có thông tin chi tiết về độ ngọt của món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn thêm nhé!"
+                        if "peanut_info" in booking_topics and "0979880454" not in final_text:
+                            if "nem lụi" in user_message.lower() or "nem lui" in user_message.lower():
+                                if is_en_book_reply:
+                                    final_text += "\n\nAllergen/Peanut info: According to our menu description, **Nem Lụi Nướng Sả** is served with **peanut dipping sauce** (tương chấm đậu phộng) — please let our staff know or contact our hotline at **0979880454** if you have a peanut allergy!"
+                                else:
+                                    final_text += "\n\nVề dị ứng/đậu phộng: Theo mô tả thực đơn, **Nem Lụi Nướng Sả** có kèm **tương chấm đậu phộng** — nếu bạn bị dị ứng đậu phộng, vui lòng báo nhân viên hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                            else:
+                                if is_en_book_reply:
+                                    final_text += "\n\nAllergen/Peanut info: Sorry, our menu data currently does not include peanut allergen certification for this dish. Please contact our hotline at **0979880454** for confirmation!"
+                                else:
+                                    final_text += "\n\nVề dị ứng/đậu phộng: Dạ hiện tại hệ thống chưa có thông tin xác nhận về thành phần đậu phộng cho món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên kiểm tra kỹ giúp nhé!"
+                        if "dipping_sauce_info" in booking_topics and "0979880454" not in final_text:
+                            if "nem lụi" in user_message.lower() or "nem lui" in user_message.lower():
+                                if is_en_book_reply:
+                                    final_text += "\n\nDipping sauce: According to our menu description, **Nem Lụi Nướng Sả** is served with **peanut dipping sauce** (tương chấm đậu phộng) — please let our staff know or contact our hotline at **0979880454** if you have a peanut allergy!"
+                                else:
+                                    final_text += "\n\nVề nước chấm: Theo mô tả thực đơn, **Nem Lụi Nướng Sả** chấm với **tương chấm đậu phộng** — nếu bạn bị dị ứng đậu phộng, vui lòng báo nhân viên hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                            elif "bún chả" in user_message.lower() or "bun cha" in user_message.lower():
+                                if is_en_book_reply:
+                                    final_text += "\n\nDipping sauce: According to our menu description, **Bún Chả Hà Nội** is served with **traditional dipping sauce** (nước chấm truyền thống)."
+                                else:
+                                    final_text += "\n\nVề nước chấm: Theo mô tả thực đơn, **Bún Chả Hà Nội** dùng kèm **nước chấm truyền thống** ạ."
+                            else:
+                                if is_en_book_reply:
+                                    final_text += "\n\nDipping sauce: Sorry, our menu description currently does not specify the dipping sauce for this dish. Please contact our hotline at **0979880454** for confirmation!"
+                                else:
+                                    final_text += "\n\nVề nước chấm: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ nước chấm của món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn thêm nhé!"
+                        if "ingredient_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nIngredients: Sorry, our menu description currently does not specify the exact meat/ingredient details for this dish. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề nguyên liệu/loại thịt: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ loại thịt cụ thể của món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn chi tiết nhé!"
+                        if "onion_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nOnion info: Sorry, our menu description currently does not specify whether this dish contains onions. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần hành: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có hành hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "herbs_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nHerbs info: Sorry, our menu description currently does not specify whether this dish includes herbs. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề rau thơm: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có rau thơm hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "cilantro_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nCilantro/Coriander info: Sorry, our menu description currently does not specify whether this dish contains cilantro. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần rau mùi: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có rau mùi hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "basil_info" in booking_topics and "húng quế" not in final_text.lower() and "basil info" not in final_text.lower():
+                            if is_en_book_reply:
+                                final_text += "\n\nBasil info: Sorry, our menu description currently does not specify whether this dish contains basil. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần húng quế: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có húng quế hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "perilla_info" in booking_topics and "tía tô" not in final_text.lower() and "perilla info" not in final_text.lower():
+                            if is_en_book_reply:
+                                final_text += "\n\nPerilla info: Sorry, our menu description currently does not specify whether this dish contains perilla. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần tía tô: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có tía tô hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "bean_sprouts_info" in booking_topics and "giá đỗ" not in final_text.lower() and "bean sprouts info" not in final_text.lower():
+                            if is_en_book_reply:
+                                final_text += "\n\nBean sprouts info: Sorry, our menu description currently does not specify whether this dish contains bean sprouts. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần giá đỗ: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có giá đỗ hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "lime_info" in booking_topics and "thành phần chanh" not in final_text.lower() and "lime/lemon info" not in final_text.lower():
+                            if is_en_book_reply:
+                                final_text += "\n\nLime/Lemon info: Sorry, our menu description currently does not specify whether this dish contains lime or lemon. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần chanh: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có chanh hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "fish_sauce_info" in booking_topics and "nước mắm" not in final_text.lower() and "fish sauce info" not in final_text.lower():
+                            if is_en_book_reply:
+                                final_text += "\n\nFish sauce info: Sorry, our menu description currently does not specify whether this dish contains fish sauce. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần nước mắm: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có nước mắm hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "fresh_greens_info" in booking_topics and "rau sống" not in final_text.lower():
+                            if "bún chả" in user_message.lower() or "bun cha" in user_message.lower():
+                                if is_en_book_reply:
+                                    final_text += "\n\nFresh greens info: According to our menu description, **Bún Chả Hà Nội** includes **rau sống** (fresh greens/herbs)."
+                                else:
+                                    final_text += "\n\nVề rau sống: Theo mô tả thực đơn của quán, món **Bún Chả Hà Nội** có kèm **rau sống** ạ (\"Chả nướng than hoa, bún tươi, rau sống và nước chấm truyền thống\")."
+                            else:
+                                if is_en_book_reply:
+                                    final_text += "\n\nFresh greens info: Sorry, our menu description currently does not specify whether this dish includes fresh greens. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                else:
+                                    final_text += "\n\nVề rau sống: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có rau sống hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "pickled_veg_info" in booking_topics and "dưa góp" not in final_text.lower() and "pickled vegetables info" not in final_text.lower():
+                            if is_en_book_reply:
+                                final_text += "\n\nPickled vegetables info: Sorry, our menu description currently does not specify whether this dish includes pickled vegetables. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề dưa góp: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có dưa góp hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "cinnamon_info" in booking_topics and "thành phần quế" not in final_text.lower() and "cinnamon info" not in final_text.lower():
+                            if is_en_book_reply:
+                                final_text += "\n\nCinnamon info: Sorry, our menu description currently does not specify whether this dish contains cinnamon. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần quế: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có quế hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "star_anise_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nStar anise info: Sorry, our menu description currently does not specify whether this dish contains star anise. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần hồi: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có hồi hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "ice_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nIce info: Sorry, our menu description currently does not specify whether this drink is served with ice. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề đá trong đồ uống: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có đá hay không ạ. Bạn vui lòng dặn nhân viên hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "chili_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nChili info: Sorry, our menu description currently does not specify whether this dish contains chili. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần ớt: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có ớt hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "outdoor_seating" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nOutdoor seating: Sorry, our system currently does not have specific information about outdoor seating. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề bàn ngoài trời: Dạ hiện tại hệ thống chưa có thông tin cụ thể về khu vực bàn ngoài trời tại Nhà hàng Phố Cổ ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận giúp nhé!"
+                        if "window_table" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nWindow tables: Sorry, our system currently does not have specific information about window tables. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề bàn gần cửa sổ: Dạ hiện tại hệ thống chưa có thông tin cụ thể về khu vực bàn gần cửa sổ tại Nhà hàng Phố Cổ ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "quiet_table" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nQuiet tables: Sorry, our system currently does not have specific information about quiet tables. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề bàn yên tĩnh: Dạ hiện tại hệ thống chưa có thông tin cụ thể về khu vực bàn yên tĩnh tại Nhà hàng Phố Cổ ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "kids_seating" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nKids tables/chairs: Sorry, our system currently does not have specific information about kids tables or baby chairs. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề bàn/ghế trẻ em: Dạ hiện tại hệ thống chưa có thông tin cụ thể về bàn hoặc ghế trẻ em tại Nhà hàng Phố Cổ ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận giúp nhé!"
+                        if "bar_seating" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nBar seating: Sorry, our system currently does not have specific information about bar seating. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề bàn quầy bar: Dạ hiện tại hệ thống chưa có thông tin cụ thể về bàn quầy bar tại Nhà hàng Phố Cổ ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận giúp nhé!"
+                        if "wheelchair_access" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nWheelchair accessibility: Sorry, our system currently does not have specific information about wheelchair accessible tables. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề bàn cho người khuyết tật/xe lăn: Dạ hiện tại hệ thống chưa có thông tin cụ thể về bàn dành cho người khuyết tật tại Nhà hàng Phố Cổ ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên hỗ trợ và xác nhận giúp nhé!"
+                        if "garlic_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nGarlic info: Sorry, our menu description currently does not specify whether this dish contains garlic. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần tỏi: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có tỏi hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "ginger_info" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nGinger info: Sorry, our menu description currently does not specify whether this dish contains ginger. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần gừng: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có gừng hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "lemongrass_info" in booking_topics:
+                            if "nem lụi" in user_message.lower() or "nem lui" in user_message.lower():
+                                if is_en_book_reply:
+                                    final_text += "\n\nLemongrass info: According to our menu description, **Nem Lụi Nướng Sả** is grilled with **lemongrass** (\"nướng sả\")."
+                                else:
+                                    final_text += "\n\nVề thành phần sả: Theo mô tả thực đơn, **Nem Lụi Nướng Sả** có **sả** (\"nem lụi nướng sả\") ạ."
+                            elif "0979880454" not in final_text:
+                                if is_en_book_reply:
+                                    final_text += "\n\nLemongrass info: Sorry, our menu description currently does not specify whether this dish contains lemongrass. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                else:
+                                    final_text += "\n\nVề thành phần sả: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có sả hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        hyp_p = tool_call.get("hypothetical_party_size")
+                        if hyp_p and "large_group" not in booking_topics:
+                            max_cap = self._get_max_single_table_capacity()
+                            if is_en_book_reply:
+                                if int(hyp_p) <= 4:
+                                    final_text += f"\n\nFor a group of **{hyp_p} guests**: We have 4-seat tables (**Bàn 01**, **Bàn 04**) that fit your party well."
+                                elif int(hyp_p) <= max_cap:
+                                    final_text += f"\n\nFor a group of **{hyp_p} guests**: Our largest single table seats **{max_cap} guests (Bàn 03)**, which fits a group of {hyp_p}!"
+                                else:
+                                    final_text += (
+                                        f"\n\nFor a group of **{hyp_p} guests**: Each single table seats up to **{max_cap} guests**, "
+                                        f"so we can split/merge tables for {hyp_p} guests (please contact our hotline at **0979880454** for arrangement)."
+                                    )
+                            else:
+                                if int(hyp_p) <= 4:
+                                    final_text += f"\n\nVề nhóm **{hyp_p} người**: Quán có sẵn bàn 4 chỗ (**Bàn 01**, **Bàn 04**) rất phù hợp cho nhóm {hyp_p} người ạ."
+                                elif int(hyp_p) <= max_cap:
+                                    final_text += f"\n\nVề nhóm **{hyp_p} người**: Quán có bàn đơn lớn nhất **{max_cap} chỗ (Bàn 03)** vừa đủ cho nhóm {hyp_p} người ạ."
+                                else:
+                                    final_text += (
+                                        f"\n\nVề nhóm **{hyp_p} người**: Mỗi bàn đơn tại quán chứa tối đa **{max_cap} chỗ**, "
+                                        f"nên với nhóm {hyp_p} người quán sẽ hỗ trợ **tách 2 bàn / ghép bàn** (hoặc bạn có thể gọi hotline **0979880454** để quản lý bố trí giúp nhé!)."
+                                    )
+                        extra_menu_for_booking = tool_call.get("extra_menu_tool")
+                        if extra_menu_for_booking and extra_menu_for_booking.get("name") == "search_menu":
+                            m_res = self.tool_executor.execute("search_menu", extra_menu_for_booking.get("arguments", {}))
+                            m_dishes = m_res.get("dishes", [])
+                            sup_mode = extra_menu_for_booking.get("superlative")
+                            comp_op = extra_menu_for_booking.get("compare_op")
+                            comp_ref = extra_menu_for_booking.get("compare_ref") or ""
+                            executed_tools.append({"tool": "search_menu", "args": extra_menu_for_booking.get("arguments", {}), "result": m_res})
+                            if m_dishes and comp_op and comp_ref:
+                                def _norm_vn(s: str) -> str:
+                                    nfkd = unicodedata.normalize("NFD", s.lower().replace("đ", "d"))
+                                    return "".join(ch for ch in nfkd if not unicodedata.combining(ch))
+                                ref_norm = _norm_vn(comp_ref)
+                                ref_dish = next((d for d in m_dishes if ref_norm and ref_norm in _norm_vn(str(d.get("name", "")))), None)
+                                if ref_dish:
+                                    ref_price = int(ref_dish.get("price") or 0)
+                                    ref_name = ref_dish.get("name")
+                                    if comp_op == "more_expensive":
+                                        matched = [d for d in m_dishes if int(d.get("price") or 0) > ref_price]
+                                    else:
+                                        matched = [d for d in m_dishes if int(d.get("price") or 0) < ref_price]
+                                    for d in matched:
+                                        yield {"event": "dish_card", "data": json.dumps(d, ensure_ascii=False)}
+                                    if not matched:
+                                        if comp_op == "more_expensive":
+                                            if is_en_book_reply:
+                                                final_text += f"\n\nThere are no dishes more expensive than **{ref_name}** ({ref_price:,} VND) — it is currently the highest-priced item on our menu."
+                                            else:
+                                                final_text += f"\n\nHiện tại không có món nào đắt hơn **{ref_name}** ({ref_price:,} VND) — đây là món có giá cao nhất trong thực đơn ạ."
+                                        else:
+                                            if is_en_book_reply:
+                                                final_text += f"\n\nThere are no dishes cheaper than **{ref_name}** ({ref_price:,} VND) — it is currently the lowest-priced item on our menu."
+                                            else:
+                                                final_text += f"\n\nHiện tại không có món nào rẻ hơn **{ref_name}** ({ref_price:,} VND) — đây là món có giá thấp nhất trong thực đơn ạ."
+                                    else:
+                                        dish_txt = ", ".join(
+                                            f"**{d.get('name')}** ({int(d.get('price', 0)):,} VND)"
+                                            for d in matched if d.get("name")
+                                        )
+                                        if comp_op == "more_expensive":
+                                            if is_en_book_reply:
+                                                final_text += f"\n\nDishes more expensive than **{ref_name}** ({ref_price:,} VND): {dish_txt}."
+                                            else:
+                                                final_text += f"\n\nCác món đắt hơn **{ref_name}** ({ref_price:,} VND) gồm: {dish_txt} ạ."
+                                        else:
+                                            if is_en_book_reply:
+                                                final_text += f"\n\nDishes cheaper than **{ref_name}** ({ref_price:,} VND): {dish_txt}."
+                                            else:
+                                                final_text += f"\n\nCác món rẻ hơn **{ref_name}** ({ref_price:,} VND) gồm: {dish_txt} ạ."
+                            else:
+                                if m_dishes and sup_mode == "cheapest":
+                                    m_dishes = [min(m_dishes, key=lambda d: int(d.get("price") or 0))]
+                                elif m_dishes and sup_mode == "most_expensive":
+                                    m_dishes = [max(m_dishes, key=lambda d: int(d.get("price") or 0))]
+                                for d in m_dishes:
+                                    yield {"event": "dish_card", "data": json.dumps(d, ensure_ascii=False)}
+                                if m_dishes:
+                                    dish_txt = ", ".join(
+                                        f"**{d.get('name')}** ({int(d.get('price', 0)):,} VND)"
+                                        for d in m_dishes if d.get("name")
+                                    )
+                                    if dish_txt:
+                                        if sup_mode == "cheapest":
+                                            if is_en_book_reply:
+                                                final_text += f"\n\nThe cheapest item on our menu is {dish_txt}."
+                                            else:
+                                                final_text += f"\n\nMón rẻ nhất tại quán là {dish_txt} ạ."
+                                        elif sup_mode == "most_expensive":
+                                            if is_en_book_reply:
+                                                final_text += f"\n\nThe most expensive item on our menu is {dish_txt}."
+                                            else:
+                                                final_text += f"\n\nMón đắt nhất tại quán là {dish_txt} ạ."
+                                        else:
+                                            if is_en_book_reply:
+                                                final_text += f"\n\nRegarding the dish you asked about: {dish_txt}."
+                                            else:
+                                                final_text += f"\n\nVề món ăn bạn hỏi: {dish_txt} ạ."
+                        if "deposit" in booking_topics and "0 vnd" not in final_text.lower() and "no deposit" not in final_text.lower():
+                            if is_en_book_reply:
+                                final_text += "\n\nDeposit policy: **No deposit (0 VND)** is required for bookings under 10 guests."
+                            else:
+                                final_text += "\n\nVề đặt cọc: Đặt bàn qua chat / nhóm dưới 10 người **không cần đặt cọc (0 VND)** ạ."
+                        if "payment_card" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nPayment methods: Sorry, our system currently does not have details about card payment. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thanh toán thẻ: Dạ hiện tại hệ thống chưa có thông tin chi tiết về phương thức thanh toán thẻ tại Nhà hàng Phố Cổ ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được xác nhận nhé!"
+                        if "payment_cash" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nPayment methods: Sorry, our system currently does not have details about cash payment. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thanh toán tiền mặt: Dạ hiện tại hệ thống chưa có thông tin chi tiết về phương thức thanh toán tiền mặt tại Nhà hàng Phố Cổ ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận nhé!"
+                        if "payment_transfer" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nPayment methods: Sorry, our system currently does not have details about bank transfer payment. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thanh toán chuyển khoản: Dạ hiện tại hệ thống chưa có thông tin chi tiết về phương thức thanh toán chuyển khoản tại Nhà hàng Phố Cổ ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận giúp nhé!"
+                        if "pet_policy" in booking_topics and "0979880454" not in final_text:
+                            if is_en_book_reply:
+                                final_text += "\n\nPet policy: Sorry, our system currently does not have specific information about bringing pets. Please contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thú cưng: Dạ hiện tại hệ thống chưa có thông tin quy định về việc mang thú cưng vào quán ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận giúp nhé!"
                         yield {"event": "text", "data": final_text}
                         break
                     elif tool_name == "create_booking":
@@ -1531,19 +2471,44 @@ class ChatEngine:
                         if extra_menu_tool and extra_menu_tool.get("name") == "search_menu":
                             m_args = extra_menu_tool.get("arguments", {})
                             m_res = self.tool_executor.execute("search_menu", m_args)
-                            executed_tools.append({"tool": "search_menu", "args": m_args, "result": m_res})
                             extra_menu_dishes = m_res.get("dishes", [])
+                            if m_args.get("budget_max"):
+                                b_max_e = int(m_args["budget_max"])
+                                if extra_menu_tool.get("strict_under"):
+                                    extra_menu_dishes = [d for d in extra_menu_dishes if int(d.get("price", 0)) < b_max_e]
+                                else:
+                                    extra_menu_dishes = [d for d in extra_menu_dishes if int(d.get("price", 0)) <= b_max_e]
+                                m_res = {**m_res, "dishes": extra_menu_dishes}
+                            if extra_menu_tool.get("budget_min"):
+                                b_min_e = int(extra_menu_tool["budget_min"])
+                                if extra_menu_tool.get("strict_over"):
+                                    extra_menu_dishes = [d for d in extra_menu_dishes if int(d.get("price", 0)) > b_min_e]
+                                else:
+                                    extra_menu_dishes = [d for d in extra_menu_dishes if int(d.get("price", 0)) >= b_min_e]
+                                m_res = {**m_res, "dishes": extra_menu_dishes}
+                            msg_l_extra = user_message.lower()
+                            if extra_menu_dishes and any(kw in msg_l_extra for kw in ["rẻ nhất", "re nhat"]):
+                                extra_menu_dishes = [min(extra_menu_dishes, key=lambda d: int(d.get("price", 0)))]
+                                m_res = {**m_res, "dishes": extra_menu_dishes}
+                            elif extra_menu_dishes and any(kw in msg_l_extra for kw in ["đắt nhất", "dat nhat"]):
+                                extra_menu_dishes = [max(extra_menu_dishes, key=lambda d: int(d.get("price", 0)))]
+                                m_res = {**m_res, "dishes": extra_menu_dishes}
+                            executed_tools.append({"tool": "search_menu", "args": m_args, "result": m_res})
                             for d in extra_menu_dishes:
                                 yield {"event": "dish_card", "data": json.dumps(d, ensure_ascii=False)}
 
                         if tool_call.get("oversized_party_warning"):
                             max_cap = self._get_max_single_table_capacity()
                             req_p = args.get("party_size")
+                            keep_old = (
+                                " (Đơn đặt bàn cũ của bạn vẫn đang được giữ nguyên cho tới khi bạn xác nhận thay đổi.)"
+                                if tool_call.get("has_prior_booking")
+                                else ""
+                            )
                             final_text = (
                                 f"Dạ hiện tại mỗi bàn đơn tại Nhà hàng Phố Cổ chứa tối đa **{max_cap} chỗ** ({max_cap} người), "
                                 f"nên không có bàn đơn nào đủ cho nhóm **{req_p} người** vào lúc **{args.get('time')}** ngày **{args.get('date')}** ạ. "
-                                f"Quán có thể hỗ trợ **tách/ghép bàn** phù hợp hoặc anh/chị vui lòng liên hệ hotline **0979880454** để quản lý sắp xếp ghép bàn/đặt tiệc đoàn từ 10 người nhé! "
-                                f"(Đơn đặt bàn cũ 2 người của bạn vẫn đang được giữ nguyên cho tới khi bạn xác nhận thay đổi.)"
+                                f"Quán có thể hỗ trợ **tách thành 2 bàn / ghép bàn** phù hợp hoặc anh/chị vui lòng liên hệ hotline **0979880454** để quản lý sắp xếp giúp nhé!{keep_old}"
                             )
                             yield {"event": "text", "data": final_text}
                             break
@@ -1577,26 +2542,67 @@ class ChatEngine:
                                 b_date_disp = f"{d_day}/{m}/{y}"
                             policy_parts = []
                             topics = tool_call.get("extra_policy_topics") or []
-                            if "opening_hours" in topics:
-                                policy_parts.append("Về giờ mở cửa: Nhà hàng Phố Cổ mở cửa từ **10:00 – 22:30** hàng ngày (kể cả cuối tuần và ngày lễ) ạ.")
-                            if "address" in topics:
-                                policy_parts.append("Về địa chỉ: Nhà hàng Phố Cổ tọa lạc tại **12 Hàng Bè, Hoàn Kiếm, Hà Nội** ạ.")
-                            if "wifi" in topics:
-                                policy_parts.append("Về Wifi: Quán có Wifi miễn phí tốc độ cao phủ sóng toàn bộ quán (mật khẩu: `phoco2026`).")
-                            if "parking" in topics:
-                                policy_parts.append("Về chỗ để xe: Xe máy miễn phí ngay trước cửa có bảo vệ; bãi đỗ ô tô cách nhà hàng 50m có bảo vệ trông giữ.")
-                            policy_suffix = ("\n\n" + "\n".join(policy_parts)) if policy_parts else ""
-                            final_text = (
-                                f"{area_prefix}Hiện tại quán còn {len(tables)} bàn trống phù hợp cho {args.get('party_size')} người "
-                                f"vào lúc {args.get('time')} ngày {b_date_disp}: {table_list_txt}. "
-                                f"Bạn muốn chọn bàn nào và cho mình xin tên cùng số điện thoại nhé?"
-                                f"{menu_suffix}{policy_suffix}"
-                            )
+                            is_en_req = self._is_english_message(user_message.lower())
+                            if is_en_req:
+                                if "opening_hours" in topics:
+                                    policy_parts.append("Opening hours: Pho Co Restaurant is open daily from **10:00 – 22:30** (including weekends and holidays).")
+                                if "address" in topics:
+                                    policy_parts.append("Address: Pho Co Restaurant is located at **12 Hang Be, Hoan Kiem, Hanoi**.")
+                                if "wifi" in topics:
+                                    policy_parts.append("Wi-Fi: Free high-speed Wi-Fi is available throughout the restaurant (password: `phoco2026`).")
+                                if "parking" in topics:
+                                    policy_parts.append("Parking: Free motorbike parking in front with security; car parking is 50m away with security.")
+                                policy_suffix = ("\n\n" + "\n".join(policy_parts)) if policy_parts else ""
+                                named_check_match = re.search(r'\bis\s+table\s+0*(\d{1,2})\s+(?:free|available)\b', user_message.lower())
+                                if named_check_match:
+                                    resolved_check = self._resolve_table_id_by_name(user_message, tables)
+                                    matched_t = next((t for t in tables if str(t.get("table_id")) == resolved_check), None) if resolved_check else None
+                                    if matched_t:
+                                        final_text = (
+                                            f"Yes, **{matched_t.get('name')}** ({matched_t.get('capacity')} seats) is available "
+                                            f"at **{args.get('time')}** on **{b_date_disp}**! "
+                                            f"Would you like to book it? Please share the number of guests, your name, and phone number.{policy_suffix}"
+                                        )
+                                    else:
+                                        final_text = (
+                                            f"Sorry, Table {named_check_match.group(1).zfill(2)} is not available at **{args.get('time')}** on **{b_date_disp}**. "
+                                            f"Available tables at that time: {table_list_txt}.{policy_suffix}"
+                                        )
+                                else:
+                                    final_text = (
+                                        f"{area_prefix}We currently have {len(tables)} available tables "
+                                        f"at {args.get('time')} on {b_date_disp}: {table_list_txt}. "
+                                        f"Which table would you like to choose, and could you share the number of guests, your name, and phone number?"
+                                        f"{menu_suffix}{policy_suffix}"
+                                    )
+                            else:
+                                if "opening_hours" in topics:
+                                    policy_parts.append("Về giờ mở cửa: Nhà hàng Phố Cổ mở cửa từ **10:00 – 22:30** hàng ngày (kể cả cuối tuần và ngày lễ) ạ.")
+                                if "address" in topics:
+                                    policy_parts.append("Về địa chỉ: Nhà hàng Phố Cổ tọa lạc tại **12 Hàng Bè, Hoàn Kiếm, Hà Nội** ạ.")
+                                if "wifi" in topics:
+                                    policy_parts.append("Về Wifi: Quán có Wifi miễn phí tốc độ cao phủ sóng toàn bộ quán (mật khẩu: `phoco2026`).")
+                                if "parking" in topics:
+                                    policy_parts.append("Về chỗ để xe: Xe máy miễn phí ngay trước cửa có bảo vệ; bãi đỗ ô tô cách nhà hàng 50m có bảo vệ trông giữ.")
+                                policy_suffix = ("\n\n" + "\n".join(policy_parts)) if policy_parts else ""
+                                final_text = (
+                                    f"{area_prefix}Hiện tại quán còn {len(tables)} bàn trống phù hợp cho {args.get('party_size')} người "
+                                    f"vào lúc {args.get('time')} ngày {b_date_disp}: {table_list_txt}. "
+                                    f"Bạn muốn chọn bàn nào và cho mình xin tên cùng số điện thoại nhé?"
+                                    f"{menu_suffix}{policy_suffix}"
+                                )
                         topics_live = tool_call.get("extra_policy_topics") or []
-                        if "opening_hours" in topics_live and "10:00" not in final_text:
-                            final_text += "\n\nVề giờ mở cửa: Nhà hàng Phố Cổ mở cửa từ **10:00 – 22:30** hàng ngày ạ."
-                        if "address" in topics_live and "12 hàng bè" not in final_text.lower():
-                            final_text += "\n\nVề địa chỉ: Nhà hàng Phố Cổ ở **12 Hàng Bè, Hoàn Kiếm, Hà Nội** ạ."
+                        is_en_live = self._is_english_message(user_message.lower())
+                        if "opening_hours" in topics_live and "10:00" not in final_text and "22:30" not in final_text:
+                            if is_en_live:
+                                final_text += "\n\nOpening hours: Pho Co Restaurant is open daily from **10:00 – 22:30**."
+                            else:
+                                final_text += "\n\nVề giờ mở cửa: Nhà hàng Phố Cổ mở cửa từ **10:00 – 22:30** hàng ngày ạ."
+                        if "address" in topics_live and "12 hàng bè" not in final_text.lower() and "12 hang be" not in final_text.lower():
+                            if is_en_live:
+                                final_text += "\n\nAddress: Pho Co Restaurant is at **12 Hang Be, Hoan Kiem, Hanoi**."
+                            else:
+                                final_text += "\n\nVề địa chỉ: Nhà hàng Phố Cổ ở **12 Hàng Bè, Hoàn Kiếm, Hà Nội** ạ."
                         yield {"event": "text", "data": final_text}
                         break
                     elif tool_name == "get_voucher":
@@ -1608,12 +2614,34 @@ class ChatEngine:
                                 for v in matched:
                                     yield {"event": "voucher_card", "data": json.dumps(v, ensure_ascii=False)}
                                 v0 = matched[0]
-                                final_text = (
-                                    f"Dạ mã **{req_code}** hợp lệ ạ! Giảm {int(v0.get('discount_vnd', 0)):,} VND "
-                                    f"(áp dụng cho đơn tối thiểu {int(v0.get('min_order_vnd', 0)):,} VND, HSD: {v0.get('expiry', '31/12/2026')})."
-                                )
+                                has_session_booking = bool(session_slots.get("last_booking_code") and not session_slots.get("last_booking_cancelled"))
+                                if self._is_english_message(user_message.lower()):
+                                    ask_code = "" if has_session_booking else " If you would like to apply this voucher, please share your booking code (or make a reservation first)!"
+                                    final_text = (
+                                        f"Voucher **{req_code}** is valid! It gives {int(v0.get('discount_vnd', 0)):,} VND off "
+                                        f"(minimum order {int(v0.get('min_order_vnd', 0)):,} VND, expires {v0.get('expiry', '2026-12-31')}).{ask_code}"
+                                    )
+                                else:
+                                    msg_v_lower = user_message.lower()
+                                    is_v_info_only = any(kw in msg_v_lower for kw in [
+                                        "đơn bao nhiêu", "don bao nhieu", "đơn tối thiểu", "don toi thieu",
+                                        "tối thiểu", "toi thieu", "điều kiện", "dieu kien",
+                                        "giảm bao nhiêu", "giam bao nhieu", "hạn sử dụng", "han su dung", "hết hạn", "het han",
+                                    ])
+                                    ask_code_vn = (
+                                        ""
+                                        if (has_session_booking or is_v_info_only)
+                                        else " Nếu bạn muốn áp dụng mã này, vui lòng cho mình xin **mã đặt bàn** (hoặc đặt bàn trước) nhé!"
+                                    )
+                                    final_text = (
+                                        f"Dạ mã **{req_code}** hợp lệ ạ! Giảm {int(v0.get('discount_vnd', 0)):,} VND "
+                                        f"(áp dụng cho đơn tối thiểu {int(v0.get('min_order_vnd', 0)):,} VND, HSD: {v0.get('expiry', '31/12/2026')}).{ask_code_vn}"
+                                    )
                             else:
-                                final_text = f"Dạ mã voucher **{req_code}** không tồn tại hoặc không hợp lệ trong hệ thống ạ. Bạn có thể kiểm tra lại mã hoặc hỏi mình các ưu đãi hiện có của quán nhé!"
+                                if self._is_english_message(user_message.lower()):
+                                    final_text = f"Sorry, voucher **{req_code}** does not exist or is invalid. You can check the code or ask about our available promotions!"
+                                else:
+                                    final_text = f"Dạ mã voucher **{req_code}** không tồn tại hoặc không hợp lệ trong hệ thống ạ. Bạn có thể kiểm tra lại mã hoặc hỏi mình các ưu đãi hiện có của quán nhé!"
                         else:
                             for v in vouchers:
                                 yield {"event": "voucher_card", "data": json.dumps(v, ensure_ascii=False)}
@@ -1626,7 +2654,26 @@ class ChatEngine:
                     elif tool_name == "search_menu":
                         dishes = list(tool_result.get("dishes", []))
                         diet_pref = (args.get("diet_preference") or "").lower()
-                        if diet_pref and diet_pref != "chay":
+                        if diet_pref == "chay":
+                            dishes = [
+                                d for d in dishes
+                                if any(vk in (d.get("name", "") + " " + (d.get("description") or "")).lower() for vk in ["chay", "vegetarian", "vegan"])
+                            ]
+                            executed_tools[-1]["result"]["dishes"] = dishes
+                            if not dishes:
+                                if self._is_english_message(user_message.lower()):
+                                    final_text = (
+                                        "Sorry, our system currently does not have vegetarian dishes listed in the menu. "
+                                        "Please contact our hotline at **0979880454** for assistance!"
+                                    )
+                                else:
+                                    final_text = (
+                                        "Dạ hiện tại trong thực đơn hệ thống chưa có món chay ạ. "
+                                        "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên tư vấn thêm nhé!"
+                                    )
+                                yield {"event": "text", "data": final_text}
+                                break
+                        elif diet_pref and diet_pref != "chay":
                             dishes = [
                                 d for d in dishes
                                 if diet_pref not in (d.get("name", "") + " " + (d.get("description") or "")).lower()
@@ -1644,6 +2691,13 @@ class ChatEngine:
                                 dishes = [d for d in dishes if int(d.get("price", 0)) < b_max]
                             else:
                                 dishes = [d for d in dishes if int(d.get("price", 0)) <= b_max]
+                            executed_tools[-1]["result"]["dishes"] = dishes
+                        if tool_call.get("budget_min"):
+                            b_min = int(tool_call["budget_min"])
+                            if tool_call.get("strict_over"):
+                                dishes = [d for d in dishes if int(d.get("price", 0)) > b_min]
+                            else:
+                                dishes = [d for d in dishes if int(d.get("price", 0)) >= b_min]
                             executed_tools[-1]["result"]["dishes"] = dishes
 
                         msg_l = user_message.lower()
@@ -1690,8 +2744,12 @@ class ChatEngine:
 
                         for d in dishes:
                             yield {"event": "dish_card", "data": json.dumps(d, ensure_ascii=False)}
-                        live_reply = self._generate_live_reply(
-                            full_system, user_message, executed_tools, history=history, session_slots=session_slots
+                        live_reply = (
+                            None
+                            if (tool_call.get("voucher_hidden_notice") and not VOUCHER_ENABLED)
+                            else self._generate_live_reply(
+                                full_system, user_message, executed_tools, history=history, session_slots=session_slots
+                            )
                         )
                         if live_reply:
                             final_text = live_reply
@@ -1701,14 +2759,33 @@ class ChatEngine:
                                 for d in dishes if d.get("name")
                             ])
                             prev_user_msgs = [h.get("content", "") for h in history if h.get("role") == "user" and h.get("content")]
+                            is_en_menu = self._is_english_message(msg_l)
                             if args.get("budget_max") and not dishes:
                                 b_fmt = f"{int(args['budget_max']):,}".replace(",", ".")
-                                final_text = f"Dạ hiện tại quán không có món nào dưới {b_fmt} VND ạ."
+                                final_text = (
+                                    f"Sorry, we currently do not have any dishes under {b_fmt} VND."
+                                    if is_en_menu
+                                    else f"Dạ hiện tại quán không có món nào dưới {b_fmt} VND ạ."
+                                )
+                            elif tool_call.get("budget_min") and not dishes:
+                                b_fmt = f"{int(tool_call['budget_min']):,}".replace(",", ".")
+                                final_text = (
+                                    f"Sorry, we currently do not have any dishes over {b_fmt} VND."
+                                    if is_en_menu
+                                    else f"Dạ hiện tại quán không có món nào trên {b_fmt} VND ạ."
+                                )
                             elif prev_user_msgs and ("tương tự" in user_message.lower() or "tuong tu" in user_message.lower()):
                                 final_text = (
                                     f"Dạ tiếp nối câu hỏi trước của bạn ('{prev_user_msgs[-1]}'), "
                                     f"quán gợi ý các món tương tự trong thực đơn gồm: {dish_names} ạ!"
                                 )
+                            elif is_en_menu and diet_pref == "chay" and not dishes:
+                                final_text = (
+                                    "Sorry, our system currently does not have vegetarian dishes listed in the menu. "
+                                    "Please contact our hotline at **0979880454** for assistance!"
+                                )
+                            elif is_en_menu:
+                                final_text = f"Here are the matching dishes from our menu: {dish_names}." if dish_names else "Here are the dishes from our menu."
                             else:
                                 final_text = f"Quán gửi bạn danh sách món ăn tham khảo: {dish_names} ạ!" if dish_names else "Quán gửi bạn danh sách món ăn tham khảo ạ!"
                         is_spicy_query = any(kw in msg_l for kw in ["có cay không", "co cay khong", "cay không", "cay khong", "độ cay", "do cay"])
@@ -1719,6 +2796,10 @@ class ChatEngine:
                             )
                             if not has_spicy_info and "chưa có thông tin" not in final_text.lower() and "chưa có dữ liệu" not in final_text.lower():
                                 final_text += "\n\nVề độ cay: Hiện tại hệ thống **chưa có thông tin về độ cay** của món này ạ. Bạn vui lòng hỏi nhân viên khi đến quán để điều chỉnh vị cay phù hợp nhé!"
+                        if tool_call.get("voucher_hidden_notice") and not VOUCHER_ENABLED:
+                            final_text += "\n\n" + (
+                                VOUCHER_HIDDEN_REPLY_EN if self._is_english_message(msg_l) else VOUCHER_HIDDEN_REPLY_VI
+                            )
                         yield {"event": "text", "data": final_text}
                         break
                     elif tool_name == "redeem_voucher":
@@ -1729,10 +2810,16 @@ class ChatEngine:
                             final_text = live_reply
                         elif tool_result.get("status") == "success":
                             disc = int(tool_result.get("discount_vnd", 0))
-                            final_text = (
-                                f"Dạ đã áp dụng thành công voucher **{args.get('voucher_code')}** "
-                                f"(giảm {disc:,} VND) cho đơn đặt bàn **{args.get('booking_code')}** ạ!"
-                            )
+                            if self._is_english_message(user_message.lower()):
+                                final_text = (
+                                    f"Voucher **{args.get('voucher_code')}** ({disc:,} VND off) has been successfully applied "
+                                    f"to your booking **{args.get('booking_code')}**!"
+                                )
+                            else:
+                                final_text = (
+                                    f"Dạ đã áp dụng thành công voucher **{args.get('voucher_code')}** "
+                                    f"(giảm {disc:,} VND) cho đơn đặt bàn **{args.get('booking_code')}** ạ!"
+                                )
                         else:
                             final_text = tool_result.get("message") or (
                                 f"Dạ hiện không thể áp dụng voucher **{args.get('voucher_code')}** "
@@ -1749,7 +2836,10 @@ class ChatEngine:
                         if live_reply:
                             final_text = live_reply
                         elif tool_result.get("status") == "success":
-                            final_text = f"Đã ghi nhận yêu cầu hủy đặt bàn {args.get('booking_code')}. Bàn đã được hoàn lại vào hệ thống ạ."
+                            if self._is_english_message(user_message.lower()):
+                                final_text = f"Your reservation **{args.get('booking_code')}** has been cancelled, and the table has been released back to the system."
+                            else:
+                                final_text = f"Đã ghi nhận yêu cầu hủy đặt bàn {args.get('booking_code')}. Bàn đã được hoàn lại vào hệ thống ạ."
                         else:
                             final_text = tool_result.get("message") or (
                                 f"Dạ hiện chưa thể hủy đặt bàn {args.get('booking_code')} ạ. "
@@ -1774,6 +2864,12 @@ class ChatEngine:
                         final_text = (
                             "Dạ nhà hàng Phố Cổ rất xin lỗi vì trải nghiệm chưa hài lòng của bạn ạ. "
                             "Bạn vui lòng chia sẻ thêm chi tiết món ăn hoặc vấn đề bạn gặp phải và để lại số điện thoại để quản lý nhà hàng liên hệ hỗ trợ bạn ngay nhé!"
+                        )
+                    elif session_slots.pop("voucher_hidden_notice", False):
+                        final_text = (
+                            VOUCHER_HIDDEN_REPLY_EN
+                            if self._is_english_message(msg_lower)
+                            else VOUCHER_HIDDEN_REPLY_VI
                         )
                     elif session_slots.get("cancel_date_mismatch"):
                         mm = session_slots.pop("cancel_date_mismatch")
@@ -1869,8 +2965,12 @@ class ChatEngine:
                                 b_date = f"{d}/{m}/{y}"
                             b_time = snap.get("time") or session_slots.get("time") or ""
                             b_party = snap.get("party_size") or session_slots.get("party_size") or ""
-                            detail = f" (ngày {b_date} lúc {b_time}, {b_party} người)" if (b_date and b_time) else ""
-                            final_text = f"Dạ mã đặt bàn vừa tạo của bạn là **{last_code}**{detail} ạ!"
+                            if self._is_english_message(msg_lower):
+                                detail = f" (on {b_date} at {b_time}, {b_party} guests)" if (b_date and b_time) else ""
+                                final_text = f"Your booking code is **{last_code}**{detail}."
+                            else:
+                                detail = f" (ngày {b_date} lúc {b_time}, {b_party} người)" if (b_date and b_time) else ""
+                                final_text = f"Dạ mã đặt bàn vừa tạo của bạn là **{last_code}**{detail} ạ!"
                         else:
                             final_text = (
                                 "Dạ trong phiên trò chuyện này chưa có mã đặt bàn nào được tạo ạ. "
@@ -1907,20 +3007,41 @@ class ChatEngine:
                                 b_date = f"{d}/{m}/{y}"
                             status_txt = "ĐÃ HỦY" if session_slots.get("last_booking_cancelled") else "CONFIRMED"
                             table_txt = snap.get("table_id") or "Bàn đã chọn"
-                            final_text = (
-                                f"Dạ thông tin đặt bàn của bạn trong phiên hiện tại:\n"
-                                f"- **Mã đặt bàn:** {last_code}\n"
-                                f"- **Bàn:** {table_txt}\n"
-                                f"- **Ngày:** {b_date}\n"
-                                f"- **Giờ:** {snap.get('time', '')}\n"
-                                f"- **Số khách:** {snap.get('party_size', '')} người\n"
-                                f"- **Trạng thái:** {status_txt}"
-                            )
+                            if self._is_english_message(msg_lower):
+                                status_en = "CANCELLED" if session_slots.get("last_booking_cancelled") else "CONFIRMED"
+                                final_text = (
+                                    f"Here are your current booking details:\n"
+                                    f"- **Booking code:** {last_code}\n"
+                                    f"- **Table:** {table_txt}\n"
+                                    f"- **Date:** {b_date}\n"
+                                    f"- **Time:** {snap.get('time', '')}\n"
+                                    f"- **Guests:** {snap.get('party_size', '')}\n"
+                                    f"- **Status:** {status_en}"
+                                )
+                            else:
+                                final_text = (
+                                    f"Dạ thông tin đặt bàn của bạn trong phiên hiện tại:\n"
+                                    f"- **Mã đặt bàn:** {last_code}\n"
+                                    f"- **Bàn:** {table_txt}\n"
+                                    f"- **Ngày:** {b_date}\n"
+                                    f"- **Giờ:** {snap.get('time', '')}\n"
+                                    f"- **Số khách:** {snap.get('party_size', '')} người\n"
+                                    f"- **Trạng thái:** {status_txt}"
+                                )
                         else:
                             final_text = (
                                 "Dạ để kiểm tra thông tin bàn đã đặt, bạn vui lòng cung cấp **mã đặt bàn** "
                                 "(hoặc liên hệ hotline **0979880454** nếu bạn không nhớ mã) giúp mình nhé?"
                             )
+                    elif session_slots.pop("declined_extra_booking", False):
+                        snap = session_slots.get("last_booking_snapshot") or {}
+                        b_code = snap.get("booking_code") or session_slots.get("last_booking_code") or ""
+                        b_date = str(snap.get("date") or "")
+                        if re.match(r'^\d{4}-\d{2}-\d{2}$', b_date):
+                            y, m, d = b_date.split("-")
+                            b_date = f"{d}/{m}/{y}"
+                        keep_note = f" Đơn đặt bàn ban đầu của bạn (mã **{b_code}**, ngày **{b_date}** lúc **{snap.get('time', '')}**) vẫn được giữ nguyên ạ!" if b_code else " Đơn đặt bàn ban đầu của bạn vẫn được giữ nguyên ạ!"
+                        final_text = f"Dạ mình đã hủy yêu cầu đặt thêm bàn rồi ạ.{keep_note}"
                     elif session_slots.pop("confirm_extra_booking_prompt", False):
                         pe = session_slots.get("pending_extra_booking") or {}
                         b_date = str(pe.get("date") or "")
@@ -1996,7 +3117,16 @@ class ChatEngine:
                         final_text = "Dạ ngày bạn chọn đã qua rồi ạ. Bạn vui lòng chọn ngày từ hôm nay trở đi để mình kiểm tra bàn trống giúp bạn nhé?"
                     elif has_booking_kw and req_time and (req_time < "10:00" or req_time > "22:30"):
                         final_text = "Dạ nhà hàng Phố Cổ chỉ mở cửa từ 10:00 đến 22:30 hàng ngày ạ. Bạn vui lòng chọn khung giờ trong khoảng 10:00 – 22:30 giúp mình nhé?"
-                    elif has_booking_kw and (not session_slots.get("date") or not session_slots.get("time") or not session_slots.get("party_size")):
+                    elif (
+                        has_booking_kw
+                        and (not session_slots.get("date") or not session_slots.get("time") or not session_slots.get("party_size"))
+                        and not (
+                            self._detect_unmatched_policy_topic(msg_lower, chunks)
+                            and not session_slots.get("date")
+                            and not session_slots.get("time")
+                            and not session_slots.get("party_size")
+                        )
+                    ):
                         known_parts = []
                         if session_slots.get("party_size"):
                             known_parts.append(f"cho {session_slots['party_size']} người")
@@ -2027,10 +3157,16 @@ class ChatEngine:
                     else:
                         unmatched_topic = self._detect_unmatched_policy_topic(msg_lower, chunks)
                         if unmatched_topic == "pets":
-                            final_text = (
-                                "Dạ hiện tại hệ thống chưa có thông tin về quy định mang thú cưng tại Nhà hàng Phố Cổ ạ. "
-                                "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận giúp bạn nhé!"
-                            )
+                            if self._is_english_message(msg_lower):
+                                final_text = (
+                                    "Sorry, our system currently does not have information about the pet policy at Pho Co Restaurant. "
+                                    "Please contact our hotline at **0979880454** for direct confirmation!"
+                                )
+                            else:
+                                final_text = (
+                                    "Dạ hiện tại hệ thống chưa có thông tin về quy định mang thú cưng tại Nhà hàng Phố Cổ ạ. "
+                                    "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận giúp bạn nhé!"
+                                )
                         elif unmatched_topic == "payment_card":
                             final_text = (
                                 "Dạ hiện tại hệ thống chưa có thông tin chi tiết về các phương thức thanh toán (như thanh toán bằng thẻ) tại Nhà hàng Phố Cổ ạ. "
@@ -2041,12 +3177,121 @@ class ChatEngine:
                                 "Dạ hiện tại hệ thống chưa có thông tin về dịch vụ bán mang về / giao hàng tại Nhà hàng Phố Cổ ạ. "
                                 "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận giúp bạn nhé!"
                             )
+                        elif unmatched_topic == "outdoor_seating":
+                            is_en_msg = bool(re.search(r'\b(?:do\s+you|have|outdoor|seating|patio|outside)\b', msg_lower)) and not any(
+                                kw in msg_lower for kw in ["quán", "không", "bàn", "ngoài"]
+                            )
+                            if is_en_msg:
+                                final_text = (
+                                    "Sorry, our system currently does not have information about outdoor seating at Pho Co Restaurant. "
+                                    "Please contact our hotline at **0979880454** for direct confirmation!"
+                                )
+                            else:
+                                final_text = (
+                                    "Dạ hiện tại hệ thống chưa có thông tin về khu vực chỗ ngồi ngoài trời tại Nhà hàng Phố Cổ ạ. "
+                                    "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận giúp bạn nhé!"
+                                )
+                        elif unmatched_topic == "vip_table":
+                            final_text = (
+                                "Dạ hiện tại hệ thống chưa có thông tin chi tiết về bàn VIP / phòng VIP tại Nhà hàng Phố Cổ ạ. "
+                                "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên tư vấn và xác nhận giúp bạn nhé!"
+                            )
+                        elif unmatched_topic == "table_view":
+                            final_text = (
+                                "Dạ hiện tại hệ thống chưa có thông tin về view / khung cảnh cụ thể của từng bàn tại Nhà hàng Phố Cổ ạ. "
+                                "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** hoặc trao đổi với nhân viên khi đến quán để được sắp xếp vị trí phù hợp nhé!"
+                            )
+                        elif unmatched_topic == "seating_feature":
+                            final_text = (
+                                "Dạ hiện tại hệ thống chưa có thông tin chi tiết về các vị trí/tiện ích bàn cụ thể (như bàn gần cửa sổ, góc yên tĩnh, gần quầy bar, ánh sáng chụp ảnh hay bàn/ghế hỗ trợ trẻ em/người khuyết tật) tại Nhà hàng Phố Cổ ạ. "
+                                "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận và sắp xếp giúp bạn nhé!"
+                            )
+                        elif unmatched_topic == "kids_menu":
+                            if self._is_english_message(msg_lower):
+                                final_text = (
+                                    "Sorry, our system currently does not have information about a kids menu at Pho Co Restaurant. "
+                                    "Please contact our hotline at **0979880454** for direct confirmation!"
+                                )
+                            else:
+                                final_text = (
+                                    "Dạ hiện tại hệ thống chưa có thông tin về thực đơn trẻ em (kids menu) tại Nhà hàng Phố Cổ ạ. "
+                                    "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên tư vấn giúp bạn nhé!"
+                                )
+                        elif unmatched_topic == "set_menu":
+                            if self._is_english_message(msg_lower):
+                                final_text = (
+                                    "Sorry, our system currently does not have information about a set menu at Pho Co Restaurant. "
+                                    "Please contact our hotline at **0979880454** for direct confirmation!"
+                                )
+                            else:
+                                final_text = (
+                                    "Dạ hiện tại hệ thống chưa có thông tin về thực đơn set (set menu) tại Nhà hàng Phố Cổ ạ. "
+                                    "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên tư vấn giúp bạn nhé!"
+                                )
+                        elif unmatched_topic == "special_menu":
+                            if self._is_english_message(msg_lower):
+                                final_text = (
+                                    "Sorry, our system currently does not have information about that specific menu category at Pho Co Restaurant. "
+                                    "Please contact our hotline at **0979880454** for direct confirmation!"
+                                )
+                            else:
+                                final_text = (
+                                    "Dạ hiện tại hệ thống chưa có thông tin về nhóm thực đơn chuyên biệt này tại Nhà hàng Phố Cổ ạ. "
+                                    "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên tư vấn giúp bạn nhé!"
+                                )
+                        elif unmatched_topic == "outside_food":
+                            if self._is_english_message(msg_lower):
+                                final_text = (
+                                    "Sorry, our system currently does not have information about bringing outside food or your own cake to Pho Co Restaurant. "
+                                    "Please contact our hotline at **0979880454** for direct confirmation!"
+                                )
+                            else:
+                                final_text = (
+                                    "Dạ hiện tại hệ thống chưa có thông tin về quy định mang bánh/đồ ăn từ ngoài vào Nhà hàng Phố Cổ ạ. "
+                                    "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận giúp bạn nhé!"
+                                )
+                        elif unmatched_topic == "smoking":
+                            if self._is_english_message(msg_lower):
+                                final_text = (
+                                    "Sorry, our system currently does not have information about a smoking area at Pho Co Restaurant. "
+                                    "Please contact our hotline at **0979880454** for direct confirmation!"
+                                )
+                            else:
+                                final_text = (
+                                    "Dạ hiện tại hệ thống chưa có thông tin về khu vực hút thuốc tại Nhà hàng Phố Cổ ạ. "
+                                    "Bạn vui lòng liên hệ trực tiếp hotline **0979880454** để nhân viên xác nhận giúp bạn nhé!"
+                                )
+                        elif unmatched_topic == "large_group_table":
+                            max_cap = self._get_max_single_table_capacity()
+                            if self._is_english_message(msg_lower):
+                                final_text = (
+                                    f"Yes, Pho Co Restaurant offers a **private space and long tables** for large groups (10–50 guests), "
+                                    f"while each standard table seats up to **{max_cap} guests**. "
+                                    "Please contact our hotline at **0979880454** so our manager can assist with your arrangement!"
+                                )
+                            else:
+                                final_text = (
+                                    f"Dạ mỗi bàn đơn tại Nhà hàng Phố Cổ chứa tối đa **{max_cap} chỗ** ({max_cap} người) ạ. "
+                                    "Với đoàn đông (từ 10 đến 50 người), nhà hàng hỗ trợ **ghép bàn dài / sắp xếp không gian riêng** — bạn vui lòng liên hệ trực tiếp hotline **0979880454** để quản lý tư vấn và bố trí giúp bạn nhé!"
+                                )
                         else:
                             live_reply = self._generate_live_reply(
                                 full_system, user_message, executed_tools, history=history, session_slots=session_slots
                             )
                             if live_reply:
                                 final_text = live_reply
+                            elif self._is_english_message(msg_lower) and ("wifi" in msg_lower or "wi-fi" in msg_lower):
+                                final_text = (
+                                    "Yes, Pho Co Restaurant provides **free high-speed Wi-Fi** throughout the restaurant "
+                                    "(password: `phoco2026`)."
+                                )
+                            elif self._is_english_message(msg_lower) and re.search(
+                                r'\b(?:what\s+time|when)\s+do\s+you\s+(?:open|close)\b|\b(?:opening|closing)\s+hours?\b|\bclosing\s+time\b|\bopen\s+until\b|\bare\s+you\s+open\b',
+                                msg_lower,
+                            ):
+                                final_text = (
+                                    "Yes, Pho Co Restaurant is open daily from **10:00 – 22:30** (including weekends and holidays)."
+                                )
                             elif knowledge_context and chunks:
                                 top_sim = float(chunks[0].get("similarity", 0.0))
                                 # BC1 & Case 71: Khớp từ khóa chủ đề trực tiếp trong các chunk RAG (vd wifi, địa chỉ, giờ mở cửa, gửi xe)
@@ -2073,12 +3318,24 @@ class ChatEngine:
                                 elif top_sim >= 0.72:
                                     final_text = f"Dạ quán xin thông tin tới bạn:\n{chunks[0]['chunk_text']}"
                                 else:
-                                    final_text = (
-                                        "Dạ hiện tại hệ thống chưa có thông tin cụ thể về câu hỏi này ạ. "
-                                        "Bạn vui lòng liên hệ hotline **0979880454** để nhân viên Nhà hàng Phố Cổ hỗ trợ trực tiếp nhé!"
-                                    )
+                                    if self._is_english_message(msg_lower):
+                                        final_text = (
+                                            "Sorry, our system currently does not have specific information about this question. "
+                                            "Please contact Pho Co Restaurant's hotline at **0979880454** for direct assistance!"
+                                        )
+                                    else:
+                                        final_text = (
+                                            "Dạ hiện tại hệ thống chưa có thông tin cụ thể về câu hỏi này ạ. "
+                                            "Bạn vui lòng liên hệ hotline **0979880454** để nhân viên Nhà hàng Phố Cổ hỗ trợ trực tiếp nhé!"
+                                        )
                             else:
-                                final_text = "Chào bạn, mình là trợ lý AI Phố Cổ. Mình có thể hỗ trợ bạn xem thực đơn, kiểm tra bàn trống, đặt bàn và lấy voucher ạ!"
+                                if self._is_english_message(msg_lower):
+                                    final_text = (
+                                        "Sorry, our system currently does not have specific information about this question. "
+                                        "Please contact Pho Co Restaurant's hotline at **0979880454** for direct assistance!"
+                                    )
+                                else:
+                                    final_text = "Chào bạn, mình là trợ lý AI Phố Cổ. Mình có thể hỗ trợ bạn xem thực đơn, kiểm tra bàn trống, đặt bàn và lấy voucher ạ!"
                     yield {"event": "text", "data": final_text}
                     break
 

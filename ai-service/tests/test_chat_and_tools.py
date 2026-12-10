@@ -6,7 +6,7 @@ from main import app
 from tools.backend_adapter import MockBackendAdapter
 from tools.executor import ToolExecutor
 from services.logger import ChatLogger
-from services.chat_engine import ChatEngine
+from services.chat_engine import ChatEngine, VOUCHER_ENABLED
 
 def test_chat_invalid_session_id():
     from fastapi.testclient import TestClient
@@ -752,3 +752,1585 @@ def test_ingredient_inclusion_vs_allergy_exclusion():
     assert exc["name"] == "search_menu"
     assert exc["arguments"]["diet_preference"] == "đậu phộng"
     assert exc.get("include_ingredient") is None
+
+
+def test_relative_time_shift_hours_and_minutes():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._extract_relative_time_shift_minutes("lùi lại 1 tiếng 30 phút") == 90
+    assert engine._shift_hhmm("19:00", 90) == "20:30"
+    assert engine._extract_relative_time_shift_minutes("lùi lại 1 tiếng rưỡi") == 90
+    assert engine._extract_relative_time_shift_minutes("đặt sớm hơn 1 tiếng 30 phút") == -90
+    assert engine._shift_hhmm("19:00", -90) == "17:30"
+
+
+@pytest.mark.skipif(not VOUCHER_ENABLED, reason="voucher hidden 09/12, re-enable with VOUCHER_ENABLED")
+def test_voucher_info_query_calls_get_voucher():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    decision = engine._simulate_tool_decision("voucher PHOCO10 dùng được cho đơn bao nhiêu", session_id=sid, update_state=False)
+    assert decision is not None
+    assert decision["name"] == "get_voucher"
+
+
+def test_confirm_extra_booking_short_affirmative():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_confirm_extra_booking_intent("đúng rồi", has_pending_extra=True) is True
+    assert engine._is_confirm_extra_booking_intent("đúng rồi", has_pending_extra=False) is False
+
+
+def test_price_range_filter_extracts_min_and_max():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision("món nào từ 40.000 đến 60.000", session_id=str(uuid.uuid4()), update_state=False)
+    assert decision is not None
+    assert decision["name"] == "search_menu"
+    assert decision.get("budget_min") == 40000
+    assert decision["arguments"].get("budget_max") == 60000
+    assert decision.get("strict_over") is False
+    assert decision.get("strict_under") is False
+
+
+@pytest.mark.skipif(not VOUCHER_ENABLED, reason="voucher hidden 09/12, re-enable with VOUCHER_ENABLED")
+def test_bare_voucher_code_triggers_get_voucher():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._extract_voucher_code("WELCOME15 dùng được cho đơn bao nhiêu") == "WELCOME15"
+    decision = engine._simulate_tool_decision("WELCOME15 dùng được cho đơn bao nhiêu", session_id=str(uuid.uuid4()), update_state=False)
+    assert decision is not None
+    assert decision["name"] == "get_voucher"
+
+
+def test_decline_extra_booking_cancels_pending_and_keeps_original():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_decline_extra_booking_intent("thôi không cần nữa") is True
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+        "last_booking_snapshot": {
+            "booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "table_id": "Bàn 02 (Tầng 1 - Sảnh Chính)",
+            "phone": "0901234567",
+        },
+        "last_booking_cancelled": False,
+        "pending_extra_booking": {
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "name": "An",
+            "phone": "0901234567",
+        },
+    }
+    decision = engine._simulate_tool_decision("thôi không cần nữa", session_id=sid, update_state=True)
+    assert decision is None
+    assert "pending_extra_booking" not in engine._session_slots[sid]
+    assert engine._session_slots[sid].get("declined_extra_booking") is True
+
+
+def test_table_capacity_availability_infers_party_size():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision(
+        "bàn 6 chỗ còn trống không lúc 19:00 ngày 21/12",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "check_table_availability"
+    assert decision["arguments"]["party_size"] == 6
+    assert decision["arguments"]["time"] == "19:00"
+
+
+def test_decline_extra_booking_polite_no_thanks():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_decline_extra_booking_intent("không, cảm ơn") is True
+    assert engine._is_decline_extra_booking_intent("không cảm ơn") is True
+
+
+def test_confirm_extra_booking_with_named_table():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_confirm_extra_booking_intent("đúng rồi, chọn bàn 01", has_pending_extra=True) is True
+    assert engine._is_confirm_extra_booking_intent("đúng rồi, không cần nữa", has_pending_extra=True) is False
+
+
+def test_reschedule_date_from_x_to_y_extracts_target_date():
+    engine = ChatEngine(force_mock_llm=True)
+    slots = engine._extract_slots_from_message("đổi bàn 21/12 sang 22/12")
+    assert slots.get("date") == "2026-12-22"
+
+
+def test_any_table_phrase_with_full_info_auto_picks_table():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"].get("table_id")
+
+
+def test_confirm_extra_booking_overrides_party_size():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    engine._session_slots[sid] = {
+        "last_booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+        "last_booking_snapshot": {
+            "booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "table_id": "TB-01",
+            "phone": "0901234567",
+        },
+        "last_booking_cancelled": False,
+        "pending_extra_booking": {
+            "date": "2026-12-21",
+            "time": "19:00",
+            "party_size": 2,
+            "name": "An",
+            "phone": "0901234567",
+        },
+    }
+    decision = engine._simulate_tool_decision(
+        "đúng rồi, đặt thêm 1 bàn cho 4 người",
+        session_id=sid,
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["party_size"] == 4
+
+
+def test_reschedule_time_from_x_to_y_extracts_target_time():
+    engine = ChatEngine(force_mock_llm=True)
+    slots = engine._extract_slots_from_message("đổi giờ 19:00 sang 20:00 ngày 21/12")
+    assert slots.get("time") == "20:00"
+    assert slots.get("date") == "2026-12-21"
+
+
+def test_any_table_phrase_empty_table_variant():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_any_table_phrase("bàn nào trống thì lấy bàn đó") is True
+
+
+def test_confirm_extra_booking_overrides_date_and_time():
+    engine = ChatEngine(force_mock_llm=True)
+    for msg, key, expected in [
+        ("đúng rồi, đặt thêm 1 bàn lúc 20:00", "time", "20:00"),
+        ("đúng rồi, đặt thêm 1 bàn ngày 22/12", "date", "2026-12-22"),
+    ]:
+        sid = str(uuid.uuid4())
+        engine._session_slots[sid] = {
+            "last_booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+            "last_booking_snapshot": {
+                "booking_code": "6e61a8d6-576f-4d56-9aac-bc1021438ab2",
+                "date": "2026-12-21",
+                "time": "19:00",
+                "party_size": 2,
+                "table_id": "TB-01",
+                "phone": "0901234567",
+            },
+            "last_booking_cancelled": False,
+            "pending_extra_booking": {
+                "date": "2026-12-21",
+                "time": "19:00",
+                "party_size": 2,
+                "name": "An",
+                "phone": "0901234567",
+            },
+        }
+        decision = engine._simulate_tool_decision(msg, session_id=sid, update_state=False)
+        assert decision is not None
+        assert decision["name"] == "create_booking"
+        assert decision["arguments"][key] == expected
+
+
+def test_any_table_variants_do_not_trigger_availability_only():
+    engine = ChatEngine(force_mock_llm=True)
+    for phrase in [
+        "bàn nào còn trống thì lấy",
+        "cứ lấy bàn nào trống",
+        "lấy đại 1 bàn trống",
+    ]:
+        assert engine._is_any_table_phrase(phrase) is True
+        assert engine._is_availability_check_intent(phrase) is False
+
+
+def test_decline_extra_booking_generalized_negatives():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_decline_extra_booking_intent("không, để sau đi") is True
+    assert engine._is_decline_extra_booking_intent("để sau nhé") is True
+
+
+def test_oversized_party_fresh_session_warns_capacity():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 8 người, tên An, SĐT 0901234567",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "check_table_availability"
+    assert decision.get("oversized_party_warning") is True
+    assert decision.get("has_prior_booking") is False
+
+
+def test_any_table_tuy_ban_chon_ban():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_any_table_phrase("tùy bạn chọn bàn") is True
+
+
+def test_english_month_day_date_extraction():
+    engine = ChatEngine(force_mock_llm=True)
+    slots = engine._extract_slots_from_message("book a table for 2 on Dec 21 at 7pm and how much is the beef pho")
+    assert slots.get("date") == "2026-12-21"
+    assert slots.get("time") == "19:00"
+    assert slots.get("party_size") == 2
+
+
+def test_english_outdoor_seating_returns_english_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    events = list(engine.process_chat_stream(str(uuid.uuid4()), "do you have outdoor seating"))
+    text = "\n".join(e["data"] for e in events if e["event"] == "text").lower()
+    assert "outdoor seating" in text
+    assert "0979880454" in text
+
+
+def test_english_name_extraction_and_any_table_nho_ban_chon():
+    engine = ChatEngine(force_mock_llm=True)
+    slots = engine._extract_slots_from_message(
+        "book a table for 2 on December 21 at 7pm, my name is An, phone 0901234567, any table is fine"
+    )
+    assert slots.get("name") == "An"
+    assert slots.get("phone") == "0901234567"
+    assert slots.get("date") == "2026-12-21"
+    assert slots.get("time") == "19:00"
+    assert slots.get("party_size") == 2
+    assert engine._is_any_table_phrase("nhờ bạn chọn bàn") is True
+
+
+def test_turn1_named_table_resolves_for_create_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision(
+        "đặt bàn 31/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, chọn Bàn 01",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["date"] == "2026-12-31"
+    assert decision["arguments"]["table_id"] != ""
+
+
+def test_english_under_price_menu_query():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision(
+        "which dishes are under 50000",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "search_menu"
+    assert decision["arguments"]["budget_max"] == 50000
+    assert decision.get("strict_under") is True
+
+
+def test_english_policy_fallbacks_private_room_pets_wifi():
+    engine = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine.process_chat_stream(str(uuid.uuid4()), "do you have a private room"))
+    t1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "private" in t1 and "0979880454" in t1
+
+    ev2 = list(engine.process_chat_stream(str(uuid.uuid4()), "do you allow pets"))
+    t2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "pet" in t2 and "0979880454" in t2
+
+    ev3 = list(engine.process_chat_stream(str(uuid.uuid4()), "is there free wifi"))
+    t3 = "\n".join(e["data"] for e in ev3 if e["event"] == "text").lower()
+    assert "phoco2026" in t3 and "wi-fi" in t3
+
+
+def test_any_table_quan_chon_ban_giup():
+    engine = ChatEngine(force_mock_llm=True)
+    assert engine._is_any_table_phrase("quán chọn bàn giúp mình") is True
+    assert engine._is_any_table_phrase("nhà hàng chọn giúp 1 bàn") is True
+
+
+def test_english_between_price_range_menu_query():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision(
+        "show me dishes between 40000 and 60000",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "search_menu"
+    assert decision.get("budget_min") == 40000
+    assert decision["arguments"]["budget_max"] == 60000
+    assert decision.get("strict_over") is False
+    assert decision.get("strict_under") is False
+
+
+def test_english_reschedule_from_to_date_extraction():
+    engine = ChatEngine(force_mock_llm=True)
+    msg = "change my booking from Dec 21 to Dec 22"
+    assert engine._is_reschedule_booking_intent(msg.lower()) is True
+    slots = engine._extract_slots_from_message(msg)
+    assert slots.get("date") == "2026-12-22"
+
+
+def test_english_unmatched_policy_kids_menu_cake_smoking():
+    engine = ChatEngine(force_mock_llm=True)
+    for q in ["do you have a kids menu", "can I bring my own cake", "do you have a smoking area"]:
+        events = list(engine.process_chat_stream(str(uuid.uuid4()), q))
+        text = "\n".join(e["data"] for e in events if e["event"] == "text").lower()
+        assert "0979880454" in text
+        assert "sorry" in text
+        assert not any(e["event"] == "dish_card" for e in events)
+
+
+def test_english_set_menu_and_opening_hours_fallbacks():
+    engine = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine.process_chat_stream(str(uuid.uuid4()), "do you have a set menu"))
+    t1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "set menu" in t1 and "0979880454" in t1
+    assert not any(e["event"] == "dish_card" for e in ev1)
+
+    ev2 = list(engine.process_chat_stream(str(uuid.uuid4()), "what time do you open"))
+    t2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "10:00" in t2 and "22:30" in t2
+
+
+def test_english_vegetarian_sets_chay_diet_preference():
+    engine = ChatEngine(force_mock_llm=True)
+    decision = engine._simulate_tool_decision(
+        "do you have vegetarian dishes",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert decision is not None
+    assert decision["name"] == "search_menu"
+    assert decision["arguments"]["diet_preference"] == "chay"
+
+
+@pytest.mark.skipif(not VOUCHER_ENABLED, reason="voucher hidden 09/12, re-enable with VOUCHER_ENABLED")
+def test_english_voucher_check_without_booking_asks_booking_code():
+    engine = ChatEngine(force_mock_llm=True)
+    events = list(engine.process_chat_stream(str(uuid.uuid4()), "can I use PHOCO10"))
+    text = "\n".join(e["data"] for e in events if e["event"] == "text").lower()
+    assert "50,000" in text
+    assert "booking code" in text
+    assert any(e["event"] == "voucher_card" for e in events)
+
+
+def test_english_special_menus_lunch_dessert_breakfast():
+    engine = ChatEngine(force_mock_llm=True)
+    for q in ["do you have a lunch menu", "do you have a dessert menu", "do you have a breakfast menu"]:
+        events = list(engine.process_chat_stream(str(uuid.uuid4()), q))
+        text = "\n".join(e["data"] for e in events if e["event"] == "text").lower()
+        assert "0979880454" in text and "sorry" in text
+        assert not any(e["event"] == "dish_card" for e in events)
+
+
+def test_english_close_and_christmas_hours_fallbacks():
+    engine = ChatEngine(force_mock_llm=True)
+    for q in ["when do you close", "are you open on Christmas day"]:
+        events = list(engine.process_chat_stream(str(uuid.uuid4()), q))
+        text = "\n".join(e["data"] for e in events if e["event"] == "text").lower()
+        assert "10:00" in text and "22:30" in text
+
+
+def test_english_availability_check_without_party_size():
+    engine = ChatEngine(force_mock_llm=True)
+    d1 = engine._simulate_tool_decision("is table 01 free on Dec 21 at 7pm", session_id=str(uuid.uuid4()), update_state=False)
+    assert d1 is not None and d1["name"] == "check_table_availability"
+    assert d1["arguments"]["date"] == "2026-12-21" and d1["arguments"]["time"] == "19:00"
+
+    d2 = engine._simulate_tool_decision("are there any free tables on Dec 22 at 7pm", session_id=str(uuid.uuid4()), update_state=False)
+    assert d2 is not None and d2["name"] == "check_table_availability"
+    assert d2["arguments"]["date"] == "2026-12-22" and d2["arguments"]["time"] == "19:00"
+
+
+def test_direct_booking_with_any_table_and_parking_keeps_create_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có chỗ để xe không",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d is not None
+    assert d["name"] == "create_booking"
+    assert "parking" in (d.get("extra_policy_topics") or [])
+
+
+def test_meatless_vietnamese_query_maps_to_chay():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision("món nào không có thịt", session_id=str(uuid.uuid4()), update_state=False)
+    assert d is not None
+    assert d["name"] == "search_menu"
+    assert d["arguments"]["diet_preference"] == "chay"
+
+
+def test_which_tables_are_free_triggers_availability_check():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision(
+        "which tables are free on Dec 21 at 7pm",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d is not None
+    assert d["name"] == "check_table_availability"
+    assert d["arguments"]["date"] == "2026-12-21"
+    assert d["arguments"]["time"] == "19:00"
+
+
+def test_khong_dung_thit_maps_to_chay():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision("có món nào không dùng thịt không", session_id=str(uuid.uuid4()), update_state=False)
+    assert d is not None
+    assert d["name"] == "search_menu"
+    assert d["arguments"]["diet_preference"] == "chay"
+
+
+def test_english_cancel_booking_replies_in_english():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    list(engine.process_chat_stream(sid, "đặt bàn 22/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được"))
+    ev = list(engine.process_chat_stream(sid, "cancel my booking on Dec 22"))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "cancelled" in txt
+
+
+def test_english_what_is_my_booking_code_replies_in_english():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    ev1 = list(engine.process_chat_stream(sid, "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được"))
+    b_code = json.loads([e["data"] for e in ev1 if e["event"] == "booking_card"][0])["booking_code"]
+    ev2 = list(engine.process_chat_stream(sid, "what is my booking code"))
+    txt = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "your booking code is" in txt
+    assert b_code.lower() in txt
+
+
+def test_rau_cu_maps_to_chay():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision("món nào làm từ rau củ", session_id=str(uuid.uuid4()), update_state=False)
+    assert d is not None
+    assert d["name"] == "search_menu"
+    assert d["arguments"]["diet_preference"] == "chay"
+
+
+def test_english_booking_lookup_table_and_time():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    list(engine.process_chat_stream(sid, "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được"))
+    ev_tbl = list(engine.process_chat_stream(sid, "what is my table number"))
+    t_tbl = "\n".join(e["data"] for e in ev_tbl if e["event"] == "text").lower()
+    assert "table:" in t_tbl and "21/12/2026" in t_tbl
+
+    ev_time = list(engine.process_chat_stream(sid, "what time is my booking"))
+    t_time = "\n".join(e["data"] for e in ev_time if e["event"] == "text").lower()
+    assert "19:00" in t_time and "booking details" in t_time
+
+
+def test_direct_booking_with_deposit_and_payment_card_topics():
+    engine = ChatEngine(force_mock_llm=True)
+    d1 = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, có cần đặt cọc không",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d1 is not None and d1["name"] == "create_booking" and "deposit" in (d1.get("extra_policy_topics") or [])
+
+    d2 = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có nhận thanh toán thẻ không",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d2 is not None and d2["name"] == "create_booking" and "payment_card" in (d2.get("extra_policy_topics") or [])
+
+
+def test_english_direct_booking_with_deposit_replies_english():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, do I need a deposit",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "no deposit" in txt and "0 vnd" in txt
+    assert any(e["event"] == "booking_card" for e in ev)
+
+
+def test_lam_tu_rau_maps_to_chay():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision("món nào làm từ rau", session_id=str(uuid.uuid4()), update_state=False)
+    assert d is not None and d["name"] == "search_menu" and d["arguments"]["diet_preference"] == "chay"
+
+
+def test_what_table_did_i_book_lookup_in_english():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    list(engine.process_chat_stream(sid, "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được"))
+    ev = list(engine.process_chat_stream(sid, "what table did I book"))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "table:" in txt and "booking details" in txt
+
+
+def test_booking_2_guests_plus_large_group_question_keeps_party_size_2():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, đoàn 10 người thì sao",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d is not None
+    assert d["name"] == "create_booking"
+    assert d["arguments"]["party_size"] == 2
+    assert "large_group" in (d.get("extra_policy_topics") or [])
+
+
+def test_english_direct_booking_with_wifi_replies_english_wifi():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, is there free wifi",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "wi-fi" in txt and "phoco2026" in txt and "về wifi" not in txt
+
+
+def test_singular_vegetable_maps_to_chay():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision("are there any vegetable dishes", session_id=str(uuid.uuid4()), update_state=False)
+    assert d is not None and d["name"] == "search_menu" and d["arguments"]["diet_preference"] == "chay"
+
+
+def test_what_date_is_my_booking_lookup():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    list(engine.process_chat_stream(sid, "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được"))
+    ev = list(engine.process_chat_stream(sid, "what date is my booking"))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "21/12/2026" in txt and "booking details" in txt
+
+
+def test_hypothetical_party_size_does_not_add_to_booking_party_size():
+    engine = ChatEngine(force_mock_llm=True)
+    for n in [4, 6, 8]:
+        d = engine._simulate_tool_decision(
+            f"đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, nếu đi {n} người thì sao",
+            session_id=str(uuid.uuid4()),
+            update_state=False,
+        )
+        assert d is not None
+        assert d["name"] == "create_booking"
+        assert d["arguments"]["party_size"] == 2
+        assert d.get("hypothetical_party_size") == n
+
+
+def test_english_direct_booking_with_parking_replies_english_parking():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, do you have parking",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "parking" in txt and "50m" in txt and "về chỗ để xe" not in txt
+
+
+def test_direct_booking_with_dish_price_attaches_extra_menu_tool():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò giá bao nhiêu",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d is not None
+    assert d["name"] == "create_booking"
+    assert d.get("extra_menu_tool") is not None
+    assert d["extra_menu_tool"]["name"] == "search_menu"
+
+
+def test_on_what_date_did_i_book_lookup():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    list(engine.process_chat_stream(sid, "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được"))
+    ev = list(engine.process_chat_stream(sid, "on what date did I book"))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "21/12/2026" in txt and "booking details" in txt
+
+
+def test_english_hypothetical_party_size_does_not_override_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision(
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, what if we are 6 people",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d is not None
+    assert d["name"] == "create_booking"
+    assert d["arguments"]["party_size"] == 2
+    assert d.get("hypothetical_party_size") == 6
+
+
+def test_english_direct_booking_with_private_room_replies_english():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, do you have a private room",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "private room" in txt and "0979880454" in txt and "về phòng riêng" not in txt
+
+
+def test_direct_booking_with_cheapest_dish_attaches_superlative():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món nào rẻ nhất",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "món rẻ nhất" in txt and "vnd" in txt
+
+
+def test_direct_booking_with_pet_policy_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có cho mang thú cưng vào không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "thú cưng" in txt and "0979880454" in txt
+
+
+def test_when_did_i_make_my_reservation_lookup():
+    engine = ChatEngine(force_mock_llm=True)
+    sid = str(uuid.uuid4())
+    list(engine.process_chat_stream(sid, "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được"))
+    ev = list(engine.process_chat_stream(sid, "when did I make my reservation"))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "21/12/2026" in txt and "booking details" in txt
+
+
+def test_english_hypothetical_of_us_parsed():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision(
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, what if there are 4 of us",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d is not None
+    assert d["name"] == "create_booking"
+    assert d["arguments"]["party_size"] == 2
+    assert d.get("hypothetical_party_size") == 4
+
+
+def test_vn_khong_gian_rieng_maps_to_private_room():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có không gian riêng cho đoàn không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "10–50" in txt and "0979880454" in txt
+
+
+def test_english_superlative_cheapest_and_most_expensive_after_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, which dish is the cheapest",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "cheapest item" in txt1 and "vnd" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, what is the most expensive dish",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "most expensive item" in txt2 and "vnd" in txt2
+
+
+def test_english_bring_my_dog_maps_to_pet_policy():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, can I bring my dog",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "pet policy" in txt and "0979880454" in txt and "về thú cưng" not in txt
+
+
+def test_vn_khu_vuc_rieng_maps_to_private_room():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có khu vực riêng cho đoàn không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "10–50" in txt and "0979880454" in txt
+
+
+def test_en_separate_area_maps_to_private_room():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, do you have a separate area for groups",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "private room" in txt and "10–50" in txt and "0979880454" in txt
+
+
+def test_vn_phong_vip_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có phòng VIP không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "chưa có thông tin" in txt and "phòng vip" in txt and "0979880454" in txt
+
+
+def test_vn_mon_nao_mac_nhat_maps_to_most_expensive():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món nào mắc nhất",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "món đắt nhất" in txt and "vnd" in txt
+
+
+def test_policy_clause_party_size_excluded_from_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    for clause in ["quán có phòng riêng cho 10 người không", "quán có bàn vip cho 4 người không"]:
+        d = engine._simulate_tool_decision(
+            f"đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, {clause}",
+            session_id=str(uuid.uuid4()),
+            update_state=False,
+        )
+        assert d is not None
+        assert d["name"] == "create_booking"
+        assert d["arguments"]["party_size"] == 2
+
+
+def test_en_vip_table_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, do you have a VIP table",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "vip" in txt and "0979880454" in txt and "về phòng" not in txt
+
+
+def test_comparative_menu_price_in_direct_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    d1 = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món nào mắc hơn Phở Bò",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d1 is not None and d1["extra_menu_tool"]["compare_op"] == "more_expensive"
+    d2 = engine._simulate_tool_decision(
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món nào rẻ hơn Bún Chả",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d2 is not None and d2["extra_menu_tool"]["compare_op"] == "cheaper"
+
+
+def test_direct_booking_with_spice_question_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Bún Chả có cay không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "độ cay" in txt and "0979880454" in txt
+
+
+def test_direct_booking_with_calorie_question_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có bao nhiêu calo",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "calo" in txt and "0979880454" in txt
+
+
+def test_en_vip_table_for_8_people_does_not_override_party_size():
+    engine = ChatEngine(force_mock_llm=True)
+    d = engine._simulate_tool_decision(
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, do you have a VIP table for 8 people",
+        session_id=str(uuid.uuid4()),
+        update_state=False,
+    )
+    assert d is not None
+    assert d["name"] == "create_booking"
+    assert d["arguments"]["party_size"] == 2
+
+
+def test_en_is_bun_cha_spicy_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, is Bun Cha spicy",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "spiciness" in txt and "0979880454" in txt
+
+
+def test_vn_sugar_question_after_booking_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Trà Mãng Cầu có đường không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "đường" in txt and "0979880454" in txt
+
+
+def test_en_gluten_free_question_after_booking_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, is Pho Bo gluten-free",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "gluten" in txt and "0979880454" in txt
+
+
+def test_vn_tra_mang_cau_sweetness_grounded_in_description():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Trà Mãng Cầu có ngọt không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "ngọt dịu mát" in txt
+
+
+def test_peanut_allergy_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có chứa đậu phộng không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "đậu phộng" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Bun Cha contain peanuts",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "peanut" in txt2 and "0979880454" in txt2
+
+
+def test_vn_nem_lui_meat_type_replies_no_info_and_hotline():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Nem Lụi làm từ thịt gì",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "loại thịt" in txt and "0979880454" in txt
+
+
+def test_vn_bai_do_o_to_maps_to_parking():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có bãi đỗ ô tô không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "50m" in txt and "ô tô" in txt
+
+
+def test_en_car_park_maps_to_parking():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, do you have a car park",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "car parking" in txt and "50m" in txt and "về chỗ để xe" not in txt
+
+
+def test_en_is_tra_mang_cau_sweet_grounded():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, is Tra Mang Cau sweet",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "sweetness" in txt and "ngọt dịu mát" in txt
+
+
+def test_nem_lui_peanut_dipping_sauce_grounded_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Nem Lụi có chứa đậu phộng không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "tương chấm đậu phộng" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Nem Lui contain peanuts",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "peanut dipping sauce" in txt2 and "0979880454" in txt2
+
+
+def test_onion_info_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có hành không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "hành" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo contain onions",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "onion" in txt2 and "0979880454" in txt2
+
+
+def test_en_what_is_the_address_after_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, what is the address",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "12 hang be" in txt and "về địa chỉ" not in txt
+
+
+def test_nem_lui_peanut_sauce_and_dipping_sauce_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Nem Lụi có tương đậu phộng không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "tương chấm đậu phộng" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Nem Lui come with peanut sauce",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "peanut dipping sauce" in txt2 and "0979880454" in txt2
+
+    engine3 = ChatEngine(force_mock_llm=True)
+    ev3 = list(engine3.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234569, bàn nào cũng được, món Nem Lụi chấm gì",
+    ))
+    txt3 = "\n".join(e["data"] for e in ev3 if e["event"] == "text").lower()
+    assert "tương chấm đậu phộng" in txt3 and "0979880454" in txt3
+
+
+def test_herbs_info_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có rau thơm không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "rau thơm" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo have herbs",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "herbs" in txt2 and "0979880454" in txt2
+
+
+def test_bicycle_parking_unknown_after_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có chỗ để xe đạp không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "xe đạp" in txt and "0979880454" in txt and "xe máy miễn phí" not in txt
+
+
+def test_dipping_sauce_nem_lui_and_pho_bo_after_booking():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Nem Lụi chấm tương gì",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "tương chấm đậu phộng" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234568, bàn nào cũng được, món Phở Bò có nước chấm không",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "nước chấm" in txt2 and "0979880454" in txt2
+
+
+def test_payment_cash_and_transfer_unknown_after_booking():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, can I pay in cash",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "cash payment" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234568, bàn nào cũng được, quán có nhận thanh toán chuyển khoản không",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "chuyển khoản" in txt2 and "0979880454" in txt2
+
+
+def test_ice_info_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Trà Mãng Cầu có đá không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "đá" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Tra Mang Cau have ice",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "ice" in txt2 and "0979880454" in txt2
+
+
+def test_chili_info_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có ớt không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "ớt" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo have chili",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "chili" in txt2 and "0979880454" in txt2
+
+
+def test_outdoor_seating_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có bàn ngoài trời không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "ngoài trời" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, do you have outdoor seating",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "outdoor seating" in txt2 and "0979880454" in txt2
+
+
+def test_garden_seating_unknown_after_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có sân vườn không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "ngoài trời" in txt and "0979880454" in txt
+
+
+def test_hanh_tay_onion_unknown_after_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có hành tây không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "hành" in txt and "0979880454" in txt
+
+
+def test_window_table_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có bàn gần cửa sổ không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "cửa sổ" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, do you have window tables",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "window tables" in txt2 and "0979880454" in txt2
+
+
+def test_khu_vuon_and_ngoai_vuon_unknown_after_booking():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có khu vườn không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "ngoài trời" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234568, bàn nào cũng được, quán có chỗ ngồi ngoài vườn không",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "ngoài trời" in txt2 and "0979880454" in txt2
+
+
+def test_shallots_onion_unknown_after_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, does Pho Bo have shallots",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "onions" in txt and "0979880454" in txt
+
+
+def test_quiet_table_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có bàn yên tĩnh không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "yên tĩnh" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, do you have quiet tables",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "quiet tables" in txt2 and "0979880454" in txt2
+
+
+def test_kids_seating_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có bàn cho trẻ em không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "trẻ em" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, do you have kids tables",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "kids tables" in txt2 and "0979880454" in txt2
+
+    engine3 = ChatEngine(force_mock_llm=True)
+    ev3 = list(engine3.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234569, bàn nào cũng được, quán có ghế trẻ em không",
+    ))
+    txt3 = "\n".join(e["data"] for e in ev3 if e["event"] == "text").lower()
+    assert "trẻ em" in txt3 and "0979880454" in txt3
+
+
+def test_co_vuon_khong_unknown_after_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có vườn không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "ngoài trời" in txt and "0979880454" in txt
+
+
+def test_hanh_kho_onion_unknown_after_booking():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Bún Chả có hành khô không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "hành" in txt and "0979880454" in txt
+
+
+def test_bar_seating_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có bàn quầy bar không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "quầy bar" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, do you have bar seating",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "bar seating" in txt2 and "0979880454" in txt2
+
+
+def test_wheelchair_access_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có bàn cho người khuyết tật không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "khuyết tật" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, do you have wheelchair accessible tables",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "wheelchair" in txt2 and "0979880454" in txt2
+
+
+def test_garlic_info_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có tỏi không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "tỏi" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo have garlic",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "garlic" in txt2 and "0979880454" in txt2
+
+
+def test_ginger_info_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có gừng không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "gừng" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo have ginger",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "ginger" in txt2 and "0979880454" in txt2
+
+
+def test_lemongrass_info_grounded_nem_lui_and_unknown_dishes():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Nem Lụi có sả không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "nướng sả" in txt1 and "chưa ghi rõ" not in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Nem Lui have lemongrass",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "lemongrass" in txt2 and "does not specify" not in txt2
+
+    engine3 = ChatEngine(force_mock_llm=True)
+    ev3 = list(engine3.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234569, bàn nào cũng được, món Phở Bò có sả không",
+    ))
+    txt3 = "\n".join(e["data"] for e in ev3 if e["event"] == "text").lower()
+    assert "sả" in txt3 and "0979880454" in txt3
+
+
+def test_secondary_table_for_8_not_overwriting_party_size_en():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, any table is fine, do you have a table for 8 people",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    cards = [json.loads(e["data"]) for e in ev if e["event"] == "booking_card"]
+    assert len(cards) == 1 and cards[0]["party_size"] == 2
+    assert "6 guests" in txt and "0979880454" in txt
+
+
+def test_secondary_table_8_seats_vn():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có bàn 8 chỗ không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    cards = [json.loads(e["data"]) for e in ev if e["event"] == "booking_card"]
+    assert len(cards) == 1 and cards[0]["party_size"] == 2
+    assert "6 chỗ" in txt and "0979880454" in txt
+
+
+def test_cilantro_info_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có rau mùi không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "rau mùi" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo have cilantro",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "cilantro" in txt2 and "0979880454" in txt2
+
+
+def test_cinnamon_info_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có quế không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "quế" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo have cinnamon",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "cinnamon" in txt2 and "0979880454" in txt2
+
+
+def test_star_anise_info_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có hồi không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "hồi" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo have star anise",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "star anise" in txt2 and "0979880454" in txt2
+
+
+def test_basil_info_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có húng quế không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "húng quế" in txt1 and "0979880454" in txt1
+    assert "thành phần quế" not in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo have basil",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "basil" in txt2 and "0979880454" in txt2
+
+
+def test_perilla_info_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có tía tô không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "tía tô" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo have perilla",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "perilla" in txt2 and "0979880454" in txt2
+
+
+def test_basil_and_cinnamon_dual_question_hu4():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có húng quế và quế không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "húng quế" in txt and "thành phần quế" in txt and "0979880454" in txt
+
+
+def test_bean_sprouts_info_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có giá đỗ không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "giá đỗ" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo have bean sprouts",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "bean sprouts" in txt2 and "0979880454" in txt2
+
+
+def test_lime_info_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có chanh không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "chanh" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo have lime",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "lime" in txt2 and "0979880454" in txt2
+
+
+def test_secondary_table_30_guests_vn_hx1():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, quán có bàn cho 30 người không",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    cards = [json.loads(e["data"]) for e in ev if e["event"] == "booking_card"]
+    assert len(cards) == 1 and cards[0]["party_size"] == 2
+    assert "6 chỗ" in txt and "0979880454" in txt
+
+
+def test_dual_ingredient_questions_ia1_ia3():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có húng quế và tía tô không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "húng quế" in txt1 and "tía tô" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234568, bàn nào cũng được, món Phở Bò có giá đỗ và chanh không",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "giá đỗ" in txt2 and "thành phần chanh" in txt2 and "0979880454" in txt2
+
+
+def test_fish_sauce_info_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có nước mắm không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "nước mắm" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo have fish sauce",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "fish sauce" in txt2 and "0979880454" in txt2
+
+
+def test_fresh_greens_info_after_booking_bun_cha_vs_others():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Bún Chả có rau sống không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "bún chả" in txt1 and "rau sống" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234568, bàn nào cũng được, món Phở Bò có rau sống không",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "rau sống" in txt2 and "0979880454" in txt2
+
+
+def test_pickled_veg_info_unknown_after_booking_vn_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Bún Chả có dưa góp không",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "dưa góp" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Bun Cha have pickled vegetables",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "pickled vegetables" in txt2 and "0979880454" in txt2
