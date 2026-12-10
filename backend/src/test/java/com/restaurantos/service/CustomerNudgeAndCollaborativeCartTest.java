@@ -449,6 +449,25 @@ class CustomerNudgeAndCollaborativeCartTest {
         }
 
         @Test
+        @DisplayName("Chặn 403 khi khách quét QR vào bàn chưa được nhân viên mở (VACANT / CLEANING / RESERVED)")
+        void testGetSessionStatus_BlocksWhenTableNotOpen() {
+            for (String blockedStatus : List.of("VACANT", "CLEANING", "RESERVED")) {
+                TableEntity closedTable = TableEntity.builder()
+                        .id(tableId)
+                        .tableNumber("Bàn 02")
+                        .qrCodeToken("token-qr-table-8")
+                        .status(blockedStatus)
+                        .build();
+                when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(closedTable));
+
+                assertThatThrownBy(() -> tableSessionService.getSessionStatus(tableId, "device-guest", "token-qr-table-8"))
+                        .isInstanceOf(ResponseStatusException.class)
+                        .hasFieldOrPropertyWithValue("status", HttpStatus.FORBIDDEN);
+            }
+            verify(tableSessionRepository, never()).saveAndFlush(any());
+        }
+
+        @Test
         @DisplayName("MF-3: Kẻ tấn công xoay vòng deviceId mỗi lần thử vẫn bị khóa toàn bàn ở lần sai thứ 10")
         void testJoinSession_TableWideRateLimitBlocksRotatingDeviceIds() {
             TableSessionEntity activeSession = TableSessionEntity.builder()

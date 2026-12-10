@@ -318,6 +318,7 @@ public class TableSessionService {
         TableEntity table = tableRepository.findByIdForUpdate(tableId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Bàn không tồn tại"));
         validateQrTokenMatches(table, tableToken);
+        validateTableOpenForCustomer(table);
         return table;
     }
 
@@ -326,7 +327,31 @@ public class TableSessionService {
         TableEntity table = tableRepository.findById(tableId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Bàn không tồn tại"));
         validateQrTokenMatches(table, tableToken);
+        validateTableOpenForCustomer(table);
         return table;
+    }
+
+    private void validateTableOpenForCustomer(TableEntity table) {
+        String status = table.getStatus() != null ? table.getStatus().trim().toUpperCase() : "VACANT";
+        if ("SERVING".equals(status) || "BILLING".equals(status)) {
+            return;
+        }
+        if ("CLEANING".equals(status)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Bàn đang được dọn dẹp, vui lòng đợi trong giây lát hoặc liên hệ nhân viên phục vụ."
+            );
+        }
+        if ("RESERVED".equals(status)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Bàn này đã được đặt trước. Vui lòng liên hệ nhân viên để làm thủ tục nhận bàn."
+            );
+        }
+        throw new ResponseStatusException(
+                HttpStatus.FORBIDDEN,
+                "Bàn chưa được mở, vui lòng liên hệ nhân viên phục vụ."
+        );
     }
 
     private void validateTokenHeaderPresent(String tableToken) {
