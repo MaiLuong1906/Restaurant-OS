@@ -58,7 +58,7 @@ interface ReservationModalProps {
   onCancelReservation: (reservationId: string, idempotencyKey?: string) => void;
 }
 
-const AREAS: CashierTableArea[] = ['Sảnh Tầng 1', 'Tầng 2 VIP', 'Sân vườn'];
+const ALL_AREAS = 'ALL' as const;
 const DEPOSIT_PRESETS = [0, 200000, 300000, 500000];
 const HOURS_24 = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0'));
 const MINUTES_STEP_5 = Array.from({ length: 12 }, (_, idx) =>
@@ -126,7 +126,12 @@ export function ReservationView({
   const [customerName, setCustomerName] = React.useState('');
   const [phone, setPhone] = React.useState('');
   const [partySize, setPartySize] = React.useState<number>(4);
-  const [area, setArea] = React.useState<CashierTableArea>('Sảnh Tầng 1');
+  const [area, setArea] = React.useState<string>(ALL_AREAS);
+
+  const dynamicAreas = React.useMemo(
+    () => Array.from(new Set(tables.map((t) => t.area).filter(Boolean))),
+    [tables]
+  );
 
   const todayIso = React.useMemo(() => formatIsoDate(now), [now]);
   const reservedDate = React.useMemo(
@@ -210,7 +215,10 @@ export function ReservationView({
   const availableTables = React.useMemo(
     () =>
       tables.filter(
-        (t) => t.area === area && t.seats >= partySize && t.status === 'IDLE'
+        (t) =>
+          (area === ALL_AREAS || t.area === area) &&
+          t.seats >= partySize &&
+          t.status === 'IDLE'
       ),
     [tables, area, partySize]
   );
@@ -277,7 +285,7 @@ export function ReservationView({
       partySize,
       reservedTime,
       reservedDate: formatIsoToShortVN(selectedIsoDate),
-      area: chosenTable?.area ?? area,
+      area: chosenTable?.area ?? (area === ALL_AREAS ? 'Sảnh chính' : area),
       tableId: selectedTableId,
       depositAmount: collectDeposit ? depositAmount : 0,
       depositMethod,
@@ -306,10 +314,7 @@ export function ReservationView({
       {/* Header */}
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-muted">
-            Nghiệp vụ Thu ngân • Đặt bàn & Check-in
-          </p>
-          <h1 className="mt-1 text-2xl font-extrabold text-ink md:text-3xl">
+          <h1 className="text-2xl font-extrabold text-ink md:text-3xl">
             Quản lý Đặt Bàn & Nhận Bàn Đặt Trước
           </h1>
         </div>
@@ -385,13 +390,24 @@ export function ReservationView({
                 <label className="mb-2 block text-xs font-bold text-ink">
                   Khu vực ưu tiên
                 </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {AREAS.map((a) => (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setArea(ALL_AREAS)}
+                    className={`flex min-h-11 cursor-pointer items-center justify-center whitespace-nowrap rounded-xl border px-3 text-xs font-bold transition-colors ${
+                      area === ALL_AREAS
+                        ? 'border-ink bg-ink text-white'
+                        : 'border-sand-300 bg-white text-ink hover:bg-cream'
+                    }`}
+                  >
+                    Tất cả
+                  </button>
+                  {dynamicAreas.map((a) => (
                     <button
                       key={a}
                       type="button"
                       onClick={() => setArea(a)}
-                      className={`flex h-12 cursor-pointer items-center justify-center whitespace-nowrap rounded-xl border px-2 text-xs font-bold transition-colors ${
+                      className={`flex min-h-11 cursor-pointer items-center justify-center whitespace-nowrap rounded-xl border px-3 text-xs font-bold transition-colors ${
                         area === a
                           ? 'border-ink bg-ink text-white'
                           : 'border-sand-300 bg-white text-ink hover:bg-cream'
@@ -493,7 +509,8 @@ export function ReservationView({
             <div className="rounded-xl border border-sand-200 bg-cream/60 p-4">
               <div className="mb-2.5 flex items-center justify-between">
                 <span className="text-xs font-bold text-ink">
-                  Bàn trống khả dụng cho ≥ {partySize} khách ({availableTables.length} bàn tại {area}):
+                  Bàn trống khả dụng cho ≥ {partySize} khách ({availableTables.length} bàn
+                  {area === ALL_AREAS ? '' : ` tại ${area}`}):
                 </span>
                 <span className="text-xs font-semibold text-sage-700">
                   ● Sẵn sàng đặt
@@ -509,18 +526,21 @@ export function ReservationView({
                         key={t.id}
                         type="button"
                         onClick={() => setSelectedTableId(t.id)}
-                        className={`flex min-h-12 cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-all ${
+                        className={`flex min-h-14 min-w-0 cursor-pointer flex-col justify-between gap-1 rounded-xl border px-3 py-2 text-left transition-all ${
                           isPicked
                             ? 'border-2 border-primary-500 bg-white shadow-warm'
                             : 'border-sand-300 bg-white/80 hover:border-ink'
                         }`}
                       >
-                        <span className="ops-nums text-sm font-extrabold text-ink">
-                          {t.label}
-                        </span>
-                        <span className="rounded bg-sage-100 px-1.5 py-0.5 text-[10px] font-bold text-sage-700">
-                          Trống
-                        </span>
+                        <div className="flex w-full items-center justify-between gap-1.5 min-w-0">
+                          <span title={t.label} className="ops-nums text-sm font-extrabold text-ink truncate min-w-0">
+                            {t.label}
+                          </span>
+                          <span className="shrink-0 whitespace-nowrap rounded bg-sage-100 px-1.5 py-0.5 text-[10px] font-bold text-sage-700">
+                            {t.seats} ghế
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-muted truncate w-full">{t.area}</span>
                       </button>
                     );
                   })}
@@ -620,7 +640,7 @@ export function ReservationView({
                 <div className="flex flex-col gap-4 rounded-xl border border-sand-200 bg-cream/40 p-4">
                   <div>
                     <span className="mb-2 block text-xs font-bold text-ink">
-                      Mức tiền cọc (VND số nguyên)
+                      Mức tiền cọc (VND)
                     </span>
                     <div className="grid grid-cols-2 gap-2">
                       {DEPOSIT_PRESETS.filter((v) => v > 0).map((amt) => (
@@ -737,9 +757,6 @@ export function ReservationView({
               <h2 className="text-lg font-bold text-ink">
                 Danh sách Đặt Bàn Trước
               </h2>
-              <p className="text-xs text-muted">
-                Khi khách đến, bấm Check-in để mở bàn ngay và tự động chuyển tiền cọc vào hóa đơn bàn
-              </p>
             </div>
             <span className="ops-nums rounded-lg bg-sage-100 px-3 py-1.5 text-xs font-bold text-sage-700">
               {confirmedCount} lịch chờ khách đến
@@ -798,7 +815,7 @@ export function ReservationView({
                 Chưa đồng bộ được danh sách đặt bàn từ máy chủ
               </p>
               <p className="mt-1 text-xs text-amber-800">
-                Vui lòng kiểm tra kết nối mạng hoặc trạng thái máy chủ Backend và thử đồng bộ lại.
+                Không thể kết nối hệ thống. Vui lòng thử lại.
               </p>
               {onRetrySync ? (
                 <button

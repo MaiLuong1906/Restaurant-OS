@@ -1,4 +1,5 @@
 'use client';
+import { toast as globalToast } from '@/stores/useToastStore';
 
 import * as React from 'react';
 import {
@@ -80,9 +81,7 @@ const INITIAL_STAFF_ROSTER: StaffRoster[] = [
   },
 ];
 
-export default function AdminRosterPage() {
-  const [toastMsg, setToastMsg] = React.useState<string | null>(null);
-  const [roster, setRoster] = React.useState<StaffRoster[]>(INITIAL_STAFF_ROSTER);
+export default function AdminRosterPage() {  const [roster, setRoster] = React.useState<StaffRoster[]>(INITIAL_STAFF_ROSTER);
   const [currentWeek, setCurrentWeek] = React.useState(45);
   const [selectedApproval, setSelectedApproval] = React.useState<ApprovalItem | null>(null);
 
@@ -139,14 +138,6 @@ export default function AdminRosterPage() {
     },
   ]);
 
-  const toastTimerRef = React.useRef<NodeJS.Timeout | null>(null);
-
-  React.useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    };
-  }, []);
-
   // Modal a11y: Escape key listener
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -161,9 +152,8 @@ export default function AdminRosterPage() {
   }, []);
 
   const showToast = (msg: string) => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToastMsg(msg);
-    toastTimerRef.current = setTimeout(() => setToastMsg(null), 3000);
+    const isError = /lỗi|thất bại|không thể|vui lòng nhập/i.test(msg);
+    globalToast.show(msg, { variant: isError ? 'error' : 'success' });
   };
 
   const handleApprove = (id: string) => {
@@ -254,11 +244,6 @@ export default function AdminRosterPage() {
   return (
     <div className="w-full">
       {/* Toast Alert */}
-      {toastMsg && (
-        <div className="fixed bottom-6 right-6 z-50 bg-ops-ink text-white px-4 py-2.5 rounded-lg shadow-lg border border-ops-border text-xs font-medium animate-in fade-in slide-in-from-bottom-2">
-          {toastMsg}
-        </div>
-      )}
 
       {/* Top Header */}
       <div className="px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 sm:space-y-6 max-w-[1600px] mx-auto w-full">
@@ -267,9 +252,6 @@ export default function AdminRosterPage() {
             <h1 className="font-ops text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-stone-900">
               Lịch Ca Tuần &amp; Phê Duyệt Nhân Sự
             </h1>
-            <p className="text-sm font-medium text-stone-600 max-w-2xl">
-              Phân công ca trực tuần 7 ngày, kiểm soát định biên nhân lực và phê duyệt các yêu cầu đổi ca, nghỉ phép, OT
-            </p>
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">

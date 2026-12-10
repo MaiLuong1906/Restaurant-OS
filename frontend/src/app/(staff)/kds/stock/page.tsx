@@ -233,7 +233,7 @@ function StockOverviewContent() {
               Tồn kho theo món
             </h1>
             <p className="text-xs text-[#7A6A58]">
-              K1 · Tổng quan tồn kho & điều phối ca · {items.length} món đang bán
+              {items.length} món đang bán
             </p>
           </div>
         </div>

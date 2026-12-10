@@ -13,7 +13,6 @@ import {
 } from '@/services/customerMenuService';
 import { formatVND, generateIdempotencyKey } from '@/lib/utils';
 import {
-  FALLBACK_DISH_IMAGE,
   triggerHaptic,
 } from '@/lib/customer-menu-data';
 import { CustomerHeader } from '@/components/customer/CustomerHeader';
@@ -27,7 +26,6 @@ import {
   CreditCard,
   FileText,
   Download,
-  ChefHat,
   Star,
   Utensils,
   Zap,
@@ -370,41 +368,12 @@ function PaymentSuccessContent() {
           )}
         </div>
 
-        {/* Memory Highlight Banner */}
-        <div className="flex items-center gap-3 rounded-xl bg-[#fbf2f0] p-3 shadow-2xs border border-[#dcc1b8]/40">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="https://lh3.googleusercontent.com/aida-public/AB6AXuAR1gRtNUikXs05mHFRAlVgVFl17BMZnFQGhfuT_y5b9M4DpjfkSGNPRmOKCIGLBqmMUEJr-mWq9BXmkPMxQMoVkyFaYgDYgNKc2oqFTTCnr-Dv01YDsZ_ZNvSj-r6qcy-bZIOlMTiAlzr3le1bcjTqAHqwC-wSJT-XBvwWdmMyPZVvcqkctqWGJ2Eqb0bht9qWTCoY4SB8wmA8F0kzHnbLZFntjFJjUWQwJnaoLg"
-            alt="Phố Cổ Dine"
-            loading="lazy"
-            onError={(e) => {
-              e.currentTarget.src = FALLBACK_DISH_IMAGE;
-            }}
-            className="h-14 w-14 shrink-0 rounded-lg object-cover bg-[#f5ecea]"
-          />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1 text-[11px] font-bold uppercase text-[#9a401c]">
-              <ChefHat className="h-3.5 w-3.5 text-[#006b2c]" />
-              <span>Kỷ niệm vị giác</span>
-            </div>
-            <p className="truncate text-xs font-bold text-[#1e1b1a]">
-              Bữa ăn đậm đà phong vị Bắc
-            </p>
-            <p className="truncate text-[11px] text-[#56423c]">
-              Cảm ơn đã ghé dùng bữa cùng Phố Cổ!
-            </p>
-          </div>
-        </div>
-
         {/* Interactive 5-Star Rating & Feedback Card (UC06) */}
         <div className="rounded-2xl bg-white p-4 shadow-2xs border border-[#dcc1b8]/40 space-y-4">
           <div className="text-center">
             <h3 className="font-display text-base font-bold text-[#1e1b1a]">
               Đánh Giá Trải Nghiệm
             </h3>
-            <p className="mt-0.5 text-xs text-[#56423c]">
-              Ý kiến của Quý khách giúp Phố Cổ phục vụ ngày càng chu đáo hơn
-            </p>
           </div>
 
           {/* 5 Stars */}

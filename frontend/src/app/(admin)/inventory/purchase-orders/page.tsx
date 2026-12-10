@@ -412,9 +412,6 @@ export default function PurchaseOrdersPage() {
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#2B2118]">
               Đơn Mua Hàng (PO)
             </h1>
-            <p className="text-sm text-[#6F6659]">
-              Quản lý đơn đặt hàng nhà cung cấp từ nháp, đặt hàng đến nghiệm thu nhập kho
-            </p>
           </div>
 
           {isOwner && (

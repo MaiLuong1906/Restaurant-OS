@@ -67,9 +67,6 @@ export function ShiftSwapView({
         <div className="space-y-4">
           <div>
             <h1 className="text-xl font-bold text-[#2B2118]">Đổi ca</h1>
-            <p className="text-xs text-[#7A6A58] mt-0.5">
-              Người nhận xác nhận trước, sau đó quản lý duyệt
-            </p>
           </div>
 
           {error && (
@@ -107,7 +104,7 @@ export function ShiftSwapView({
                           {shift.date} · {shift.startTime} – {shift.endTime}
                         </div>
                         <div className="text-xs text-[#7A6A58] mt-0.5">
-                          {shift.zone || 'Khu vực bếp'}
+                          {shift.zone || 'Khu vực chung'}
                         </div>
                       </div>
                       <input

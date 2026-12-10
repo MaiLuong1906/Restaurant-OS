@@ -56,9 +56,6 @@ export function ShiftRegistrationView({
         <div className="space-y-4">
           <div>
             <h1 className="text-xl font-bold text-[#2B2118]">Đăng ký ca</h1>
-            <p className="text-xs text-[#7A6A58] mt-0.5">
-              Chọn ngày và ca muốn đăng ký — luôn cần quản lý duyệt
-            </p>
           </div>
 
           {error && (
@@ -175,10 +172,6 @@ export function ShiftRegistrationView({
           >
             {submitting ? 'Đang gửi...' : 'Gửi đăng ký'}
           </button>
-          <p className="text-xs text-[#7A6A58] text-center">
-            Đăng ký xong sẽ chuyển sang trạng thái chờ duyệt — quản lý duyệt thì ca mới hiện
-            trong lịch của bạn.
-          </p>
         </div>
       )}
 

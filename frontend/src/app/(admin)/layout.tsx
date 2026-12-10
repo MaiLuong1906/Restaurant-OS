@@ -1,4 +1,5 @@
 'use client';
+import { toast as globalToast } from '@/stores/useToastStore';
 
 import * as React from 'react';
 import Link from 'next/link';
@@ -130,14 +131,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [pinVerifying, setPinVerifying] = React.useState(false);
   const [userMenuOpen, setUserMenuOpen] = React.useState(false);
   const userMenuRef = React.useRef<HTMLDivElement | null>(null);
-  const [toastMessage, setToastMessage] = React.useState<string | null>(null);
-  const toastTimerRef = React.useRef<NodeJS.Timeout | null>(null);
-
-  React.useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    };
-  }, []);
 
   // Đóng dropdown menu người dùng khi click ra ngoài
   React.useEffect(() => {
@@ -155,11 +148,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   }, [userMenuOpen]);
 
   const showToast = React.useCallback((msg: string) => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToastMessage(msg);
-    toastTimerRef.current = setTimeout(() => {
-      setToastMessage(null);
-    }, 3200);
+    const isError = /lỗi|thất bại|không thể|vui lòng|sai/i.test(msg);
+    globalToast.show(msg, { variant: isError ? 'error' : 'info' });
   }, []);
 
   const handleOpenPin = (purpose?: string) => {
@@ -303,17 +293,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             ))}
           </nav>
         </div>
-
-        {/* Sidebar Bottom LAN Status Strip */}
-        <div className="p-3.5 pb-6 border-t border-ops-border bg-stone-50">
-          <div className="flex items-center justify-between text-stone-700 font-mono text-xs">
-            <span className="flex items-center gap-1.5 font-medium pl-6 lg:pl-0">
-              <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
-              STOMP #POS-CONNAUGHT
-            </span>
-            <span className="font-bold text-stone-900">14ms</span>
-          </div>
-        </div>
       </aside>
 
       {/* =================================================================== */}
@@ -449,22 +428,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                         <span>Phiếu lương cá nhân</span>
                       </Link>
                     )}
-
-                    {/* 3. Đổi mật khẩu (Tạm vô hiệu hóa - chờ Backend cung cấp API ở Sprint tới) */}
-                    <button
-                      type="button"
-                      disabled
-                      title="Chức năng đổi mật khẩu đang được phát triển ở Sprint tiếp theo"
-                      className="w-full flex items-center justify-between px-2.5 py-2 text-xs font-medium text-stone-400 bg-stone-50/50 rounded-lg cursor-not-allowed text-left opacity-70 select-none"
-                    >
-                      <div className="flex items-center gap-2">
-                        <KeyRound className="h-4 w-4 text-stone-400" />
-                        <span>Đổi mật khẩu</span>
-                      </div>
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-stone-200/80 text-stone-600 font-semibold">
-                        Sắp có
-                      </span>
-                    </button>
                   </div>
 
                   {/* 3. Đăng xuất */}
@@ -572,12 +535,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       {/* ===================================================================== */}
       {/* GLOBAL TOAST NOTIFICATION CONTAINER                                  */}
       {/* ===================================================================== */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-3 bg-ops-ink text-white text-xs font-semibold rounded-xl shadow-xl border border-ops-border animate-in fade-in slide-in-from-bottom-2 duration-200">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0 animate-ping" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
 
     </div>
   );

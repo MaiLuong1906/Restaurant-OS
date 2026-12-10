@@ -181,9 +181,6 @@ export default function AdminBillsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Quản Lý Hóa Đơn & Duyệt Hủy / Hoàn Tiền</h1>
-          <p className="text-sm text-ops-muted mt-0.5">
-            Theo dõi toàn bộ hóa đơn thực tế, xác thực mã PIN Quản lý khi hủy/hoàn tiền và lưu vết kiểm toán (UC_MGR_04)
-          </p>
         </div>
         <button
           type="button"
@@ -527,7 +524,7 @@ export default function AdminBillsPage() {
             </div>
             <form onSubmit={handleConfirmVoid} className="space-y-3">
               <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-900">
-                Giá trị hóa đơn: <strong className="font-mono">{formatVND(voidTarget.finalAmount)}</strong>. Thao tác này sẽ ghi vết vào <code>admin_audit_logs</code>.
+                Giá trị hóa đơn: <strong className="font-mono">{formatVND(voidTarget.finalAmount)}</strong>.
               </div>
               <div>
                 <label className="block text-xs font-semibold text-ops-ink mb-1">Lý do hủy / hoàn tiền</label>

@@ -104,9 +104,6 @@ export default function AdminPayrollPage() {
             <h1 className="font-ops text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-stone-900">
               Tính Lương &amp; Phân Bổ Quỹ Tip
             </h1>
-            <p className="text-sm font-medium text-stone-600 max-w-2xl">
-              Tổng hợp giờ công thực tế, tính toán lương ca và tự động phân chia quỹ Tip tập trung theo tỷ lệ phòng ban
-            </p>
           </div>
 
           <div className="flex items-center gap-3 shrink-0 flex-wrap">

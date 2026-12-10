@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   PRESET_DISCOUNTS,
+  computeTableDepositSummary,
   computeTablePayable,
   computeTableSubtotal,
   usePosStore,
@@ -128,7 +129,7 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     usePosStore.getState().selectTable(null);
     expect(usePosStore.getState().selectedTableId).toBeNull();
   });
-  it('phải tính đúng tạm tính và tổng cần thu (khớp backend VAT 0%, không trừ cọc vào payable VND số nguyên)', () => {
+  it('phải tính đúng tạm tính, khấu trừ tiền cọc và hoàn cọc thừa VND số nguyên', () => {
     const table4 = usePosStore.getState().tables.find((t) => t.id === 't4');
     expect(table4).toBeDefined();
     if (!table4) return;
@@ -138,8 +139,19 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     expect(Number.isInteger(subtotal)).toBe(true);
     expect(Number.isInteger(payable)).toBe(true);
     expect(subtotal).toBe(900000);
-    // Khớp BillingService.settleOrder BE: finalAmount = subtotal - discountAmount (không trừ depositAmount)
-    expect(payable).toBe(900000);
+    // Bàn t4 có cọc 200.000 đ -> khấu trừ vào bill 900.000 đ còn cần thu 700.000 đ
+    expect(payable).toBe(700000);
+
+    // Trường hợp khách ăn ít hơn tiền cọc (ăn 105.000 đ, cọc 200.000 đ -> thu thêm 0 đ, hoàn cọc thừa 95.000 đ)
+    const summaryRefund = computeTableDepositSummary({
+      ...table4,
+      items: [{ id: 'i_test', name: 'Món test', qty: 3, unitPrice: 35000, status: 'SERVED' }],
+      discountAmount: 0,
+      depositAmount: 200000,
+    });
+    expect(summaryRefund.depositApplied).toBe(105000);
+    expect(summaryRefund.payable).toBe(0);
+    expect(summaryRefund.depositRefund).toBe(95000);
   });
 
   it('UC1 & UC2: phải khởi tạo không có đơn đặt bàn mock, chặn tạo đơn khi chưa đồng bộ UUID bàn, và tạo/check-in thành công', () => {
@@ -314,7 +326,7 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     expect(usePosStore.getState().tables.find((t) => t.id === 't2')?.status).toBe('LOCKED');
 
     // Áp dụng giảm giá VIP 10%
-    store.applyDiscountRule('t2', PRESET_DISCOUNTS[1]);
+    store.applyDiscountRule('t2', PRESET_DISCOUNTS[2]);
     const t2Discounted = usePosStore.getState().tables.find((t) => t.id === 't2')!;
     expect(t2Discounted.discountAmount).toBe(Math.round(computeTableSubtotal(t2Discounted) * 0.1));
 

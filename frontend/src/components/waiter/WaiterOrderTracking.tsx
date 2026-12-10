@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import {
   Volume2,
   VolumeX,
-  RefreshCw,
   Clock,
   CheckCircle2,
   AlertTriangle,
@@ -103,7 +102,7 @@ export function WaiterOrderTracking() {
                 Tiến Độ Chế Biến & Điều Phối Lên Món
               </span>
               <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                KDS Realtime
+                Trực tiếp
               </span>
             </div>
             <span className="text-[11px] text-ops-muted">
@@ -132,18 +131,6 @@ export function WaiterOrderTracking() {
                 <span>Âm báo: Tắt</span>
               </>
             )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              void syncFromBackend();
-              showToast('Đang đồng bộ tiến độ món mới nhất từ Bếp KDS...');
-            }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-ops-brand hover:bg-ops-brand-dark text-white text-xs font-bold transition-colors shadow-xs"
-          >
-            <RefreshCw className="h-4 w-4" />
-            <span>Đồng bộ KDS</span>
           </button>
         </div>
       </div>
@@ -440,9 +427,6 @@ export function WaiterOrderTracking() {
               Cảnh Báo Dị Ứng & Yêu Cầu Đặc Biệt ({filteredAllergies.length})
             </h3>
           </div>
-          <span className="text-xs text-ops-muted font-medium">
-            Đồng bộ trực tiếp với màn hình trạm trưởng KDS
-          </span>
         </div>
 
         {filteredAllergies.length === 0 ? (

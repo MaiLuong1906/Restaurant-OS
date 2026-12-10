@@ -187,9 +187,6 @@ function KdsPinLoginContent() {
       <main className="flex-1 flex items-center justify-center p-6">
         <div className="w-full max-w-[480px] bg-white border border-ops-border rounded-lg shadow-warm p-8 text-center">
           <h2 className="text-2xl font-black text-ops-ink mb-1">Nhập PIN để vào bếp</h2>
-          <p className="text-sm text-ops-muted mb-6">
-            Nhập mã PIN từ 4 đến 6 chữ số rồi bấm &ldquo;Vào bếp&rdquo;
-          </p>
 
           {isSuccess ? (
             <div className="bg-[#EAF2EB] border border-[#CFDFCC] text-[#2B2118] p-6 rounded-lg text-center animate-in fade-in">
@@ -304,10 +301,6 @@ function KdsPinLoginContent() {
                   <span>Vào bếp ({pin.length}/{MAX_PIN_LENGTH})</span>
                 )}
               </button>
-
-              <p className="text-xs text-ops-muted">
-                PIN do quản lý cấp (4–6 chữ số). Quên PIN? Liên hệ Bếp trưởng hoặc Quản lý.
-              </p>
             </div>
           )}
         </div>

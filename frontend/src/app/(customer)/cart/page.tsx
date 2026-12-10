@@ -815,9 +815,6 @@ export default function CustomerCartPage() {
                       Gửi Bếp Thực Hiện
                     </span>
                   </div>
-                  <span className="text-[11px] text-white/90">
-                    Chưa cần thanh toán ngay
-                  </span>
                 </div>
                 <ArrowRight className="h-5 w-5" />
               </>

@@ -307,9 +307,9 @@ export const ROUTE_REQUIRED_PERMISSIONS: { prefix: string; anyOf: PermissionCode
   // Khối KDS / Chef
   { prefix: '/kds', anyOf: [PERMISSIONS.KDS_QUEUE_VIEW], allowKds: true },
   { prefix: '/chef', anyOf: [PERMISSIONS.KDS_QUEUE_VIEW], allowKds: true },
-  // Khối Waiter
-  { prefix: '/waiter', anyOf: [PERMISSIONS.ORDER_CREATE_APPEND_EXECUTE] },
-  { prefix: '/wait', anyOf: [PERMISSIONS.ORDER_CREATE_APPEND_EXECUTE] },
+  // Khối Waiter (tách khỏi CASHIER — chỉ vai trò có quyền phục vụ/giao món)
+  { prefix: '/waiter', anyOf: [PERMISSIONS.ORDER_ITEM_SERVE_EXPEDITE_UPDATE] },
+  { prefix: '/wait', anyOf: [PERMISSIONS.ORDER_ITEM_SERVE_EXPEDITE_UPDATE] },
   // Khối Staff Portal chung
   { prefix: '/staff', anyOf: [PERMISSIONS.HR_SCHEDULE_OPEN_VIEW] },
 ];

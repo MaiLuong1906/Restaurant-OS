@@ -1,4 +1,5 @@
 'use client';
+import { toast as globalToast } from '@/stores/useToastStore';
 
 import * as React from 'react';
 import {
@@ -45,14 +46,6 @@ export default function AdminBcgPage() {
   const [dishes, setDishes] = React.useState<BcgDish[]>(INITIAL_BCG_DISHES);
   const [filterMenu, setFilterMenu] = React.useState<'all' | 'dinner' | 'lunch'>('all');
   const [selectedDish, setSelectedDish] = React.useState<BcgDish | null>(null);
-  const [toastMsg, setToastMsg] = React.useState<string | null>(null);
-  const toastTimerRef = React.useRef<NodeJS.Timeout | null>(null);
-
-  React.useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    };
-  }, []);
 
   // Modal a11y: Escape key listener
   React.useEffect(() => {
@@ -66,9 +59,7 @@ export default function AdminBcgPage() {
   }, []);
 
   const showToast = (msg: string) => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToastMsg(msg);
-    toastTimerRef.current = setTimeout(() => setToastMsg(null), 3000);
+    globalToast.success(msg);
   };
 
   const handleUpdateQuadrant = (dishId: string, newQuad: BcgDish['quadrant']) => {
@@ -93,11 +84,6 @@ export default function AdminBcgPage() {
   return (
     <div className="w-full">
       {/* Toast Alert */}
-      {toastMsg && (
-        <div className="fixed bottom-6 right-6 z-50 bg-ops-ink text-white px-4 py-2.5 rounded-lg shadow-lg border border-ops-border text-xs font-medium animate-in fade-in slide-in-from-bottom-2">
-          {toastMsg}
-        </div>
-      )}
 
       {/* Top Header */}
       <div className="px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 sm:space-y-6 max-w-[1600px] mx-auto w-full">
@@ -315,21 +301,6 @@ export default function AdminBcgPage() {
               ))}
             </div>
           </div>
-        </div>
-
-        {/* Strategic Recommendation Box */}
-        <div className="bg-white rounded-xl p-6 shadow-xs border border-ops-border border-l-4 border-l-primary-500 space-y-3">
-          <div className="flex items-center gap-2 text-primary-500">
-            <Sparkles className="w-5 h-5" />
-            <h3 className="font-ops text-sm font-bold uppercase tracking-wider">
-              Khuyến Nghị Chiến Lược Menu Engineering
-            </h3>
-          </div>
-          <p className="text-xs text-ops-muted leading-relaxed">
-            1. <strong>Tăng sản lượng Stars:</strong> Món Royal Lamb Biryani đang mang lại biên lợi nhuận tuyệt hảo 68%. Khuyến nghị đặt tại vị trí vàng (Top Right) trên Menu giấy và App gọi món khách hàng.<br />
-            2. <strong>Bảo vệ Bò Tiền (Cash Cows):</strong> Bánh Garlic Naan có margin 78% nhưng tăng trưởng chững lại. Nên kết hợp tạo combo cố định với Butter Chicken để kích thích giá trị trung bình đơn (AOV).<br />
-            3. <strong>Cắt giảm Dogs:</strong> Món Mixed Vegetable Curry có tỷ lệ hủy món 4% và doanh thu thấp, nên thay thế bằng công thức Paneer Tikka Masala cho mùa lễ hội cuối năm.
-          </p>
         </div>
       </div>
 

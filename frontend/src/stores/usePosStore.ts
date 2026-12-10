@@ -225,10 +225,11 @@ function buildReservationInstantIso(shortDateVN: string, timeHHMM: string): stri
 
 export const PRESET_DISCOUNTS: DiscountRule[] = [
   { id: 'd_none', code: 'NONE', label: 'Không giảm giá', type: 'FIXED', value: 0 },
-  { id: 'd_vip10', code: 'VIP10', label: 'Thẻ thành viên VIP (-10%)', type: 'PERCENT', value: 10 },
-  { id: 'd_lunch15', code: 'CA_SANG15', label: 'Ưu đãi Ca Sáng (-15%)', type: 'PERCENT', value: 15 },
-  { id: 'd_voucher50k', code: 'GIAM50K', label: 'Voucher đối tác (-50.000 ₫)', type: 'FIXED', value: 50000 },
-  { id: 'd_voucher100k', code: 'GIAM100K', label: 'Voucher tri ân (-100.000 ₫)', type: 'FIXED', value: 100000 },
+  { id: 'd_5pct', code: 'GIAM5', label: 'Giảm 5%', type: 'PERCENT', value: 5 },
+  { id: 'd_10pct', code: 'GIAM10', label: 'Giảm 10%', type: 'PERCENT', value: 10 },
+  { id: 'd_15pct', code: 'GIAM15', label: 'Giảm 15%', type: 'PERCENT', value: 15 },
+  { id: 'd_50k', code: 'GIAM50K', label: 'Giảm 50.000 ₫', type: 'FIXED', value: 50000 },
+  { id: 'd_100k', code: 'GIAM100K', label: 'Giảm 100.000 ₫', type: 'FIXED', value: 100000 },
 ];
 
 const INITIAL_TABLES: CashierTable[] = [];
@@ -247,7 +248,7 @@ function createInitialShift(now: Date = new Date()): ShiftSettlementRecord {
     endTime: meta.endTime,
     nextShift: meta.nextShift,
     checkedInAt: meta.checkedInAt,
-    cashierName: 'Thu ngân Minh Anh',
+    cashierName: 'Thu ngân',
     openingCash: 5000000, // 5.000.000 ₫ đầu ca
     cashSales: 8450000, // 8.450.000 ₫ tiền mặt đã thu
     qrAndCardSales: 12600000, // 12.600.000 ₫ VietQR / Thẻ
@@ -261,14 +262,14 @@ function createInitialShift(now: Date = new Date()): ShiftSettlementRecord {
         id: 'drw_02',
         timestamp: log2Time,
         reason: 'Thu tiền cọc đặt bàn Bàn 05 (Trần Thanh Hương)',
-        triggeredBy: 'Thu ngân Minh Anh',
+        triggeredBy: 'Thu ngân',
         idempotencyKey: 'init-drawer-002',
       },
       {
         id: 'drw_01',
         timestamp: log1Time,
         reason: `Mở két kiểm tiền đầu ca (${meta.shiftName})`,
-        triggeredBy: 'Thu ngân Minh Anh',
+        triggeredBy: 'Thu ngân',
         idempotencyKey: 'init-drawer-001',
       },
     ],
@@ -278,7 +279,7 @@ function createInitialShift(now: Date = new Date()): ShiftSettlementRecord {
         timestamp: log2Time,
         amount: 100000,
         note: 'Chi tạm ứng mua đá viên & chanh tươi cho quầy pha chế',
-        createdBy: 'Thu ngân Minh Anh',
+        createdBy: 'Thu ngân',
         idempotencyKey: 'init-payout-001',
       },
     ],
@@ -383,11 +384,25 @@ export function computeTableSubtotal(table: CashierTable): number {
   );
 }
 
-export function computeTablePayable(table: CashierTable): number {
+export function computeTableDepositSummary(table: CashierTable): {
+  subtotal: number;
+  afterDiscount: number;
+  depositAmount: number;
+  depositApplied: number;
+  payable: number;
+  depositRefund: number;
+} {
   const subtotal = computeTableSubtotal(table);
-  // Khớp 100% với BillingService.settleOrder backend: finalAmount = subtotal - discountAmount (VAT = 0, không trừ cọc ở đây)
-  const net = subtotal - table.discountAmount;
-  return Math.max(0, net);
+  const afterDiscount = Math.max(0, subtotal - table.discountAmount);
+  const depositAmount = Math.max(0, table.depositAmount || 0);
+  const depositApplied = Math.min(depositAmount, afterDiscount);
+  const payable = Math.max(0, afterDiscount - depositApplied);
+  const depositRefund = Math.max(0, depositAmount - afterDiscount);
+  return { subtotal, afterDiscount, depositAmount, depositApplied, payable, depositRefund };
+}
+
+export function computeTablePayable(table: CashierTable): number {
+  return computeTableDepositSummary(table).payable;
 }
 
 interface CreateReservationInput {
@@ -944,7 +959,10 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
                 staff: updatedTable.staff || 'Lễ tân / Thu ngân',
               };
             }
-            if (mappedRes.status === 'CHECKED_IN' && rawRes.tableStatus === 'SERVING') {
+            if (
+              mappedRes.status === 'CHECKED_IN' &&
+              (rawRes.tableStatus === 'SERVING' || rawRes.tableStatus === 'BILLING')
+            ) {
               return {
                 ...updatedTable,
                 status: updatedTable.status === 'OVERDUE' ? 'OVERDUE' : 'OCCUPIED',
@@ -1834,7 +1852,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         ...shift,
         drawerOpenLogs: [newLog, ...shift.drawerOpenLogs],
       },
-      lastActionToast: `Đã phát xung mở két tiền (RJ11/ESC-POS): "${newLog.reason}"`,
+      lastActionToast: 'Đã mở két tiền.',
     });
 
     fetchApi('/pos/hardware/cash-drawer/open', {
@@ -1913,7 +1931,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
 
     set({
       lastPrintedReceipt: receipt,
-      lastActionToast: `Đã gửi lệnh in nhiệt ESC/POS (80mm) cho ${table.label} — Mã phiếu ${receipt.receiptNo}.`,
+      lastActionToast: `Đã in hóa đơn cho ${table.label} — Mã phiếu ${receipt.receiptNo}.`,
     });
 
     fetchApi('/pos/hardware/escpos/print', {

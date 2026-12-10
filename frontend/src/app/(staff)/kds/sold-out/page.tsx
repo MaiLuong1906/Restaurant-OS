@@ -159,9 +159,6 @@ export default function SoldOutPage() {
               <h2 className="text-2xl font-bold text-[#2B2118]">
                 Báo hết món {selectedDish.dishName}?
               </h2>
-              <p className="text-xs text-ops-muted mt-1">
-                Xác nhận trước khi công bố cho khách và POS
-              </p>
             </div>
 
             <div className="bg-white border border-ops-border rounded-lg p-6 shadow-warm space-y-4">
@@ -271,9 +268,6 @@ export default function SoldOutPage() {
             {/* Nhóm 1: Đang hết món */}
             <div className="bg-white border border-ops-border rounded-lg p-6 shadow-warm">
               <h2 className="text-lg font-bold text-[#2B2118] mb-1">Đang hết món</h2>
-              <p className="text-xs text-ops-muted mb-4">
-                Bấm &quot;Mở bán lại&quot; và nhập số phần để tiếp tục nhận món
-              </p>
 
               {soldOutDishes.length === 0 ? (
                 <div className="py-8 text-center text-ops-muted text-sm border-2 border-dashed border-ops-border rounded-lg">
@@ -360,9 +354,6 @@ export default function SoldOutPage() {
             {/* Nhóm 2: Món còn bán */}
             <div className="bg-white border border-ops-border rounded-lg p-6 shadow-warm">
               <h2 className="text-lg font-bold text-[#2B2118] mb-1">Món còn bán</h2>
-              <p className="text-xs text-ops-muted mb-4">
-                Bấm &quot;Báo hết&quot; để chuyển sang màn xác nhận
-              </p>
 
               <div className="divide-y divide-ops-border">
                 {availableDishes.map((d) => (

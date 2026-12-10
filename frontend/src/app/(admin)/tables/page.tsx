@@ -1,4 +1,5 @@
 'use client';
+import { toast as globalToast } from '@/stores/useToastStore';
 
 import * as React from 'react';
 import {
@@ -9,10 +10,7 @@ import {
   X,
   CalendarDays,
   Layers,
-  RefreshCw,
   Search,
-  Wifi,
-  WifiOff,
   GitMerge,
   AlertCircle,
   Loader2,
@@ -71,7 +69,7 @@ export default function AdminTablesPage() {
   const [isLoading, setIsLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
-  const [isRealtimeConnected, setIsRealtimeConnected] = React.useState(false);
+  const [, setIsRealtimeConnected] = React.useState(false);
 
   // Filters
   const [activeZoneId, setActiveZoneId] = React.useState<string>('ALL');
@@ -110,10 +108,7 @@ export default function AdminTablesPage() {
     notes: '',
   });
 
-  // Toast & Stable Idempotency Keys (giữ nguyên key qua các lần retry cùng thao tác)
-  const [toast, setToast] = React.useState<{ msg: string; tone: 'info' | 'error' } | null>(null);
-  const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const syncDebounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Toast & Stable Idempotency Keys (giữ nguyên key qua các lần retry cùng thao tác)  const syncDebounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingOpKeysRef = React.useRef<Map<string, string>>(new Map());
 
   const getOrCreateStableKey = React.useCallback((signature: string): string => {
@@ -129,14 +124,11 @@ export default function AdminTablesPage() {
   }, []);
 
   const showToast = React.useCallback((msg: string, tone: 'info' | 'error' = 'info') => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToast({ msg, tone });
-    toastTimerRef.current = setTimeout(() => setToast(null), 3500);
+    globalToast.show(msg, { variant: tone === 'error' ? 'error' : 'success' });
   }, []);
 
   React.useEffect(() => {
     return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (syncDebounceRef.current) clearTimeout(syncDebounceRef.current);
     };
   }, []);
@@ -488,36 +480,10 @@ export default function AdminTablesPage() {
               <h1 className="font-ops text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-stone-900">
                 Sơ Đồ Bàn Ăn &amp; Điều Phối
               </h1>
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold border ${
-                  isRealtimeConnected
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    : 'bg-amber-50 text-amber-700 border-amber-200'
-                }`}
-              >
-                {isRealtimeConnected ? (
-                  <Wifi className="w-3 h-3" />
-                ) : (
-                  <WifiOff className="w-3 h-3" />
-                )}
-                <span>{isRealtimeConnected ? 'Realtime STOMP' : 'Đang đồng bộ'}</span>
-              </span>
             </div>
-            <p className="text-sm font-medium text-stone-600">
-              Quản lý khu vực, danh sách bàn ăn, mã QR gọi món và điều phối trạng thái thời gian thực
-            </p>
           </div>
 
           <div className="flex items-center flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => void syncFloorPlan(false)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-white text-stone-700 border border-stone-200 hover:bg-stone-50 text-xs font-bold rounded-lg shadow-2xs cursor-pointer"
-              title="Đồng bộ lại dữ liệu mới nhất"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-              <span>Làm Mới</span>
-            </button>
 
             {canManageLayout && (
               <>
@@ -870,9 +836,6 @@ export default function AdminTablesPage() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-ops-muted leading-relaxed">
-              Gộp bàn nguồn vào bàn đích và đồng bộ trực tiếp sang hệ thống POS thu ngân:
-            </p>
 
             <div className="space-y-3 text-xs">
               <div>
@@ -1064,19 +1027,6 @@ export default function AdminTablesPage() {
       )}
 
       {/* Toast Alert — z-[100] luôn nổi trên tất cả Modal và Drawer */}
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`fixed bottom-6 right-6 z-[100] max-w-md px-4 py-3 rounded-lg shadow-2xl border text-xs font-semibold ${
-            toast.tone === 'error'
-              ? 'bg-rose-800 text-white border-rose-600'
-              : 'bg-ops-ink text-white border-ops-border'
-          }`}
-        >
-          {toast.msg}
-        </div>
-      )}
     </div>
   );
 }

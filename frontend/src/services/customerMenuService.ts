@@ -128,6 +128,9 @@ export interface RequestPaymentResponse {
   paymentMethod: BackendPaymentMethod;
   subtotal: number;
   discountAmount: number;
+  depositAmount?: number;
+  depositApplied?: number;
+  depositRefund?: number;
   taxAmount: number;
   serviceCharge: number;
   finalAmount: number;

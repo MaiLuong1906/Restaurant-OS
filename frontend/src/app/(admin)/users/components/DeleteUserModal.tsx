@@ -46,15 +46,6 @@ export function DeleteUserModal({ user, onClose, onSuccess, showToast }: DeleteU
           <h3 className="font-sans text-sm font-bold">Xác Nhận Xóa Tài Khoản</h3>
         </div>
 
-        <p className="text-xs text-stone-600 leading-relaxed">
-          Bạn có chắc chắn muốn xóa tài khoản của <strong className="text-stone-900">{user.fullName}</strong> (Mã:{' '}
-          <span className="font-mono font-bold">{user.employeeCode}</span>)?
-          <br />
-          <span className="text-[11px] text-rose-600 block mt-1">
-            * Thao tác này sẽ xóa mềm tài khoản. Nhân sự sẽ không thể đăng nhập và không còn xuất hiện trong danh sách làm việc.
-          </span>
-        </p>
-
         <div className="flex justify-end gap-2 pt-2 border-t border-ops-border">
           <button
             onClick={onClose}

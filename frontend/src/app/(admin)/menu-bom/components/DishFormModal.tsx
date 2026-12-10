@@ -409,7 +409,7 @@ export function DishFormModal({
             <div className="flex flex-col items-center justify-center p-6 bg-stone-50 border border-stone-200 rounded-xl space-y-2">
               <Loader2 className="w-6 h-6 text-ops-brand animate-spin" />
               <p className="text-xs font-bold text-stone-700">Đang tối ưu &amp; lưu trữ ảnh...</p>
-              <p className="text-xs text-stone-500">Tự động kết nối Supabase Storage</p>
+              <p className="text-xs text-stone-500">Đang tải ảnh lên...</p>
             </div>
           ) : form.imageUrl ? (
             <div className="flex items-center gap-3 p-3 bg-stone-50 border border-stone-200 rounded-xl">

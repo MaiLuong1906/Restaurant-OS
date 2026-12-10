@@ -176,9 +176,15 @@ export default function GuestHomePage() {
             ))}
           </nav>
 
-          {/* Right Actions (Desktop): Social Icons + Book Table Button */}
+          {/* Right Actions (Desktop): Social Icons + Login + Book Table Button */}
           <div className="hidden md:flex items-center gap-3">
             <SocialIconRow className="gap-1" />
+            <Link
+              href="/login"
+              className="inline-flex items-center justify-center min-h-[48px] px-4 py-2.5 rounded-lg border border-[#F5F2EA]/25 bg-[#F5F2EA]/10 hover:bg-[#F5F2EA]/20 text-[#F5F2EA] text-sm font-semibold backdrop-blur-sm transition-colors"
+            >
+              Đăng nhập
+            </Link>
             <button
               type="button"
               onClick={handleBooking}
@@ -251,6 +257,20 @@ export default function GuestHomePage() {
               {item.label}
             </Link>
           ))}
+          <Link
+            href="/login"
+            onClick={() => setMobileMenuOpen(false)}
+            tabIndex={mobileMenuOpen ? 0 : -1}
+            style={{
+              fontSize: 'clamp(2rem, 9vw, 2.8rem)',
+              transitionDelay: mobileMenuOpen ? `${250 + navLinks.length * 70}ms` : '0ms',
+            }}
+            className={`font-bold leading-tight text-[#f0a9a0] hover:text-white py-1.5 transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,0.8,0.2,1)] motion-reduce:transition-none ${
+              mobileMenuOpen ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'
+            }`}
+          >
+            Đăng nhập
+          </Link>
         </nav>
 
         <div className="space-y-5 pt-6 border-t border-[#F5F2EA]/15">
