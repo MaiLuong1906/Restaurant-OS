@@ -14,11 +14,16 @@ import {
 } from '@/services/kds';
 import { getStompClient } from '@/lib/stomp';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { useKdsStore } from '@/stores/useKdsStore';
 import { KdsTicketCard } from '@/components/kds/KdsTicketCard';
 import { KdsBatchCard } from '@/components/kds/KdsBatchCard';
 import { TicketDetailDrawer } from '@/components/kds/TicketDetailDrawer';
 import { OrderChangeAlert } from '@/components/kds/OrderChangeAlert';
-import { scheduleTicketCompletion } from './kdsCompleteTicket';
+import {
+  buildKdsBatches,
+  scheduleItemCompletion,
+  scheduleTicketCompletion,
+} from './kdsCompleteTicket';
 import { toast } from '@/stores/useToastStore';
 import { AlertCircle, Bell, RefreshCw } from 'lucide-react';
 
@@ -37,6 +42,13 @@ type PendingCompletePayload =
       targetType: 'batch';
       itemIds: string[];
       requestId: string;
+    }
+  | {
+      targetType: 'item';
+      ticketId: string;
+      itemId: string;
+      completesTicket: boolean;
+      requestId: string;
     };
 
 function readPendingComplete(): PendingCompletePayload | null {
@@ -47,6 +59,9 @@ function readPendingComplete(): PendingCompletePayload | null {
     const parsed = JSON.parse(raw) as PendingCompletePayload;
     if (!parsed?.requestId) return null;
     if (parsed.targetType === 'batch' && Array.isArray(parsed.itemIds) && parsed.itemIds.length > 0) {
+      return parsed;
+    }
+    if (parsed.targetType === 'item' && parsed.ticketId && parsed.itemId) {
       return parsed;
     }
     if ('ticketId' in parsed && parsed.ticketId) {
@@ -80,6 +95,12 @@ function flushPendingCompleteKeepalive(): Promise<void> | null {
     if (pending.targetType === 'batch') {
       return kdsService.completeBatch(pending.itemIds, pending.requestId).then(() => undefined).catch(() => undefined);
     }
+    if (pending.targetType === 'item') {
+      return kdsService
+        .updateItemStatus(pending.ticketId, pending.itemId, 'READY', pending.requestId)
+        .then(() => undefined)
+        .catch(() => undefined);
+    }
     return kdsService.updateTicketStatus(pending.ticketId, 'READY', pending.requestId).then(() => undefined).catch(() => undefined);
   }
 
@@ -103,6 +124,17 @@ function flushPendingCompleteKeepalive(): Promise<void> | null {
       .catch(() => undefined);
   }
 
+  if (pending.targetType === 'item') {
+    return fetch(`${API_BASE_URL}/kds/items/${pending.itemId}/status`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ status: 'READY' }),
+      keepalive: true,
+    })
+      .then(() => undefined)
+      .catch(() => undefined);
+  }
+
   return fetch(`${API_BASE_URL}/kds/tickets/${pending.ticketId}/complete`, {
     method: 'PATCH',
     headers,
@@ -114,7 +146,8 @@ function flushPendingCompleteKeepalive(): Promise<void> | null {
 }
 
 export default function KitchenDisplayScreen() {
-  const [tickets, setTickets] = React.useState<Ticket[]>([]);
+  const tickets = useKdsStore((s) => s.tickets);
+  const setTickets = useKdsStore((s) => s.setTickets);
   const [alerts, setAlerts] = React.useState<OrderChangeAlertData[]>([]);
   const [activeAlertId, setActiveAlertId] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState<boolean>(true);
@@ -127,7 +160,7 @@ export default function KitchenDisplayScreen() {
   const [undoToast, setUndoToast] = React.useState<{
     id: string;
     message: string;
-    targetType: 'ticket' | 'batch';
+    targetType: 'ticket' | 'batch' | 'item';
     targetId: string;
     snapshot: Ticket[];
   } | null>(null);
@@ -254,49 +287,37 @@ export default function KitchenDisplayScreen() {
     };
   }, [fetchTickets]);
 
-  // Thuật toán gom món thành mẻ (Batch Cooking)
-  const batches: Batch[] = React.useMemo(() => {
-    const map = new Map<string, Batch>();
+  // Thuật toán gom món thành mẻ (Batch Cooking) — đọc chung tickets từ useKdsStore
+  const batches: Batch[] = React.useMemo(() => buildKdsBatches(tickets), [tickets]);
 
-    tickets.forEach((ticket) => {
-      ticket.items.forEach((item) => {
-        // Chỉ gom các món WAITING
-        if (item.status !== 'WAITING') return;
-
-        // Luật gộp: Cùng món + cùng ghi chú + cùng dị ứng (dị ứng không gộp với không dị ứng)
-        const allergyKey = item.allergy?.trim() || 'NO_ALLERGY';
-        const noteKey = item.notes?.trim() || 'NO_NOTE';
-        const key = `${item.dishId}_${allergyKey}_${noteKey}`;
-
-        if (!map.has(key)) {
-          map.set(key, {
-            id: `batch-${key}`,
-            dishId: item.dishId,
-            dishName: item.dishName,
-            totalQuantity: 0,
-            notes: item.notes,
-            allergy: item.allergy,
-            status: 'WAITING',
-            slaDeadline: item.slaDeadline,
-            itemIds: [],
-            items: [],
-          });
-        }
-
-        const b = map.get(key)!;
-        b.totalQuantity += item.quantity;
-        b.itemIds.push(item.id);
-        b.items.push(item);
-
-        // Lấy SLA gấp nhất
-        if (item.slaDeadline && (!b.slaDeadline || item.slaDeadline < b.slaDeadline)) {
-          b.slaDeadline = item.slaDeadline;
-        }
-      });
+  // Hoàn tất 1 dòng món trong ticket kèm Hoàn tác 5s
+  const handleCompleteItem = (ticketId: string, itemId: string, dishName: string) => {
+    const requestId = crypto.randomUUID();
+    const { timeoutId } = scheduleItemCompletion({
+      ticketId,
+      itemId,
+      dishName,
+      requestId,
+      currentTickets: tickets,
+      pendingUndoTimeout: undoTimeoutRef.current,
+      readPending: readPendingComplete,
+      writePending: writePendingComplete,
+      flushPending: flushPendingCompleteKeepalive,
+      setTickets,
+      setUndoToast,
+      updateItemStatus: (tId, iId, status, reqId) =>
+        kdsService.updateItemStatus(tId, iId, status, reqId),
+      onTicketAutoCompleted: (completedId) => {
+        setSelectedTicketId((curr) => (curr === completedId ? null : curr));
+      },
+      onSyncError: (err, snapshot) => {
+        console.error('Lỗi khi đồng bộ món sang READY:', err);
+        setTickets(snapshot);
+        setError((err as Error).message || 'Không thể hoàn tất món');
+      },
     });
-
-    return Array.from(map.values());
-  }, [tickets]);
+    undoTimeoutRef.current = timeoutId;
+  };
 
   // Hoàn tất 1 ticket kèm Hoàn tác 5s
   const handleCompleteTicket = (ticketId: string) => {
@@ -582,6 +603,7 @@ export default function KitchenDisplayScreen() {
                   }}
                   onSelect={(t) => setSelectedTicketId(t.id)}
                   onComplete={handleCompleteTicket}
+                  onCompleteItem={handleCompleteItem}
                 />
               );
             })}

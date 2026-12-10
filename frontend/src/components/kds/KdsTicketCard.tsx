@@ -9,6 +9,7 @@ import { Check, Lock, BellRing, Flame } from 'lucide-react';
 interface KdsTicketCardProps {
   ticket: Ticket;
   onComplete: (ticketId: string) => void;
+  onCompleteItem?: (ticketId: string, itemId: string, dishName: string) => void;
   onSelect?: (ticket: Ticket) => void;
   onViewAlert?: (ticketId: string) => void;
   isCompleting?: boolean;
@@ -18,6 +19,7 @@ interface KdsTicketCardProps {
 export function KdsTicketCard({
   ticket,
   onComplete,
+  onCompleteItem,
   onSelect,
   onViewAlert,
   isCompleting,
@@ -112,15 +114,16 @@ export function KdsTicketCard({
           {ticket.items.map((item) => {
             const isDone = item.status === 'READY' || item.status === 'SERVED';
             const isRejected = item.status === 'REJECTED';
+            const isWaiting = item.status === 'WAITING';
 
             return (
               <div
                 key={item.id}
-                className={`flex items-start justify-between text-sm py-1 border-b border-dashed border-ops-border/60 last:border-none ${
-                  isDone ? 'opacity-40 line-through' : isRejected ? 'opacity-30 line-through text-danger-500' : ''
+                className={`flex items-center justify-between gap-2 text-sm py-1.5 border-b border-dashed border-ops-border/60 last:border-none ${
+                  isDone ? 'opacity-50' : isRejected ? 'opacity-30 line-through text-danger-500' : ''
                 }`}
               >
-                <div>
+                <div className={isDone ? 'line-through' : ''}>
                   <div className="font-bold text-ops-ink flex items-center flex-wrap gap-1.5">
                     <span className="text-ops-brand font-black text-base">{item.quantity}×</span>
                     <span>{item.dishName}</span>
@@ -145,9 +148,25 @@ export function KdsTicketCard({
                     </span>
                   )}
                 </div>
-                {item.status === 'READY' && (
-                  <span className="text-xs text-emerald-700 font-semibold flex items-center gap-0.5">
-                    <Check className="h-3 w-3" /> Xong
+                {isWaiting && onCompleteItem && (
+                  <button
+                    type="button"
+                    disabled={Boolean(hasPendingAlert || isCompleting)}
+                    aria-label={`Xong món ${item.dishName}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (hasPendingAlert || isCompleting) return;
+                      onCompleteItem(ticket.id, item.id, item.dishName);
+                    }}
+                    className="min-h-[48px] px-3 py-1.5 rounded-md border border-ops-border bg-ops-bg hover:bg-neutral-200/70 active:scale-98 text-ops-ink text-xs font-bold flex items-center gap-1 shrink-0 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Xong món</span>
+                  </button>
+                )}
+                {isDone && (
+                  <span className="text-xs text-emerald-700 font-semibold flex items-center gap-0.5 shrink-0">
+                    <Check className="h-3.5 w-3.5" /> Đã xong
                   </span>
                 )}
               </div>
