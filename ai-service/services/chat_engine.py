@@ -1009,11 +1009,42 @@ class ChatEngine:
             extra_policy_topics.append("spice_info")
         if any(kw in msg for kw in ["bao nhiêu calo", "bao nhieu calo", "calo", "calories", "kcal", "thành phần dinh dưỡng"]):
             extra_policy_topics.append("calorie_info")
-        if any(kw in msg for kw in ["có đường không", "co duong khong", "nhiều đường không", "nhieu duong khong", "sugar-free", "sugar free", "contain sugar", "have sugar", "added sugar"]):
+        if any(kw in msg for kw in [
+            "có đường không", "co duong khong", "nhiều đường không", "nhieu duong khong",
+            "có đường và", "co duong va", "đường không", "duong khong", "và đường", "va duong",
+            "sugar-free", "sugar free", "contain sugar", "contains sugar", "have sugar", "has sugar",
+            "added sugar", "with sugar", "is there sugar", "and sugar", "or sugar",
+        ]):
             extra_policy_topics.append("sugar_info")
+        msg_no_salt_coffee = re.sub(r'\b(?:cà\s+phê\s+muối|ca\s+phe\s+muoi|salt(?:ed)?\s+coffee)\b', '', msg)
+        if any(kw in msg_no_salt_coffee for kw in [
+            "có muối", "co muoi", "chứa muối", "chua muoi", "muối không", "muoi khong",
+            "muối và", "muoi va", "contain salt", "contains salt", "have salt", "has salt",
+            "with salt", "added salt", "salt-free", "salt free",
+        ]) or re.search(r'\bsalt\b', msg_no_salt_coffee):
+            extra_policy_topics.append("salt_info")
+        if any(kw in msg for kw in [
+            "có trứng", "co trung", "chứa trứng", "chua trung", "trứng không", "trung khong",
+            "contain egg", "contains egg", "have egg", "has egg", "egg-free", "egg free",
+        ]) or re.search(r'\beggs?\b', msg):
+            extra_policy_topics.append("egg_info")
+        if any(kw in msg for kw in [
+            "bột ngọt", "bot ngot", "mì chính", "mi chinh", "monosodium glutamate",
+        ]) or re.search(r'\bmsg\b', msg):
+            extra_policy_topics.append("msg_info")
+        if any(kw in msg for kw in [
+            "có tôm", "co tom", "chứa tôm", "chua tom", "tôm không", "tom khong", "mắm tôm", "mam tom",
+        ]) or re.search(r'\b(?:shrimps?|prawns?)\b', msg):
+            extra_policy_topics.append("shrimp_info")
+        if any(kw in msg for kw in [
+            "có sữa", "co sua", "chứa sữa", "chua sua", "sữa không", "sua khong", "sữa đặc", "sua dac",
+            "dairy", "lactose",
+        ]) or re.search(r'\bmilk\b', msg):
+            extra_policy_topics.append("milk_info")
         if any(kw in msg for kw in ["gluten-free", "gluten free", "gluten", "chứa gluten", "chua gluten"]):
             extra_policy_topics.append("gluten_info")
-        if any(kw in msg for kw in ["có ngọt không", "co ngot khong", "ngọt không", "ngot khong", "is it sweet", "how sweet"]) or re.search(r'\bsweet\b', msg):
+        msg_no_msg_kw = msg.replace("bột ngọt", "").replace("bot ngot", "")
+        if any(kw in msg_no_msg_kw for kw in ["có ngọt không", "co ngot khong", "ngọt không", "ngot khong", "is it sweet", "how sweet"]) or re.search(r'\bsweet\b', msg_no_msg_kw):
             extra_policy_topics.append("sweetness_info")
         if any(kw in msg for kw in [
             "có chứa đậu phộng", "co chua dau phong", "chứa đậu phộng", "chua dau phong",
@@ -1035,7 +1066,13 @@ class ChatEngine:
             extra_policy_topics.append("ingredient_info")
         if any(kw in msg for kw in ["có hành không", "co hanh khong", "chứa hành", "chua hanh", "hành lá", "hanh la", "hành tây", "hanh tay", "hành tím", "hanh tim", "hành khô", "hanh kho", "hành phi", "hanh phi", "contain onions", "contains onions", "have onions", "has onions", "without onions", "with onions", "scallion", "shallot"]) or re.search(r'\bonions?\b', msg):
             extra_policy_topics.append("onion_info")
-        if any(kw in msg for kw in ["rau thơm", "rau thom", "có rau thơm", "co rau thom", "have herbs", "has herbs", "contain herbs", "contains herbs", "with herbs", "without herbs"]) or re.search(r'\bherbs?\b', msg):
+        msg_no_fresh_greens = (
+            msg.replace("fresh herbs", "")
+            .replace("fresh herb", "")
+            .replace("fresh greens", "")
+            .replace("fresh green", "")
+        )
+        if any(kw in msg_no_fresh_greens for kw in ["rau thơm", "rau thom", "có rau thơm", "co rau thom", "have herbs", "has herbs", "contain herbs", "contains herbs", "with herbs", "without herbs"]) or re.search(r'\bherbs?\b', msg_no_fresh_greens):
             extra_policy_topics.append("herbs_info")
         if any(kw in msg for kw in ["rau mùi", "rau mui", "ngò rí", "ngo ri", "có ngò không", "co ngo khong", "cilantro", "coriander"]):
             extra_policy_topics.append("cilantro_info")
@@ -1049,10 +1086,21 @@ class ChatEngine:
             extra_policy_topics.append("lime_info")
         if any(kw in msg for kw in ["nước mắm", "nuoc mam", "fish sauce"]):
             extra_policy_topics.append("fish_sauce_info")
-        if any(kw in msg for kw in ["rau sống", "rau song"]):
+        if any(kw in msg for kw in ["rau sống", "rau song", "fresh herbs", "fresh herb", "fresh greens", "fresh green"]):
             extra_policy_topics.append("fresh_greens_info")
         if any(kw in msg for kw in ["dưa góp", "dua gop", "đồ chua", "do chua", "pickled vegetables", "pickled veggies", "pickled veg", "pickles"]):
             extra_policy_topics.append("pickled_veg_info")
+        if any(kw in msg for kw in [
+            "bún tươi", "bun tuoi", "có bún không", "co bun khong",
+            "fresh rice noodles", "fresh rice noodle", "fresh noodles", "fresh noodle",
+            "rice noodles", "rice noodle",
+        ]):
+            extra_policy_topics.append("fresh_noodles_info")
+        if any(kw in msg for kw in [
+            "than hoa", "nướng than", "nuong than", "bằng than", "bang than",
+            "grilled over charcoal", "charcoal-grilled", "charcoal grilled", "over charcoal",
+        ]) or re.search(r'\bcharcoal\b', msg):
+            extra_policy_topics.append("charcoal_info")
         msg_no_basil = msg.replace("húng quế", "").replace("hung que", "")
         if any(kw in msg_no_basil for kw in ["có quế không", "co que khong", "chứa quế", "chua que", "quế không", "vị quế", "mùi quế", "cinnamon"]) or re.search(r'\bquế\b', msg_no_basil):
             extra_policy_topics.append("cinnamon_info")
@@ -1265,6 +1313,8 @@ class ChatEngine:
         # Nhóm 5 & 6 & 8: Thực đơn, Món ăn, Dị ứng, Ngân sách (kèm hỗ trợ câu hỏi nối tiếp "còn món nào tương tự?")
         menu_phrase_keywords = [
             "chay", "thực đơn", "thuc don", "món", "phở", "lẩu", "bún", "nem",
+            "cà phê", "ca phe", "salt coffee", "salted coffee", "trà mãng cầu", "tra mang cau",
+            "bún tươi", "bun tuoi", "rice noodle", "rice noodles", "fresh noodle", "fresh noodles",
             "dị ứng", "di ung", "gluten", "đậu nành", "dau nanh", "hải sản", "hai san", "đậu phộng", "dau phong",
             "bao nhiêu tiền", "bao nhieu tien", "giá", "ăn gì", "an gi",
             "200k", "100k", "500k", "dưới 100k", "ngân sách", "ngan sach",
@@ -1338,17 +1388,18 @@ class ChatEngine:
             ])
             diet = None
             include_ingredient = None
-            if any(kw in msg for kw in [
+            msg_for_diet = re.sub(r'\bpickled\s+vegetabl(?:e|es)\b', '', msg)
+            if any(kw in msg_for_diet for kw in [
                 "chay", "vegetarian", "vegan",
                 "không có thịt", "khong co thit", "không thịt", "khong thit",
                 "no meat", "meat-free", "meatless", "without meat",
                 "rau củ", "rau cu", "plant-based", "vegetable",
             ]) or re.search(
                 r'\b(?:không|khong)\s+(?:(?:có|co|dùng|dung|ăn|an|chứa|chua|làm\s+từ|lam\s+tu)\s+)?(?:thịt|thit)\b',
-                msg,
+                msg_for_diet,
             ) or re.search(
                 r'\b(?:làm\s+từ|lam\s+tu|từ|tu|món|mon|có|co|toàn|toan)\s+rau\b',
-                msg,
+                msg_for_diet,
             ):
                 diet = "chay"
             elif "đậu phộng" in msg or "dau phong" in msg:
@@ -1386,6 +1437,7 @@ class ChatEngine:
                 "strict_over": strict_over,
                 "include_ingredient": include_ingredient,
                 "voucher_hidden_notice": bool(has_voucher_keyword and not VOUCHER_ENABLED),
+                "extra_policy_topics": extra_policy_topics,
             }
 
         # AY4: Đổi ngày sang khoảng mơ hồ ("tuần sau", "cuối tuần sau", "tuần tới") khi đã có booking -> hỏi rõ ngày nào
@@ -2212,48 +2264,146 @@ class ChatEngine:
                                 final_text += "\n\nCilantro/Coriander info: Sorry, our menu description currently does not specify whether this dish contains cilantro. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần rau mùi: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có rau mùi hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
-                        if "basil_info" in booking_topics and "húng quế" not in final_text.lower() and "basil info" not in final_text.lower():
+                        if "basil_info" in booking_topics and (
+                            "0979880454" not in final_text
+                            or ("basil" not in final_text.lower() if is_en_book_reply else "húng quế" not in final_text.lower())
+                        ):
                             if is_en_book_reply:
                                 final_text += "\n\nBasil info: Sorry, our menu description currently does not specify whether this dish contains basil. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần húng quế: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có húng quế hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
-                        if "perilla_info" in booking_topics and "tía tô" not in final_text.lower() and "perilla info" not in final_text.lower():
+                        if "perilla_info" in booking_topics and (
+                            "0979880454" not in final_text
+                            or ("perilla" not in final_text.lower() if is_en_book_reply else "tía tô" not in final_text.lower())
+                        ):
                             if is_en_book_reply:
                                 final_text += "\n\nPerilla info: Sorry, our menu description currently does not specify whether this dish contains perilla. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần tía tô: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có tía tô hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
-                        if "bean_sprouts_info" in booking_topics and "giá đỗ" not in final_text.lower() and "bean sprouts info" not in final_text.lower():
+                        if "bean_sprouts_info" in booking_topics and (
+                            "0979880454" not in final_text
+                            or ("bean sprouts" not in final_text.lower() if is_en_book_reply else "giá đỗ" not in final_text.lower())
+                        ):
                             if is_en_book_reply:
                                 final_text += "\n\nBean sprouts info: Sorry, our menu description currently does not specify whether this dish contains bean sprouts. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần giá đỗ: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có giá đỗ hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
-                        if "lime_info" in booking_topics and "thành phần chanh" not in final_text.lower() and "lime/lemon info" not in final_text.lower():
+                        if "lime_info" in booking_topics and (
+                            "0979880454" not in final_text
+                            or ("lime" not in final_text.lower() if is_en_book_reply else "chanh" not in final_text.lower())
+                        ):
                             if is_en_book_reply:
                                 final_text += "\n\nLime/Lemon info: Sorry, our menu description currently does not specify whether this dish contains lime or lemon. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần chanh: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có chanh hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
-                        if "fish_sauce_info" in booking_topics and "nước mắm" not in final_text.lower() and "fish sauce info" not in final_text.lower():
+                        if "fish_sauce_info" in booking_topics and (
+                            "0979880454" not in final_text
+                            or ("fish sauce" not in final_text.lower() if is_en_book_reply else "nước mắm" not in final_text.lower())
+                        ):
                             if is_en_book_reply:
                                 final_text += "\n\nFish sauce info: Sorry, our menu description currently does not specify whether this dish contains fish sauce. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thành phần nước mắm: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có nước mắm hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
-                        if "fresh_greens_info" in booking_topics and "rau sống" not in final_text.lower():
+                        if "fresh_greens_info" in booking_topics:
                             if "bún chả" in user_message.lower() or "bun cha" in user_message.lower():
-                                if is_en_book_reply:
-                                    final_text += "\n\nFresh greens info: According to our menu description, **Bún Chả Hà Nội** includes **rau sống** (fresh greens/herbs)."
-                                else:
-                                    final_text += "\n\nVề rau sống: Theo mô tả thực đơn của quán, món **Bún Chả Hà Nội** có kèm **rau sống** ạ (\"Chả nướng than hoa, bún tươi, rau sống và nước chấm truyền thống\")."
-                            else:
+                                if "rau sống" not in final_text.lower():
+                                    if is_en_book_reply:
+                                        final_text += "\n\nFresh greens info: According to our menu description, **Bún Chả Hà Nội** includes **rau sống** (fresh greens/herbs)."
+                                    else:
+                                        final_text += "\n\nVề rau sống: Theo mô tả thực đơn của quán, món **Bún Chả Hà Nội** có kèm **rau sống** ạ (\"Chả nướng than hoa, bún tươi, rau sống và nước chấm truyền thống\")."
+                            elif "0979880454" not in final_text or (
+                                "fresh greens" not in final_text.lower() if is_en_book_reply else "rau sống" not in final_text.lower()
+                            ):
                                 if is_en_book_reply:
                                     final_text += "\n\nFresh greens info: Sorry, our menu description currently does not specify whether this dish includes fresh greens. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                                 else:
                                     final_text += "\n\nVề rau sống: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có rau sống hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
-                        if "pickled_veg_info" in booking_topics and "dưa góp" not in final_text.lower() and "pickled vegetables info" not in final_text.lower():
+                        if "pickled_veg_info" in booking_topics and (
+                            "0979880454" not in final_text
+                            or ("pickled vegetables" not in final_text.lower() if is_en_book_reply else "dưa góp" not in final_text.lower())
+                        ):
                             if is_en_book_reply:
                                 final_text += "\n\nPickled vegetables info: Sorry, our menu description currently does not specify whether this dish includes pickled vegetables. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề dưa góp: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có dưa góp hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
-                        if "cinnamon_info" in booking_topics and "thành phần quế" not in final_text.lower() and "cinnamon info" not in final_text.lower():
+                        if "charcoal_info" in booking_topics:
+                            if "bún chả" in user_message.lower() or "bun cha" in user_message.lower():
+                                if "than hoa" not in final_text.lower() and "charcoal" not in final_text.lower():
+                                    if is_en_book_reply:
+                                        final_text += "\n\nCharcoal-grilled info: **Yes**, according to our menu description, **Bún Chả Hà Nội** is **grilled over charcoal** (\"Chả nướng than hoa\")."
+                                    else:
+                                        final_text += "\n\nVề cách nướng than hoa: **Có ạ**, theo mô tả thực đơn của quán, món **Bún Chả Hà Nội** có **chả nướng than hoa** ạ (\"Chả nướng than hoa, bún tươi, rau sống và nước chấm truyền thống\")."
+                            elif "0979880454" not in final_text or (
+                                "charcoal" not in final_text.lower() if is_en_book_reply else "than hoa" not in final_text.lower()
+                            ):
+                                if is_en_book_reply:
+                                    final_text += "\n\nCharcoal-grilled info: Sorry, our menu description currently does not specify whether this dish is grilled over charcoal. Please contact our hotline at **0979880454** for confirmation!"
+                                else:
+                                    final_text += "\n\nVề cách nướng than hoa: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có thông tin món này nướng than hoa ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn thêm nhé!"
+                        if "fresh_noodles_info" in booking_topics:
+                            if "bún chả" in user_message.lower() or "bun cha" in user_message.lower():
+                                if "bún tươi" not in final_text.lower() and "fresh rice noodles" not in final_text.lower():
+                                    if is_en_book_reply:
+                                        final_text += "\n\nFresh rice noodles info: **Yes**, according to our menu description, **Bún Chả Hà Nội** is served with **fresh rice noodles** (\"bún tươi\")."
+                                    else:
+                                        final_text += "\n\nVề bún tươi: **Có ạ**, theo mô tả thực đơn của quán, món **Bún Chả Hà Nội** có kèm **bún tươi** ạ (\"Chả nướng than hoa, bún tươi, rau sống và nước chấm truyền thống\")."
+                            elif "0979880454" not in final_text or (
+                                "fresh rice noodles" not in final_text.lower() if is_en_book_reply else "bún tươi" not in final_text.lower()
+                            ):
+                                if is_en_book_reply:
+                                    final_text += "\n\nFresh rice noodles info: Sorry, our menu description currently does not list **fresh rice noodles** (bún tươi) for this dish. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                else:
+                                    final_text += "\n\nVề bún tươi: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có dữ liệu món này dùng kèm **bún tươi** ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được tư vấn thêm nhé!"
+                        if "salt_info" in booking_topics:
+                            if any(k in user_message.lower() for k in ("cà phê muối", "ca phe muoi", "salt coffee", "salted coffee")):
+                                if "muối" not in final_text.lower() and "salt" not in final_text.lower():
+                                    if is_en_book_reply:
+                                        final_text += "\n\nSalt info: **Yes**, according to our menu description, **Cà Phê Muối Xứ Huế** (Salt Coffee) contains **salt** (\"lớp kem muối béo mặn nhẹ\")."
+                                    else:
+                                        final_text += "\n\nVề thành phần muối: **Có ạ**, theo mô tả thực đơn của quán, **Cà Phê Muối Xứ Huế** có thành phần **muối** (\"lớp kem muối béo mặn nhẹ\")."
+                            elif "0979880454" not in final_text or (
+                                "salt" not in final_text.lower() if is_en_book_reply else "muối" not in final_text.lower()
+                            ):
+                                if is_en_book_reply:
+                                    final_text += "\n\nSalt info: Sorry, our menu description currently does not specify salt content for this dish. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                else:
+                                    final_text += "\n\nVề thành phần muối: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có dữ liệu về muối cho món này ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được tư vấn thêm nhé!"
+                        if "egg_info" in booking_topics and (
+                            "0979880454" not in final_text
+                            or ("egg" not in final_text.lower() if is_en_book_reply else "trứng" not in final_text.lower())
+                        ):
+                            if is_en_book_reply:
+                                final_text += "\n\nEgg info: Sorry, our menu description currently does not list egg for this dish. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần trứng: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có dữ liệu về trứng cho món này ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được tư vấn thêm nhé!"
+                        if "msg_info" in booking_topics and (
+                            "0979880454" not in final_text
+                            or ("msg" not in final_text.lower() if is_en_book_reply else "bột ngọt" not in final_text.lower())
+                        ):
+                            if is_en_book_reply:
+                                final_text += "\n\nMSG info: Sorry, our menu description currently does not specify whether this dish contains MSG. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề bột ngọt: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có dữ liệu về bột ngọt (mì chính) cho món này ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "shrimp_info" in booking_topics and (
+                            "0979880454" not in final_text
+                            or ("shrimp" not in final_text.lower() if is_en_book_reply else "tôm" not in final_text.lower())
+                        ):
+                            if is_en_book_reply:
+                                final_text += "\n\nShrimp info: Sorry, our menu description currently does not list shrimp for this dish. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần tôm: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có dữ liệu về tôm cho món này ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                        if "milk_info" in booking_topics and (
+                            "0979880454" not in final_text
+                            or ("milk" not in final_text.lower() if is_en_book_reply else "sữa" not in final_text.lower())
+                        ):
+                            if is_en_book_reply:
+                                final_text += "\n\nMilk/Dairy info: Sorry, our menu description currently does not specify whether this item contains milk or dairy. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                            else:
+                                final_text += "\n\nVề thành phần sữa: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có dữ liệu xác nhận món này có sữa hay không ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được tư vấn thêm nhé!"
+                        if "cinnamon_info" in booking_topics and (
+                            "0979880454" not in final_text
+                            or ("cinnamon" not in final_text.lower() if is_en_book_reply else "thành phần quế" not in final_text.lower())
+                        ):
                             if is_en_book_reply:
                                 final_text += "\n\nCinnamon info: Sorry, our menu description currently does not specify whether this dish contains cinnamon. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
                             else:
@@ -2739,6 +2889,203 @@ class ChatEngine:
                                 f"Dạ món {label} trong thực đơn hiện tại là **{target_dish.get('name')}** "
                                 f"với giá **{price_fmt} VND** ạ!"
                             )
+                            yield {"event": "text", "data": final_text}
+                            break
+
+                        menu_attr_topics = [
+                            t for t in (tool_call.get("extra_policy_topics") or [])
+                            if t in (
+                                "dipping_sauce_info",
+                                "charcoal_info",
+                                "fresh_greens_info",
+                                "fresh_noodles_info",
+                                "fish_sauce_info",
+                                "pickled_veg_info",
+                                "salt_info",
+                                "egg_info",
+                                "msg_info",
+                                "shrimp_info",
+                                "milk_info",
+                                "sugar_info",
+                            )
+                        ]
+                        if menu_attr_topics:
+                            is_en_menu_attr = self._is_english_message(msg_l)
+                            attr_parts: List[str] = []
+                            if "dipping_sauce_info" in menu_attr_topics:
+                                if "nem lụi" in msg_l or "nem lui" in msg_l:
+                                    if is_en_menu_attr:
+                                        attr_parts.append(
+                                            "According to our menu description, **Nem Lụi Nướng Sả** is served with **peanut dipping sauce** (tương chấm đậu phộng). **Allergy warning:** contains peanuts — please let our staff know or contact our hotline at **0979880454** if you have a peanut allergy."
+                                        )
+                                    else:
+                                        attr_parts.append(
+                                            "Theo mô tả thực đơn của quán, **Nem Lụi Nướng Sả** chấm với **tương chấm đậu phộng** ạ. **Lưu ý dị ứng:** món có chứa **đậu phộng**, nếu bạn bị dị ứng đậu phộng vui lòng báo nhân viên hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                                        )
+                                elif "bún chả" in msg_l or "bun cha" in msg_l:
+                                    if is_en_menu_attr:
+                                        attr_parts.append(
+                                            "According to our menu description, **Bún Chả Hà Nội** is served with **traditional dipping sauce** (nước chấm truyền thống)."
+                                        )
+                                    else:
+                                        attr_parts.append(
+                                            "Theo mô tả thực đơn của quán, **Bún Chả Hà Nội** dùng kèm **nước chấm truyền thống** ạ."
+                                        )
+                                else:
+                                    if is_en_menu_attr:
+                                        attr_parts.append(
+                                            "Sorry, our menu description currently does not specify the dipping sauce for this dish. Please contact our hotline at **0979880454** for confirmation!"
+                                        )
+                                    else:
+                                        attr_parts.append(
+                                            "Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ nước chấm của món này ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn thêm nhé!"
+                                        )
+                            if "charcoal_info" in menu_attr_topics:
+                                if "bún chả" in msg_l or "bun cha" in msg_l:
+                                    if is_en_menu_attr:
+                                        attr_parts.append(
+                                            "**Yes**, according to our menu description, **Bún Chả Hà Nội** is **grilled over charcoal** (\"Chả nướng than hoa\")."
+                                        )
+                                    else:
+                                        attr_parts.append(
+                                            "**Có ạ**, theo mô tả thực đơn của quán, món **Bún Chả Hà Nội** được chế biến với **chả nướng than hoa** ạ (\"Chả nướng than hoa, bún tươi, rau sống và nước chấm truyền thống\")."
+                                        )
+                                else:
+                                    if is_en_menu_attr:
+                                        attr_parts.append(
+                                            "Sorry, our menu description currently does not specify whether this dish is grilled over charcoal. Please contact our hotline at **0979880454** for confirmation!"
+                                        )
+                                    else:
+                                        attr_parts.append(
+                                            "Dạ hiện tại mô tả thực đơn trong hệ thống chưa có thông tin món này nướng than hoa ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn thêm nhé!"
+                                        )
+                            if "fresh_greens_info" in menu_attr_topics:
+                                if "bún chả" in msg_l or "bun cha" in msg_l:
+                                    if is_en_menu_attr:
+                                        attr_parts.append(
+                                            "**Yes**, according to our menu description, **Bún Chả Hà Nội** includes **fresh herbs / fresh greens** (\"rau sống\")."
+                                        )
+                                    else:
+                                        attr_parts.append(
+                                            "**Có ạ**, theo mô tả thực đơn của quán, món **Bún Chả Hà Nội** có kèm **rau sống** ạ (\"Chả nướng than hoa, bún tươi, rau sống và nước chấm truyền thống\")."
+                                        )
+                                else:
+                                    if is_en_menu_attr:
+                                        attr_parts.append(
+                                            "Sorry, our menu description currently does not specify whether this dish includes fresh greens/herbs. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                        )
+                                    else:
+                                        attr_parts.append(
+                                            "Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có rau sống hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                                        )
+                            if "fish_sauce_info" in menu_attr_topics:
+                                if is_en_menu_attr:
+                                    attr_parts.append(
+                                        "Fish sauce info: Sorry, our menu description currently does not specify whether this dish contains fish sauce. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                    )
+                                else:
+                                    attr_parts.append(
+                                        "Về thành phần nước mắm: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có nước mắm hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                                    )
+                            if "pickled_veg_info" in menu_attr_topics:
+                                if is_en_menu_attr:
+                                    attr_parts.append(
+                                        "Pickled vegetables info: Sorry, our menu description currently does not specify whether this dish includes pickled vegetables. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                    )
+                                else:
+                                    attr_parts.append(
+                                        "Về dưa góp: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có dưa góp hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                                    )
+                            if "fresh_noodles_info" in menu_attr_topics:
+                                if "bún chả" in msg_l or "bun cha" in msg_l:
+                                    if is_en_menu_attr:
+                                        attr_parts.append(
+                                            "**Yes**, according to our menu description, **Bún Chả Hà Nội** is served with **fresh rice noodles** (\"bún tươi\")."
+                                        )
+                                    else:
+                                        attr_parts.append(
+                                            "**Có ạ**, theo mô tả thực đơn của quán, món **Bún Chả Hà Nội** có kèm **bún tươi** ạ (\"Chả nướng than hoa, bún tươi, rau sống và nước chấm truyền thống\")."
+                                        )
+                                else:
+                                    if is_en_menu_attr:
+                                        attr_parts.append(
+                                            "Fresh rice noodles info: Sorry, our menu description currently does not list **fresh rice noodles** (bún tươi) for this dish. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                        )
+                                    else:
+                                        attr_parts.append(
+                                            "Về bún tươi: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có dữ liệu món này dùng kèm **bún tươi** ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được tư vấn thêm nhé!"
+                                        )
+                            if "salt_info" in menu_attr_topics:
+                                if any(k in msg_l for k in ("cà phê muối", "ca phe muoi", "salt coffee", "salted coffee")):
+                                    if is_en_menu_attr:
+                                        attr_parts.append(
+                                            "**Yes**, according to our menu description, **Cà Phê Muối Xứ Huế** (Salt Coffee) contains **salt** (\"lớp kem muối béo mặn nhẹ\")."
+                                        )
+                                    else:
+                                        attr_parts.append(
+                                            "**Có ạ**, theo mô tả thực đơn của quán, món **Cà Phê Muối Xứ Huế** có thành phần **muối** ạ (\"Cà phê Robusta Đắk Lắk hòa quyện lớp kem muối béo mặn nhẹ\")."
+                                        )
+                                else:
+                                    if is_en_menu_attr:
+                                        attr_parts.append(
+                                            "Salt info: Sorry, our menu description currently does not specify salt content for this dish. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                        )
+                                    else:
+                                        attr_parts.append(
+                                            "Về thành phần muối: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có dữ liệu về muối cho món này ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được tư vấn thêm nhé!"
+                                        )
+                            if "egg_info" in menu_attr_topics:
+                                if is_en_menu_attr:
+                                    attr_parts.append(
+                                        "Egg info: Sorry, our menu description currently does not list egg for this dish. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                    )
+                                else:
+                                    attr_parts.append(
+                                        "Về thành phần trứng: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có dữ liệu về trứng cho món này ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được tư vấn thêm nhé!"
+                                    )
+                            if "msg_info" in menu_attr_topics:
+                                if is_en_menu_attr:
+                                    attr_parts.append(
+                                        "MSG info: Sorry, our menu description currently does not specify whether this dish contains MSG. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                    )
+                                else:
+                                    attr_parts.append(
+                                        "Về bột ngọt: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có dữ liệu về bột ngọt (mì chính) cho món này ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                                    )
+                            if "shrimp_info" in menu_attr_topics:
+                                if is_en_menu_attr:
+                                    attr_parts.append(
+                                        "Shrimp info: Sorry, our menu description currently does not list shrimp for this dish. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                    )
+                                else:
+                                    attr_parts.append(
+                                        "Về thành phần tôm: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có dữ liệu về tôm cho món này ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                                    )
+                            if "milk_info" in menu_attr_topics:
+                                if is_en_menu_attr:
+                                    attr_parts.append(
+                                        "Milk/Dairy info: Sorry, our menu description currently does not specify whether this item contains milk or dairy. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                    )
+                                else:
+                                    attr_parts.append(
+                                        "Về thành phần sữa: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có dữ liệu xác nhận món này có sữa hay không ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được tư vấn thêm nhé!"
+                                    )
+                            if "sugar_info" in menu_attr_topics:
+                                if is_en_menu_attr:
+                                    attr_parts.append(
+                                        "Sugar info: Sorry, our menu description currently does not include specific sugar content details for this item. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                    )
+                                else:
+                                    attr_parts.append(
+                                        "Về thành phần đường: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có thông tin chi tiết về việc món này có đường hay lượng đường ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được tư vấn thêm nhé!"
+                                    )
+                            for d in dishes:
+                                yield {"event": "dish_card", "data": json.dumps(d, ensure_ascii=False)}
+                            final_text = "\n\n".join(attr_parts)
+                            if tool_call.get("voucher_hidden_notice") and not VOUCHER_ENABLED:
+                                final_text += "\n\n" + (
+                                    VOUCHER_HIDDEN_REPLY_EN if is_en_menu_attr else VOUCHER_HIDDEN_REPLY_VI
+                                )
                             yield {"event": "text", "data": final_text}
                             break
 
@@ -3292,6 +3639,23 @@ class ChatEngine:
                                 final_text = (
                                     "Yes, Pho Co Restaurant is open daily from **10:00 – 22:30** (including weekends and holidays)."
                                 )
+                            elif any(
+                                kw in msg_lower
+                                for kw in [
+                                    "ở đâu", "o dau", "địa chỉ", "dia chi", "chỗ nào", "cho nao",
+                                    "where is", "where are you", "your address", "restaurant address", "location",
+                                ]
+                            ):
+                                if self._is_english_message(msg_lower):
+                                    final_text = (
+                                        "Pho Co Restaurant is located at **12 Hàng Bè, Hoàn Kiếm, Hà Nội**. "
+                                        "Opening hours: **10:00 – 22:30** daily. Hotline: **0979880454**."
+                                    )
+                                else:
+                                    final_text = (
+                                        "Dạ Nhà hàng Phố Cổ nằm tại **12 Hàng Bè, Hoàn Kiếm, Hà Nội**, "
+                                        "mở cửa hằng ngày từ **10:00 – 22:30** ạ. Hotline hỗ trợ: **0979880454**."
+                                    )
                             elif knowledge_context and chunks:
                                 top_sim = float(chunks[0].get("similarity", 0.0))
                                 # BC1 & Case 71: Khớp từ khóa chủ đề trực tiếp trong các chunk RAG (vd wifi, địa chỉ, giờ mở cửa, gửi xe)

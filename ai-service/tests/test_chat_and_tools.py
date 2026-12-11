@@ -2334,3 +2334,266 @@ def test_pickled_veg_info_unknown_after_booking_vn_and_en():
     ))
     txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
     assert "pickled vegetables" in txt2 and "0979880454" in txt2
+
+
+def test_round47_dipping_sauce_standalone_vi_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(str(uuid.uuid4()), "Bún Chả chấm với nước chấm gì?"))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "nước chấm truyền thống" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(str(uuid.uuid4()), "Nem Lụi chấm với gì?"))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "tương chấm đậu phộng" in txt2 and "dị ứng" in txt2
+
+    engine3 = ChatEngine(force_mock_llm=True)
+    ev3 = list(engine3.process_chat_stream(str(uuid.uuid4()), "what dipping sauce comes with Bun Cha?"))
+    txt3 = "\n".join(e["data"] for e in ev3 if e["event"] == "text").lower()
+    assert "traditional dipping sauce" in txt3
+
+
+def test_round47_charcoal_info_standalone_vi_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(str(uuid.uuid4()), "Bún Chả nướng bằng than hoa phải không?"))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "có ạ" in txt1 and "than hoa" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(str(uuid.uuid4()), "Phở Bò có nướng than hoa không?"))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "0979880454" in txt2 and "có ạ" not in txt2
+
+    engine3 = ChatEngine(force_mock_llm=True)
+    ev3 = list(engine3.process_chat_stream(str(uuid.uuid4()), "is the Bun Cha grilled over charcoal?"))
+    txt3 = "\n".join(e["data"] for e in ev3 if e["event"] == "text").lower()
+    assert "yes" in txt3 and "charcoal" in txt3
+
+
+def test_round47_fresh_greens_and_pickled_veg_en_guards():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(str(uuid.uuid4()), "does Bun Cha have fresh herbs?"))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "yes" in txt1 and "rau sống" in txt1 and "does not specify" not in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(str(uuid.uuid4()), "does Pho Bo have fresh greens?"))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "0979880454" in txt2 and "yes" not in txt2
+
+    engine3 = ChatEngine(force_mock_llm=True)
+    ev3 = list(engine3.process_chat_stream(str(uuid.uuid4()), "does Bun Cha come with pickled vegetables?"))
+    txt3 = "\n".join(e["data"] for e in ev3 if e["event"] == "text").lower()
+    assert "pickled vegetables" in txt3 and "0979880454" in txt3 and "vegetarian" not in txt3
+
+
+def test_round47_dual_no_info_fish_sauce_and_pickled_veg():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(str(uuid.uuid4()), "Bún Chả có nước mắm và dưa góp không?"))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "nước mắm" in txt and "dưa góp" in txt and "0979880454" in txt
+
+
+def test_round47_address_fallback_without_chunks_or_llm():
+    engine = ChatEngine(force_mock_llm=True)
+    engine.retriever.retrieve = lambda *a, **kw: []
+    ev = list(engine.process_chat_stream(str(uuid.uuid4()), "quán ở đâu"))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "12 hàng bè" in txt and "10:00" in txt and "lấy voucher" not in txt
+
+
+def test_round48_fresh_noodles_info_vi_and_en_with_guards():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(str(uuid.uuid4()), "Bún Chả có bún tươi không?"))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "có ạ" in txt1 and "bún tươi" in txt1 and "chưa có dữ liệu" not in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(str(uuid.uuid4()), "Phở Bò có bún tươi không?"))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "0979880454" in txt2 and "có ạ" not in txt2
+
+    engine3 = ChatEngine(force_mock_llm=True)
+    ev3 = list(engine3.process_chat_stream(str(uuid.uuid4()), "does Bun Cha come with fresh rice noodles?"))
+    txt3 = "\n".join(e["data"] for e in ev3 if e["event"] == "text").lower()
+    assert "yes" in txt3 and "fresh rice noodles" in txt3 and "does not" not in txt3
+
+    engine4 = ChatEngine(force_mock_llm=True)
+    ev4 = list(engine4.process_chat_stream(str(uuid.uuid4()), "does Pho Bo come with fresh rice noodles?"))
+    txt4 = "\n".join(e["data"] for e in ev4 if e["event"] == "text").lower()
+    assert "0979880454" in txt4 and "yes" not in txt4
+
+
+def test_round48_fresh_noodles_does_not_false_trigger_on_bun_cha_alone():
+    engine = ChatEngine(force_mock_llm=True)
+    dec = engine._simulate_tool_decision("Bún Chả giá bao nhiêu?", session_id=str(uuid.uuid4()), update_state=False)
+    assert dec is not None and dec["name"] == "search_menu"
+    assert "fresh_noodles_info" not in (dec.get("extra_policy_topics") or [])
+
+
+def test_round48_sugar_info_standalone_vi_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(str(uuid.uuid4()), "Cà Phê Muối có đường không?"))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "đường" in txt1 and "0979880454" in txt1 and "lấy voucher" not in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(str(uuid.uuid4()), "does Ca Phe Muoi have sugar?"))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "sugar" in txt2 and "0979880454" in txt2 and "yes" not in txt2
+
+
+def test_round48_combo_charcoal_and_dipping_sauce_en_and_vi():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(str(uuid.uuid4()), "Bún Chả nướng bằng than hoa và chấm với nước chấm gì?"))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "than hoa" in txt1 and "nước chấm truyền thống" in txt1 and "0979880454" not in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(str(uuid.uuid4()), "is the Bun Cha grilled over charcoal and what dipping sauce does it come with?"))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "charcoal" in txt2 and "traditional dipping sauce" in txt2 and "0979880454" not in txt2
+
+
+def test_round49_booking_ingredient_hotline_guard_enforces_hotline_on_live_reply():
+    # Simulate Groq live_reply mentioning ingredient without hotline 0979880454 (root cause of 13 cases in R47/R48)
+    engine_vi = ChatEngine(force_mock_llm=True)
+    engine_vi._generate_live_reply = lambda *a, **kw: "Đặt bàn thành công! Phở Bò hiện chưa ghi rõ có rau sống hay không."
+    ev_vi = list(engine_vi.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn nào cũng được, món Phở Bò có rau sống không",
+    ))
+    txt_vi = "\n".join(e["data"] for e in ev_vi if e["event"] == "text").lower()
+    assert "rau sống" in txt_vi and "0979880454" in txt_vi
+
+    engine_en = ChatEngine(force_mock_llm=True)
+    engine_en._generate_live_reply = lambda *a, **kw: "Đặt bàn thành công! Món Phở Bò chưa ghi rõ có húng quế hay không."
+    ev_en = list(engine_en.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234568, any table is fine, does Pho Bo have basil",
+    ))
+    txt_en = "\n".join(e["data"] for e in ev_en if e["event"] == "text").lower()
+    assert "basil" in txt_en and "0979880454" in txt_en
+
+
+def test_round49_salt_info_vi_and_en_with_dish_name_guard():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(str(uuid.uuid4()), "Cà Phê Muối có muối không?"))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "có ạ" in txt1 and "muối" in txt1 and "chưa có dữ liệu" not in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(str(uuid.uuid4()), "Trà Mãng Cầu có muối không?"))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "0979880454" in txt2 and "có ạ" not in txt2
+
+    engine3 = ChatEngine(force_mock_llm=True)
+    ev3 = list(engine3.process_chat_stream(str(uuid.uuid4()), "does the salt coffee contain salt?"))
+    txt3 = "\n".join(e["data"] for e in ev3 if e["event"] == "text").lower()
+    assert "yes" in txt3 and "salt" in txt3 and "does not specify" not in txt3
+
+    # Guard: asking price or sugar of Cà Phê Muối must NOT trigger salt_info
+    dec = engine1._simulate_tool_decision("Cà Phê Muối giá bao nhiêu?", session_id=str(uuid.uuid4()), update_state=False)
+    assert "salt_info" not in (dec.get("extra_policy_topics") or [])
+
+
+def test_round49_egg_info_vi_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(str(uuid.uuid4()), "Bún Chả có trứng không?"))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "trứng" in txt1 and "0979880454" in txt1 and "có ạ" not in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(str(uuid.uuid4()), "does Pho Bo contain egg?"))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "egg" in txt2 and "0979880454" in txt2 and "yes" not in txt2
+
+
+def test_round49_dual_salt_and_sugar_vi_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(str(uuid.uuid4()), "Cà Phê Muối có muối và đường không?"))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "có ạ" in txt1 and "muối" in txt1 and "đường" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(str(uuid.uuid4()), "does the salt coffee have salt and sugar?"))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "yes" in txt2 and "salt" in txt2 and "sugar" in txt2 and "0979880454" in txt2
+
+
+def test_round49_booking_with_salt_info():
+    engine = ChatEngine(force_mock_llm=True)
+    ev = list(engine.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn 02, Cà Phê Muối có muối không?",
+    ))
+    txt = "\n".join(e["data"] for e in ev if e["event"] == "text").lower()
+    assert "muối" in txt and "có ạ" in txt
+
+
+def test_round50_msg_info_does_not_trigger_sweetness_vi_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(str(uuid.uuid4()), "Bún Chả có bột ngọt không?"))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "bột ngọt" in txt1 and "0979880454" in txt1 and "độ ngọt" not in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(str(uuid.uuid4()), "does Bun Cha contain MSG?"))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "msg" in txt2 and "0979880454" in txt2 and "yes" not in txt2
+
+
+def test_round50_shrimp_info_vi_and_en():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(str(uuid.uuid4()), "Nem Lụi có tôm không?"))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "tôm" in txt1 and "0979880454" in txt1 and "có ạ" not in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(str(uuid.uuid4()), "does Pho Bo contain shrimp?"))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "shrimp" in txt2 and "0979880454" in txt2 and "yes" not in txt2
+
+
+def test_round50_milk_info_and_salt_coffee_regex_guard():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(str(uuid.uuid4()), "Cà Phê Muối có sữa không?"))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "sữa" in txt1 and "0979880454" in txt1 and "có ạ" not in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(str(uuid.uuid4()), "does the salt coffee contain milk?"))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "milk" in txt2 and "0979880454" in txt2 and "yes" not in txt2 and "contains **salt**" not in txt2
+
+
+def test_round50_dual_sugar_and_salt_and_msg_egg():
+    engine1 = ChatEngine(force_mock_llm=True)
+    ev1 = list(engine1.process_chat_stream(str(uuid.uuid4()), "Trà Mãng Cầu có đường và muối không?"))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "đường" in txt1 and "muối" in txt1 and "0979880454" in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    ev2 = list(engine2.process_chat_stream(str(uuid.uuid4()), "does Bun Cha have MSG and egg?"))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "msg" in txt2 and "egg" in txt2 and "0979880454" in txt2
+
+
+def test_round50_booking_with_msg_and_milk_hotline_guard():
+    engine1 = ChatEngine(force_mock_llm=True)
+    engine1._generate_live_reply = lambda *a, **kw: "Đặt bàn thành công! Bún Chả chưa ghi rõ có bột ngọt không."
+    ev1 = list(engine1.process_chat_stream(
+        str(uuid.uuid4()),
+        "đặt bàn 21/12 lúc 19:00 cho 2 người, tên An, SĐT 0901234567, bàn 02, Bún Chả có bột ngọt không?",
+    ))
+    txt1 = "\n".join(e["data"] for e in ev1 if e["event"] == "text").lower()
+    assert "bột ngọt" in txt1 and "0979880454" in txt1 and "độ ngọt" not in txt1
+
+    engine2 = ChatEngine(force_mock_llm=True)
+    engine2._generate_live_reply = lambda *a, **kw: "Booking confirmed! We don't have details on whether Salt Coffee has milk."
+    ev2 = list(engine2.process_chat_stream(
+        str(uuid.uuid4()),
+        "book a table for 2 on Dec 21 at 7pm, my name is An, phone 0901234567, table 02, does the salt coffee contain milk?",
+    ))
+    txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
+    assert "milk" in txt2 and "0979880454" in txt2
