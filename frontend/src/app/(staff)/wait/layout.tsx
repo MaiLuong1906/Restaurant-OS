@@ -4,6 +4,7 @@ import * as React from 'react';
 import type { Client } from '@stomp/stompjs';
 import StaffLayout from '@/components/staff/StaffLayout';
 import { WAITER_QUICK_ACTIONS } from '@/components/staff/QuickActions';
+import { WaiterAlertsInbox } from '@/components/waiter/WaiterAlertsInbox';
 import { useWaiterStore } from '@/stores/useWaiterStore';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { createStaffStompClient } from '@/lib/stomp';
@@ -82,7 +83,10 @@ export default function WaitLayout({ children }: { children: React.ReactNode }) 
                 // Ignore unsupported devices
               }
             }
-            pushRealtimeAlert(payload.type ?? 'WAITER_ALERT', formatted.toastMessage);
+            pushRealtimeAlert(
+              payload.action || payload.type || 'WAITER_ALERT',
+              formatted.toastMessage
+            );
             showToast(formatted.toastMessage);
             if (payload.type === 'CUSTOMER_REQUEST_PAYMENT') {
               scheduleSync();
@@ -152,6 +156,7 @@ export default function WaitLayout({ children }: { children: React.ReactNode }) 
 
   return (
     <StaffLayout homeHref="/wait" quickActions={WAITER_QUICK_ACTIONS}>
+      <WaiterAlertsInbox />
       {children}
     </StaffLayout>
   );
