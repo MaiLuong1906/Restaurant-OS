@@ -1009,7 +1009,11 @@ class ChatEngine:
             extra_policy_topics.append("spice_info")
         if any(kw in msg for kw in ["bao nhiêu calo", "bao nhieu calo", "calo", "calories", "kcal", "thành phần dinh dưỡng"]):
             extra_policy_topics.append("calorie_info")
-        if any(kw in msg for kw in ["có đường không", "co duong khong", "nhiều đường không", "nhieu duong khong", "sugar-free", "sugar free", "contain sugar", "have sugar", "added sugar"]):
+        if any(kw in msg for kw in [
+            "có đường không", "co duong khong", "nhiều đường không", "nhieu duong khong",
+            "sugar-free", "sugar free", "contain sugar", "contains sugar", "have sugar", "has sugar",
+            "added sugar", "with sugar", "is there sugar",
+        ]):
             extra_policy_topics.append("sugar_info")
         if any(kw in msg for kw in ["gluten-free", "gluten free", "gluten", "chứa gluten", "chua gluten"]):
             extra_policy_topics.append("gluten_info")
@@ -1059,6 +1063,12 @@ class ChatEngine:
             extra_policy_topics.append("fresh_greens_info")
         if any(kw in msg for kw in ["dưa góp", "dua gop", "đồ chua", "do chua", "pickled vegetables", "pickled veggies", "pickled veg", "pickles"]):
             extra_policy_topics.append("pickled_veg_info")
+        if any(kw in msg for kw in [
+            "bún tươi", "bun tuoi", "có bún không", "co bun khong",
+            "fresh rice noodles", "fresh rice noodle", "fresh noodles", "fresh noodle",
+            "rice noodles", "rice noodle",
+        ]):
+            extra_policy_topics.append("fresh_noodles_info")
         if any(kw in msg for kw in [
             "than hoa", "nướng than", "nuong than", "bằng than", "bang than",
             "grilled over charcoal", "charcoal-grilled", "charcoal grilled", "over charcoal",
@@ -1276,6 +1286,8 @@ class ChatEngine:
         # Nhóm 5 & 6 & 8: Thực đơn, Món ăn, Dị ứng, Ngân sách (kèm hỗ trợ câu hỏi nối tiếp "còn món nào tương tự?")
         menu_phrase_keywords = [
             "chay", "thực đơn", "thuc don", "món", "phở", "lẩu", "bún", "nem",
+            "cà phê", "ca phe", "trà mãng cầu", "tra mang cau",
+            "bún tươi", "bun tuoi", "rice noodle", "rice noodles", "fresh noodle", "fresh noodles",
             "dị ứng", "di ung", "gluten", "đậu nành", "dau nanh", "hải sản", "hai san", "đậu phộng", "dau phong",
             "bao nhiêu tiền", "bao nhieu tien", "giá", "ăn gì", "an gi",
             "200k", "100k", "500k", "dưới 100k", "ngân sách", "ngan sach",
@@ -2277,6 +2289,17 @@ class ChatEngine:
                                     final_text += "\n\nCharcoal-grilled info: Sorry, our menu description currently does not specify whether this dish is grilled over charcoal. Please contact our hotline at **0979880454** for confirmation!"
                                 else:
                                     final_text += "\n\nVề cách nướng than hoa: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có thông tin món này nướng than hoa ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên tư vấn thêm nhé!"
+                        if "fresh_noodles_info" in booking_topics and "bún tươi" not in final_text.lower() and "fresh rice noodles" not in final_text.lower():
+                            if "bún chả" in user_message.lower() or "bun cha" in user_message.lower():
+                                if is_en_book_reply:
+                                    final_text += "\n\nFresh rice noodles info: **Yes**, according to our menu description, **Bún Chả Hà Nội** is served with **fresh rice noodles** (\"bún tươi\")."
+                                else:
+                                    final_text += "\n\nVề bún tươi: **Có ạ**, theo mô tả thực đơn của quán, món **Bún Chả Hà Nội** có kèm **bún tươi** ạ (\"Chả nướng than hoa, bún tươi, rau sống và nước chấm truyền thống\")."
+                            else:
+                                if is_en_book_reply:
+                                    final_text += "\n\nFresh rice noodles info: Sorry, our menu description currently does not list **fresh rice noodles** (bún tươi) for this dish. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                else:
+                                    final_text += "\n\nVề bún tươi: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có dữ liệu món này dùng kèm **bún tươi** ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được tư vấn thêm nhé!"
                         if "cinnamon_info" in booking_topics and "thành phần quế" not in final_text.lower() and "cinnamon info" not in final_text.lower():
                             if is_en_book_reply:
                                 final_text += "\n\nCinnamon info: Sorry, our menu description currently does not specify whether this dish contains cinnamon. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
@@ -2772,8 +2795,10 @@ class ChatEngine:
                                 "dipping_sauce_info",
                                 "charcoal_info",
                                 "fresh_greens_info",
+                                "fresh_noodles_info",
                                 "fish_sauce_info",
                                 "pickled_veg_info",
+                                "sugar_info",
                             )
                         ]
                         if menu_attr_topics:
@@ -2862,6 +2887,34 @@ class ChatEngine:
                                 else:
                                     attr_parts.append(
                                         "Về dưa góp: Dạ hiện tại mô tả thực đơn trong hệ thống chưa ghi rõ món này có dưa góp hay không ạ. Bạn vui lòng dặn nhân viên khi đến hoặc liên hệ hotline **0979880454** để được hỗ trợ nhé!"
+                                    )
+                            if "fresh_noodles_info" in menu_attr_topics:
+                                if "bún chả" in msg_l or "bun cha" in msg_l:
+                                    if is_en_menu_attr:
+                                        attr_parts.append(
+                                            "**Yes**, according to our menu description, **Bún Chả Hà Nội** is served with **fresh rice noodles** (\"bún tươi\")."
+                                        )
+                                    else:
+                                        attr_parts.append(
+                                            "**Có ạ**, theo mô tả thực đơn của quán, món **Bún Chả Hà Nội** có kèm **bún tươi** ạ (\"Chả nướng than hoa, bún tươi, rau sống và nước chấm truyền thống\")."
+                                        )
+                                else:
+                                    if is_en_menu_attr:
+                                        attr_parts.append(
+                                            "Fresh rice noodles info: Sorry, our menu description currently does not list **fresh rice noodles** (bún tươi) for this dish. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                        )
+                                    else:
+                                        attr_parts.append(
+                                            "Về bún tươi: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có dữ liệu món này dùng kèm **bún tươi** ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được tư vấn thêm nhé!"
+                                        )
+                            if "sugar_info" in menu_attr_topics:
+                                if is_en_menu_attr:
+                                    attr_parts.append(
+                                        "Sugar info: Sorry, our menu description currently does not include specific sugar content details for this item. Please let our staff know or contact our hotline at **0979880454** for confirmation!"
+                                    )
+                                else:
+                                    attr_parts.append(
+                                        "Về thành phần đường: Dạ hiện tại mô tả thực đơn trong hệ thống chưa có thông tin chi tiết về việc món này có đường hay lượng đường ạ. Bạn vui lòng hỏi nhân viên hoặc liên hệ hotline **0979880454** để được tư vấn thêm nhé!"
                                     )
                             for d in dishes:
                                 yield {"event": "dish_card", "data": json.dumps(d, ensure_ascii=False)}
