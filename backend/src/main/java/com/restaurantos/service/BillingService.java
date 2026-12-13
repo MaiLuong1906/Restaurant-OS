@@ -337,12 +337,17 @@ public class BillingService {
                             .toList();
                 }
             }
+            String rawPromoKey = "SETTLE-PROMO-" + normalizedKey;
+            String promoIdemKey = rawPromoKey.length() <= 100
+                    ? rawPromoKey
+                    : "SETTLE-PROMO-" + UUID.nameUUIDFromBytes(
+                            normalizedKey.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             var promoRes = adminPromotionService.consumePromotion(
                     request.promotionId(),
                     subtotal,
                     orderCategories,
                     order.getId(),
-                    "SETTLE-PROMO-" + normalizedKey
+                    promoIdemKey
             );
             discountAmount = promoRes.discountAmountVnd() != null ? promoRes.discountAmountVnd() : 0L;
             discountReason = "Khuyến mãi " + promoRes.promotionCode()
