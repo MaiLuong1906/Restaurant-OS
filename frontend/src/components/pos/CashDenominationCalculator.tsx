@@ -21,7 +21,7 @@ export function CashDenominationCalculator({
   value,
   onChange,
   disabled = false,
-  title = 'Bảng kê mệnh giá tiền mặt (VND)',
+  title = 'Kiểm đếm mệnh giá',
   compact = false,
 }: CashDenominationCalculatorProps) {
   const total = computeDenominationTotal(value);
@@ -43,11 +43,8 @@ export function CashDenominationCalculator({
 
   return (
     <div className="rounded-xl border border-sand-200 bg-sand-50/60 p-4">
-      <div className="flex items-center justify-between gap-2 pb-3 border-b border-sand-200">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-ink">{title}</p>
-          <p className="text-[11px] text-muted">Nhập số tờ từng mệnh giá để tự động cộng tổng VND</p>
-        </div>
+      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-sand-200">
+        <p className="text-xs font-bold uppercase tracking-wider text-ink">{title}</p>
         {!disabled && total > 0 && (
           <button
             type="button"

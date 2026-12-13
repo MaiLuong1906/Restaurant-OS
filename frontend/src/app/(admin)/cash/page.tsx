@@ -9,7 +9,7 @@ import {
   Search,
   CheckCircle2,
   AlertTriangle,
-  RefreshCw,
+  Eye,
   Receipt,
   History,
 } from 'lucide-react';
@@ -37,10 +37,12 @@ function formatTimeVn(iso?: string | null): string {
 export default function AdminCashPage() {
   const [currentShift, setCurrentShift] = React.useState<CashShiftDto | null>(null);
   const [history, setHistory] = React.useState<CashShiftDto[]>([]);
-  const [loading, setLoading] = React.useState(true);
+  const [, setLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [activeTab, setActiveTab] = React.useState<'current' | 'history'>('current');
+  const [detailShift, setDetailShift] = React.useState<CashShiftDto | null>(null);
+  const [approvalNoteInput, setApprovalNoteInput] = React.useState('');
   const { toastMsg, showToast } = useAdminToast(3500);
 
   // Open Shift Modal
@@ -242,11 +244,16 @@ export default function AdminCashPage() {
     }
   };
 
-  const handleApprovePendingShift = async (shiftId: string) => {
+  const handleApprovePendingShift = async (shiftId: string, note?: string) => {
     setSubmitting(true);
     try {
-      await adminOpsService.approveShift(shiftId, 'Quản lý đã kiểm toán biên bản chênh lệch');
+      await adminOpsService.approveShift(
+        shiftId,
+        note?.trim() || 'Quản lý đã kiểm toán biên bản chênh lệch'
+      );
       showToast('Đã phê duyệt & đóng băng ca thu ngân.');
+      setDetailShift(null);
+      setApprovalNoteInput('');
       void loadData();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể phê duyệt ca.');
@@ -292,28 +299,14 @@ export default function AdminCashPage() {
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Két Tiền, Chi Khẩn Cấp & Chốt Ca</h1>
-          <p className="text-sm text-ops-muted mt-0.5">
-            Đối soát dòng tiền mặt két quầy, phiếu chi nội bộ (Petty Cash) & biên bản chênh lệch ca (UC_MGR_01, UC_MGR_06)
-          </p>
-        </div>
+        <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Két Tiền &amp; Chốt Ca</h1>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-ops-border rounded-lg text-xs font-semibold text-ops-ink hover:bg-ops-bg cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Làm mới
-          </button>
-
+        <div className="flex items-center gap-2.5 shrink-0">
           {(!currentShift || currentShift.status !== 'OPEN') && (
             <button
               type="button"
               onClick={() => setOpenModal(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer"
+              className="inline-flex items-center gap-2 whitespace-nowrap px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer"
             >
               <Unlock className="h-4 w-4" />
               Mở Ca Mới
@@ -328,10 +321,10 @@ export default function AdminCashPage() {
                   setPettyKey(generateIdempotencyKey());
                   setPettyCashModalOpen(true);
                 }}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer"
+                className="inline-flex items-center gap-2 whitespace-nowrap px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer"
               >
                 <PlusCircle className="h-4 w-4" />
-                Tạo Phiếu Chi Két
+                Tạo Phiếu Chi
               </button>
               <button
                 type="button"
@@ -341,10 +334,10 @@ export default function AdminCashPage() {
                   setDiscrepancyReason('');
                   setShiftCloseModalOpen(true);
                 }}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer"
+                className="inline-flex items-center gap-2 whitespace-nowrap px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer"
               >
                 <Lock className="h-4 w-4" />
-                Đối Soát & Chốt Ca
+                Chốt Ca
               </button>
             </>
           )}
@@ -435,15 +428,28 @@ export default function AdminCashPage() {
               </div>
 
               {currentShift.status === 'PENDING_APPROVAL' && (
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => void handleApprovePendingShift(currentShift.id)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white text-xs font-bold rounded-lg cursor-pointer"
-                >
-                  <CheckCircle2 className="h-4 w-4" />
-                  Ký Duyệt Đóng Ca
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setApprovalNoteInput('');
+                      setDetailShift(currentShift);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-ops-border hover:bg-ops-bg text-ops-ink text-xs font-bold rounded-lg cursor-pointer"
+                  >
+                    <Eye className="h-4 w-4" />
+                    Xem chi tiết
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleApprovePendingShift(currentShift.id)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white text-xs font-bold rounded-lg cursor-pointer"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    Ký Duyệt Đóng Ca
+                  </button>
+                </div>
               )}
             </div>
 
@@ -452,40 +458,27 @@ export default function AdminCashPage() {
               <KpiCard
                 title="Quỹ Đầu Ca + Thu Tiền Mặt"
                 value={formatVND(currentShift.openingCash + (currentShift.cashSales ?? 0) + currentShift.depositCashCollected)}
-                subtext={`Quỹ đầu ca: ${formatVND(currentShift.openingCash)} · Bán tiền mặt: ${formatVND(currentShift.cashSales ?? 0)}`}
               />
               <KpiCard
                 title="Tổng Chi Két Nội Bộ"
                 value={formatVND(currentShift.cashRefundsOrPayouts)}
                 badge={{ text: `${payouts.length} phiếu`, variant: 'warning' }}
-                subtext="Chi mua nguyên liệu khẩn / tạm ứng két"
               />
               <KpiCard
                 title="Tiền Mặt Dự Kiến Trong Két"
                 value={formatVND(currentShift.expectedCashInDrawer ?? 0)}
                 badge={{ text: 'Sổ cái', variant: 'success' }}
-                subtext={
-                  currentShift.actualCountedCash != null
-                    ? `Thực đếm: ${formatVND(currentShift.actualCountedCash)} (Lệch: ${formatVND(currentShift.discrepancy ?? 0)})`
-                    : 'Đầu ca + Thu mặt + Cọc - Chi két'
-                }
               />
               <KpiCard
                 title="Doanh Thu VietQR & Thẻ"
                 value={formatVND(currentShift.qrAndCardSales)}
-                subtext={`Tổng doanh thu ca: ${formatVND(currentShift.totalRevenue ?? 0)} (${currentShift.totalOrdersSettled} đơn)`}
               />
             </div>
 
             {/* Payout Ledger */}
             <div className="bg-white border border-ops-border rounded-xl p-5 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-bold text-ops-ink">Sổ Nhật Ký Chi Khẩn Cấp (Petty Cash)</h2>
-                  <p className="text-xs text-ops-muted">
-                    Tất cả khoản chi tiền mặt tại két được ghi nhận audit trail và đối soát hoàn ứng
-                  </p>
-                </div>
+                <h2 className="text-base font-bold text-ops-ink">Sổ Nhật Ký Chi Két</h2>
                 <div className="relative w-full sm:w-64">
                   <Search className="h-4 w-4 text-ops-muted absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
@@ -573,23 +566,23 @@ export default function AdminCashPage() {
                 </table>
               </div>
             </div>
-            {/* Bảng kê mệnh giá & Nhật ký mở két thủ công (No-Sale Audit) */}
+            {/* Bảng kê mệnh giá & Nhật ký mở két */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="bg-white border border-ops-border rounded-xl p-5 space-y-3">
                 <h2 className="text-sm font-bold text-ops-ink">Bảng Kê Mệnh Giá Tiền Mặt</h2>
                 <div>
-                  <p className="text-[11px] font-semibold uppercase text-ops-muted mb-1.5">Đầu ca (Opening Float)</p>
+                  <p className="text-[11px] font-semibold uppercase text-ops-muted mb-1.5">Đầu ca</p>
                   <DenominationSummaryBadges denominations={currentShift.openingDenominations} />
                 </div>
                 <div className="border-t border-ops-border pt-3">
-                  <p className="text-[11px] font-semibold uppercase text-ops-muted mb-1.5">Cuối ca (Closing Count)</p>
+                  <p className="text-[11px] font-semibold uppercase text-ops-muted mb-1.5">Cuối ca</p>
                   <DenominationSummaryBadges denominations={currentShift.closingDenominations} />
                 </div>
               </div>
 
               <div className="bg-white border border-ops-border rounded-xl p-5 space-y-3">
                 <h2 className="text-sm font-bold text-ops-ink">
-                  Nhật Ký Mở Két Thủ Công / No-Sale ({currentShift.drawerEvents?.length ?? 0})
+                  Nhật Ký Mở Két ({currentShift.drawerEvents?.length ?? 0})
                 </h2>
                 {!currentShift.drawerEvents || currentShift.drawerEvents.length === 0 ? (
                   <p className="text-xs text-ops-muted">Chưa có thao tác mở két không gắn hóa đơn trong ca này.</p>
@@ -674,22 +667,37 @@ export default function AdminCashPage() {
                             : 'bg-stone-100 text-stone-700 border-stone-200'
                         }`}
                       >
-                        {s.status}
+                        {s.status === 'OPEN'
+                          ? 'Đang mở'
+                          : s.status === 'PENDING_APPROVAL'
+                          ? 'Chờ duyệt'
+                          : 'Đã đóng'}
                       </span>
                     </td>
                     <td className="py-3 px-3 text-right">
-                      {s.status === 'PENDING_APPROVAL' ? (
+                      <div className="inline-flex items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          disabled={submitting}
-                          onClick={() => void handleApprovePendingShift(s.id)}
-                          className="px-3 py-1 bg-ops-brand hover:bg-ops-brand-dark text-white rounded text-[11px] font-bold cursor-pointer"
+                          onClick={() => {
+                            setApprovalNoteInput('');
+                            setDetailShift(s);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-ops-border hover:bg-ops-bg text-ops-ink rounded text-[11px] font-semibold cursor-pointer"
                         >
-                          Ký Duyệt
+                          <Eye className="h-3.5 w-3.5" />
+                          Chi tiết
                         </button>
-                      ) : (
-                        <span className="text-ops-muted">{s.verifiedByName ?? '—'}</span>
-                      )}
+                        {s.status === 'PENDING_APPROVAL' && (
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => void handleApprovePendingShift(s.id)}
+                            className="px-3 py-1 bg-ops-brand hover:bg-ops-brand-dark text-white rounded text-[11px] font-bold cursor-pointer"
+                          >
+                            Ký Duyệt
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -960,6 +968,230 @@ export default function AdminCashPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Xem Chi Tiết Biên Bản Chốt Ca & Ký Duyệt */}
+      {detailShift && (
+        <div
+          className="fixed inset-0 z-50 bg-stone-900/50 flex items-center justify-center p-4"
+          onClick={() => setDetailShift(null)}
+        >
+          <div
+            className="bg-white border border-ops-border rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-ops-border px-6 py-4">
+              <div>
+                <h3 className="text-base font-bold text-ops-ink">
+                  Chi Tiết Biên Bản Ca — {detailShift.cashierName}
+                </h3>
+                <p className="text-xs text-ops-muted font-mono mt-0.5">
+                  {formatTimeVn(detailShift.startTime)} → {formatTimeVn(detailShift.endTime)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailShift(null)}
+                className="text-ops-muted hover:text-ops-ink cursor-pointer"
+                aria-label="Đóng chi tiết ca"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5 text-xs">
+              {/* Tổng hợp dòng tiền đối soát */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-xl border border-ops-border bg-ops-bg/60 p-3">
+                  <p className="text-[11px] text-ops-muted">Quỹ đầu ca</p>
+                  <p className="font-mono font-bold text-sm text-ops-ink mt-1">
+                    {formatVND(detailShift.openingCash)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-ops-border bg-ops-bg/60 p-3">
+                  <p className="text-[11px] text-ops-muted">Dự kiến sổ cái</p>
+                  <p className="font-mono font-bold text-sm text-ops-ink mt-1">
+                    {formatVND(detailShift.expectedCashInDrawer ?? 0)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-ops-border bg-ops-bg/60 p-3">
+                  <p className="text-[11px] text-ops-muted">Thực đếm</p>
+                  <p className="font-mono font-bold text-sm text-ops-ink mt-1">
+                    {detailShift.actualCountedCash != null
+                      ? formatVND(detailShift.actualCountedCash)
+                      : '—'}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-ops-border bg-ops-bg/60 p-3">
+                  <p className="text-[11px] text-ops-muted">Chênh lệch</p>
+                  <p
+                    className={`font-mono font-bold text-sm mt-1 ${
+                      (detailShift.discrepancy ?? 0) === 0
+                        ? 'text-emerald-700'
+                        : (detailShift.discrepancy ?? 0) < 0
+                        ? 'text-rose-700'
+                        : 'text-amber-700'
+                    }`}
+                  >
+                    {detailShift.discrepancy != null ? formatVND(detailShift.discrepancy) : '—'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Chi tiết doanh thu & chi két */}
+              <div className="rounded-xl border border-ops-border p-4 space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-ops-muted">Doanh thu tiền mặt</span>
+                  <strong className="font-mono">{formatVND(detailShift.cashSales ?? 0)}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-ops-muted">Thu cọc đặt bàn tiền mặt</span>
+                  <strong className="font-mono">{formatVND(detailShift.depositCashCollected)}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-ops-muted">Tổng chi két nội bộ</span>
+                  <strong className="font-mono text-rose-700">
+                    -{formatVND(detailShift.cashRefundsOrPayouts)}
+                  </strong>
+                </div>
+                <div className="flex justify-between border-t border-ops-border pt-2">
+                  <span className="text-ops-muted">Doanh thu VietQR &amp; Thẻ</span>
+                  <strong className="font-mono">{formatVND(detailShift.qrAndCardSales)}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-ops-muted">
+                    Tổng doanh thu ca ({detailShift.totalOrdersSettled} hóa đơn)
+                  </span>
+                  <strong className="font-mono text-ops-ink">
+                    {formatVND(detailShift.totalRevenue ?? 0)}
+                  </strong>
+                </div>
+              </div>
+
+              {/* Lý do giải trình chênh lệch & ghi chú */}
+              {(detailShift.discrepancyReason || detailShift.notes || detailShift.verifiedByName) && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-1.5">
+                  {detailShift.discrepancyReason && (
+                    <p className="text-amber-950">
+                      <strong>Giải trình chênh lệch:</strong> {detailShift.discrepancyReason}
+                    </p>
+                  )}
+                  {detailShift.notes && (
+                    <p className="text-ops-ink">
+                      <strong>Ghi chú ca:</strong> {detailShift.notes}
+                    </p>
+                  )}
+                  {detailShift.verifiedByName && (
+                    <p className="text-emerald-800">
+                      <strong>Người duyệt:</strong> {detailShift.verifiedByName}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Bảng kê mệnh giá */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-xl border border-ops-border p-3.5 space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase text-ops-muted">Mệnh giá đầu ca</p>
+                  <DenominationSummaryBadges denominations={detailShift.openingDenominations} />
+                </div>
+                <div className="rounded-xl border border-ops-border p-3.5 space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase text-ops-muted">Mệnh giá cuối ca</p>
+                  <DenominationSummaryBadges denominations={detailShift.closingDenominations} />
+                </div>
+              </div>
+
+              {/* Danh sách phiếu chi */}
+              <div className="rounded-xl border border-ops-border p-4 space-y-2">
+                <p className="text-[11px] font-bold uppercase text-ops-muted">
+                  Phiếu chi két ({detailShift.payoutLogs.length})
+                </p>
+                {detailShift.payoutLogs.length === 0 ? (
+                  <p className="text-ops-muted">Không có phiếu chi trong ca này.</p>
+                ) : (
+                  <ul className="divide-y divide-ops-border">
+                    {detailShift.payoutLogs.map((p) => (
+                      <li key={p.id} className="py-2 flex items-center justify-between gap-2">
+                        <div>
+                          <p className="font-semibold text-ops-ink">{p.note}</p>
+                          <p className="text-[11px] text-ops-muted">
+                            {p.spenderName} · {formatTimeVn(p.createdAt)}
+                            {p.approvedByName ? ` · Duyệt: ${p.approvedByName}` : ''}
+                          </p>
+                        </div>
+                        <strong className="font-mono text-rose-700 shrink-0">
+                          -{formatVND(p.actualSpentAmount ?? p.amount)}
+                        </strong>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {/* Nhật ký mở két */}
+              <div className="rounded-xl border border-ops-border p-4 space-y-2">
+                <p className="text-[11px] font-bold uppercase text-ops-muted">
+                  Nhật ký mở két ({detailShift.drawerEvents?.length ?? 0})
+                </p>
+                {!detailShift.drawerEvents || detailShift.drawerEvents.length === 0 ? (
+                  <p className="text-ops-muted">Không có lượt mở két thủ công.</p>
+                ) : (
+                  <ul className="divide-y divide-ops-border">
+                    {detailShift.drawerEvents.map((ev) => (
+                      <li key={ev.id} className="py-2 flex items-center justify-between gap-2">
+                        <div>
+                          <p className="font-semibold text-ops-ink">{ev.reason}</p>
+                          <p className="text-[11px] text-ops-muted">{ev.actorName}</p>
+                        </div>
+                        <span className="font-mono text-[11px] text-ops-muted shrink-0">
+                          {formatTimeVn(ev.createdAt)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {/* Khu vực Ký duyệt nếu đang PENDING_APPROVAL */}
+              {detailShift.status === 'PENDING_APPROVAL' && (
+                <div className="rounded-xl border border-ops-brand/30 bg-ops-bg/60 p-4 space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-ops-ink mb-1">
+                      Ghi chú phê duyệt của Quản lý (tuỳ chọn)
+                    </label>
+                    <input
+                      type="text"
+                      value={approvalNoteInput}
+                      onChange={(e) => setApprovalNoteInput(e.target.value)}
+                      placeholder="VD: Đã đối chiếu camera quầy & xác nhận biên bản..."
+                      className="w-full px-3 py-2 bg-white border border-ops-border rounded-lg text-xs"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDetailShift(null)}
+                      className="px-4 py-2 border border-ops-border bg-white rounded-lg text-xs font-semibold cursor-pointer"
+                    >
+                      Đóng
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() =>
+                        void handleApprovePendingShift(detailShift.id, approvalNoteInput)
+                      }
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold cursor-pointer"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      {submitting ? 'Đang duyệt...' : 'Ký Duyệt Đóng Ca'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

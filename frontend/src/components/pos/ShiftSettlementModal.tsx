@@ -12,7 +12,6 @@ import {
   Plus,
   Printer,
   Receipt,
-  RefreshCw,
   ShieldCheck,
   StickyNote,
   Unlock,
@@ -91,9 +90,9 @@ export function ShiftSettlementView({
   shift,
   history,
   preCloseCheck,
-  loading = false,
+  loading: _loading = false,
   error = null,
-  onRefresh,
+  onRefresh: _onRefresh,
   onRefreshPreCloseCheck,
   onOpenShift,
   onRecordPayout,
@@ -343,38 +342,20 @@ export function ShiftSettlementView({
   return (
     <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-4 py-6 pb-24 md:px-8 md:pb-8">
       {/* Header */}
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center print:hidden">
-        <div>
-          <h1 className="text-2xl font-extrabold text-ink md:text-3xl">
-            Quản Lý Két Tiền &amp; Chốt Ca Thu Ngân
-          </h1>
-          <p className="mt-0.5 text-xs text-muted">
-            Mở ca niêm phong quỹ, chi két nội bộ (Petty Cash), nhật ký mở két No-Sale &amp; đối soát Blind Count
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center justify-between gap-3 print:hidden">
+        <h1 className="text-2xl font-extrabold text-ink md:text-3xl">
+          Quản Lý Két Tiền &amp; Chốt Ca Thu Ngân
+        </h1>
+        {shift && shift.status !== 'OPEN' && (
           <button
             type="button"
-            onClick={() => {
-              onRefresh();
-              onRefreshPreCloseCheck();
-            }}
-            className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-sand-300 bg-white px-3.5 text-xs font-bold text-ink hover:bg-sand-100"
+            onClick={() => window.print()}
+            className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-sand-300 bg-white px-3.5 text-xs font-bold text-ink hover:bg-sand-100"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Làm mới</span>
+            <Printer className="h-3.5 w-3.5 text-primary-500" />
+            <span>In phiếu chốt ca</span>
           </button>
-          {shift && (
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-sand-300 bg-white px-3.5 text-xs font-bold text-ink hover:bg-sand-100"
-            >
-              <Printer className="h-3.5 w-3.5 text-primary-500" />
-              <span>{shift.status === 'OPEN' ? 'In X-Report' : 'In Z-Report'}</span>
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
       {/* Tabs */}
@@ -452,7 +433,7 @@ export function ShiftSettlementView({
                           : 'text-danger-600'
                       }`}
                     >
-                      {s.discrepancy != null ? formatVND(s.discrepancy) : 'Ẩn (Blind)'}
+                      {s.discrepancy != null ? formatVND(s.discrepancy) : 'Đã ẩn'}
                     </td>
                     <td className="px-3 py-3">
                       <span
@@ -492,9 +473,6 @@ export function ShiftSettlementView({
                 <h2 className="text-lg font-extrabold text-ink">
                   Mở Ca Thu Ngân &amp; Niêm Phong Quỹ Đầu Ca
                 </h2>
-                <p className="text-xs text-muted">
-                  Bắt buộc mở ca trước khi thu tiền mặt tại quầy. Đếm tiền lẻ đầu ca theo mệnh giá để lưu bằng chứng kiểm toán.
-                </p>
               </div>
             </div>
 
@@ -504,7 +482,7 @@ export function ShiftSettlementView({
                 setOpeningDenoms(next);
                 setOpeningCashStr(String(total));
               }}
-              title="Đếm quỹ tiền lẻ đầu ca theo mệnh giá (VND)"
+              title="Kiểm đếm mệnh giá đầu ca"
             />
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -631,7 +609,7 @@ export function ShiftSettlementView({
                     className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-sand-300 bg-sand-100 px-3 text-xs font-bold text-ink hover:bg-sand-200"
                   >
                     <LockOpen className="h-4 w-4 text-primary-500" />
-                    <span>Mở két (No-Sale)</span>
+                    <span>Mở két</span>
                   </button>
                   <button
                     type="button"
@@ -648,20 +626,7 @@ export function ShiftSettlementView({
               )}
             </div>
 
-            {/* Banner Blind Count */}
-            {isBlindMode && (
-              <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-900">
-                <EyeOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-                <div>
-                  <p className="font-bold">Chế độ Kiểm đếm mù (Blind Count) đang bật</p>
-                  <p className="mt-0.5 text-amber-800">
-                    Số tiền mặt dự kiến trong két và doanh thu tiền mặt được ẩn theo quy chuẩn kiểm toán cho đến khi bạn nhập xong số tiền thực đếm cuối ca.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* Form tạo phiếu chi két nội bộ (Petty Cash) */}
+            {/* Form tạo phiếu chi két nội bộ */}
             {payoutOpen && shift.status === 'OPEN' && (
               <form
                 onSubmit={handleSavePayout}
@@ -670,7 +635,7 @@ export function ShiftSettlementView({
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 font-bold text-primary-700">
                     <StickyNote className="h-4 w-4" />
-                    <span className="text-sm">Tạo phiếu chi tiền mặt từ két (Petty Cash)</span>
+                    <span className="text-sm">Tạo phiếu chi tiền mặt từ két</span>
                   </div>
                   <span className="text-[11px] font-semibold text-muted">
                     Hạn mức tự chi: {formatVND(PETTY_CASH_SELF_LIMIT_VND)}
@@ -805,7 +770,7 @@ export function ShiftSettlementView({
 
               <div className="flex items-center justify-between py-1">
                 <span className="text-muted">
-                  Chi tiền nội bộ / Petty Cash ({shift.payoutLogs.length} phiếu)
+                  Chi tiền nội bộ ({shift.payoutLogs.length} phiếu)
                 </span>
                 <span className="ops-nums font-bold text-danger-600">
                   -{formatVND(shift.cashRefundsOrPayouts)}
@@ -918,7 +883,7 @@ export function ShiftSettlementView({
                     setClosingDenoms(next);
                     setCountedStr(String(total));
                   }}
-                  title="Kiểm đếm tiền mặt thực tế cuối ca theo mệnh giá"
+                  title="Kiểm đếm mệnh giá cuối ca"
                 />
 
                 <div>
@@ -974,7 +939,7 @@ export function ShiftSettlementView({
                       ? 'Đang đối soát...'
                       : discrepancyRequiredMsg
                       ? 'Gửi biên bản chênh lệch & Chốt ca'
-                      : 'Xác nhận Đếm tiền & Chốt ca (Blind Count)'}
+                      : 'Xác nhận & Chốt ca'}
                   </span>
                 </button>
               </form>
@@ -992,11 +957,11 @@ export function ShiftSettlementView({
 
             <div className="flex flex-col gap-3">
               <div className="flex items-center justify-between rounded-xl border border-sand-200 bg-sand-50/60 p-3.5">
-                <p className="text-xs font-bold text-ink">Tiền mặt (Cash)</p>
+                <p className="text-xs font-bold text-ink">Tiền mặt</p>
                 <strong className="ops-nums text-base font-extrabold text-ink">
                   {isBlindMode ? (
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
-                      <EyeOff className="h-3.5 w-3.5" /> Ẩn (Blind Count)
+                      <EyeOff className="h-3.5 w-3.5" /> Đã ẩn
                     </span>
                   ) : (
                     formatVND(shift.cashSales ?? 0)
@@ -1043,11 +1008,11 @@ export function ShiftSettlementView({
               <DenominationSummaryBadges denominations={shift.openingDenominations} />
             </div>
 
-            {/* Nhật ký mở két thủ công (No-Sale Drawer Events) */}
+            {/* Nhật ký mở két thủ công */}
             <div className="border-t border-sand-200 pt-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-muted">
-                  Nhật ký mở két No-Sale ({shift.drawerEvents?.length ?? 0})
+                  Nhật ký mở két ({shift.drawerEvents?.length ?? 0})
                 </h3>
               </div>
               {!shift.drawerEvents || shift.drawerEvents.length === 0 ? (
@@ -1077,7 +1042,7 @@ export function ShiftSettlementView({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/50 p-4 print:hidden">
           <div className="w-full max-w-md space-y-4 rounded-2xl border border-sand-200 bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-sand-200 pb-3">
-              <h3 className="text-base font-bold text-ink">Mở két tiền thủ công (No-Sale Audit)</h3>
+              <h3 className="text-base font-bold text-ink">Mở két tiền thủ công</h3>
               <button
                 type="button"
                 onClick={() => setDrawerModalOpen(false)}

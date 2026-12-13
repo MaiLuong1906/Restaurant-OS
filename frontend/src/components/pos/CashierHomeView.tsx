@@ -50,7 +50,9 @@ interface CashierHomeViewProps {
 export function CashierHomeView({
   tables,
   reservations,
-  shift,  selectedTableId,  onEnterPos,
+  shift,
+  selectedTableId,
+  onEnterPos,
   onOpenNewReservation,
   onOpenCheckInList,
   onOpenSplitMerge,
@@ -131,15 +133,15 @@ export function CashierHomeView({
         {!isShiftOpen && shiftInitialized
           ? 'Trạng thái két tiền'
           : isBlindShift
-          ? 'Chế độ đối soát két'
-          : 'Tiền mặt dự kiến trong két'}
+            ? 'Chế độ đối soát két'
+            : 'Tiền mặt dự kiến trong két'}
       </span>
       <span className="ops-nums font-bold text-primary-500">
         {!isShiftOpen && shiftInitialized
           ? 'Chưa mở ca (Khóa thu tiền mặt)'
           : isBlindShift
-          ? 'Blind Count (Ẩn số dư)'
-          : formatVND(backendShift?.expectedCashInDrawer ?? expectedCash)}
+            ? 'Đã ẩn đến khi chốt ca'
+            : formatVND(backendShift?.expectedCashInDrawer ?? expectedCash)}
       </span>
     </div>
   );
@@ -275,9 +277,9 @@ export function CashierHomeView({
               const summaryText = table.mergedIntoTableId
                 ? `Đã gộp vào ${table.mergedIntoTableLabel}`
                 : table.items
-                    .slice(0, 2)
-                    .map((it) => `${it.name} ×${it.qty}`)
-                    .join(', ');
+                  .slice(0, 2)
+                  .map((it) => `${it.name} ×${it.qty}`)
+                  .join(', ');
               const payable = computeTablePayable(table);
               const subtotal = computeTableSubtotal(table);
               const isOverdue = table.status === 'OVERDUE';
@@ -317,11 +319,10 @@ export function CashierHomeView({
                   </div>
 
                   <span
-                    className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-bold ${
-                      isOverdue
-                        ? 'border-danger-200 bg-kds-overdue-bg text-danger-600'
-                        : 'border-sand-200 bg-sand-100 text-brown-700'
-                    }`}
+                    className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-bold ${isOverdue
+                      ? 'border-danger-200 bg-kds-overdue-bg text-danger-600'
+                      : 'border-sand-200 bg-sand-100 text-brown-700'
+                      }`}
                   >
                     {isOverdue ? 'Quá SLA' : table.mergedIntoTableId ? 'Đã gộp' : 'Chờ thu'}
                   </span>
@@ -388,17 +389,16 @@ export function CashierHomeView({
         nextShift: shift.nextShift,
         statusBadge: (
           <span
-            className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
-              shift.status === 'OPEN'
-                ? 'bg-sage-100 text-sage-700'
-                : 'bg-sand-200 text-brown-700'
-            }`}
+            className={`rounded-lg px-2.5 py-1 text-xs font-bold ${shift.status === 'OPEN'
+              ? 'bg-sage-100 text-sage-700'
+              : 'bg-sand-200 text-brown-700'
+              }`}
           >
             {isShiftOpen
               ? 'Đang mở ca'
               : backendShift?.status === 'PENDING_APPROVAL'
-              ? 'Chờ duyệt lệch két'
-              : 'Chưa mở ca'}
+                ? 'Chờ duyệt lệch két'
+                : 'Chưa mở ca'}
           </span>
         ),
         checkInStatus: (
