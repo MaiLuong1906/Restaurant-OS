@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_model: str = "openai/gpt-oss-120b"
     llm_fallback_model: str = "qwen/qwen3.8-27b"
-    embedding_model: str = "BAAI/bge-m3"
+    embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
     # Production hardening settings (timeouts & per-session rate limit)
     llm_timeout_seconds: float = 30.0

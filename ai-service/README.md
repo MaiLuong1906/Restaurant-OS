@@ -2,7 +2,7 @@
 
 Microservice này phụ trách xử lý hội thoại khách hàng thông minh cho nhà hàng Phố Cổ:
 - **Streaming Chat Endpoint (SSE)**: Hỗ trợ 6 loại event chuẩn (`text`, `dish_card`, `booking_card`, `voucher_card`, `done`, `error`).
-- **RAG Knowledge Retrieval**: Ingestion & tìm kiếm cosine tương đồng trên vector 1024 chiều (BGE-M3 local + PostgreSQL pgvector).
+- **RAG Knowledge Retrieval**: Ingestion & tìm kiếm cosine tương đồng trên vector 384 chiều (paraphrase-multilingual-MiniLM-L12-v2 local + PostgreSQL pgvector).
 - **Function Calling & 7 Tools**:
   - `check_table_availability`: Kiểm tra bàn trống theo ngày, giờ, số người, khu vực.
   - `create_booking`: Tạo đặt bàn (kèm mã bàn hợp lệ, chống đặt trùng theo session/thông tin).
@@ -27,7 +27,7 @@ Các biến cấu hình chính:
 - `LLM_MODEL`: Model chính (`openai/gpt-oss-120b`).
 - `LLM_FALLBACK_MODEL`: Model dự phòng khi lỗi quota / 429 (`qwen/qwen3.8-27b`).
 - `DATABASE_URL`: Đường dẫn PostgreSQL có hỗ trợ pgvector (ví dụ: `postgresql://postgres:postgres@localhost:5434/restaurant_os`).
-- `EMBEDDING_MODEL`: `BAAI/bge-m3` (local embedding 1024 chiều).
+- `EMBEDDING_MODEL`: `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (local embedding 384 chiều).
 
 ---
 

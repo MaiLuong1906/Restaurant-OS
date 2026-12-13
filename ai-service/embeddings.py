@@ -1,7 +1,7 @@
 from typing import List, Optional, Any
 from config import get_settings
 
-EMBEDDING_DIMENSIONS: int = 1024
+EMBEDDING_DIMENSIONS: int = 384
 _model: Optional[Any] = None
 
 def get_embedding_model() -> Any:
@@ -14,7 +14,7 @@ def get_embedding_model() -> Any:
     return _model
 
 def embed_texts(texts: List[str]) -> List[List[float]]:
-    """Tạo vector embeddings cho danh sách văn bản và kiểm tra kích thước 1024 chiều."""
+    """Tạo vector embeddings cho danh sách văn bản và kiểm tra kích thước 384 chiều."""
     model = get_embedding_model()
     embeddings = model.encode(texts, convert_to_numpy=True)
     results: List[List[float]] = [vector.tolist() for vector in embeddings]
