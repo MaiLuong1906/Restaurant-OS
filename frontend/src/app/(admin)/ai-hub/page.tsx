@@ -16,6 +16,8 @@ import {
   X,
 } from 'lucide-react';
 import { formatVND, generateIdempotencyKey } from '@/lib/utils';
+import { PERMISSIONS } from '@/lib/rbac';
+import { useAuthStore } from '@/stores/useAuthStore';
 import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
 import {
   adminBranchAiService,
@@ -26,7 +28,13 @@ import {
 } from '@/services/adminBranchAiService';
 
 export default function AdminAiHubPage() {
-  const [activeTab, setActiveTab] = React.useState<'forecast' | 'sentiment' | 'branches' | 'devices'>('forecast');
+  const hasPermission = useAuthStore((s) => s.hasPermission);
+  const canViewAi = hasPermission(PERMISSIONS.AI_VOICE_FORECAST_SENTIMENT_EXECUTE);
+  const canManageBranchDevice = hasPermission(PERMISSIONS.SYS_STORE_PROFILE_LAN_UPDATE);
+
+  const [activeTab, setActiveTab] = React.useState<'forecast' | 'sentiment' | 'branches' | 'devices'>(
+    canViewAi ? 'forecast' : 'branches'
+  );
   const [factor, setFactor] = React.useState<'normal' | 'rain' | 'weekend' | 'holiday'>('weekend');
   const [forecast, setForecast] = React.useState<DemandForecastDto | null>(null);
   const [sentiment, setSentiment] = React.useState<SentimentDashboardDto | null>(null);
@@ -62,26 +70,54 @@ export default function AdminAiHubPage() {
   const { toastMsg, showToast } = useAdminToast(3500);
 
   const loadAll = React.useCallback(async () => {
+    if (!canViewAi && !canManageBranchDevice) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
-      const [fcRes, sentRes, brRes, devRes] = await Promise.allSettled([
-        adminBranchAiService.getDemandForecast(factor),
-        adminBranchAiService.getSentimentDashboard(),
-        adminBranchAiService.listBranches(),
-        adminBranchAiService.listDevices(),
-      ]);
-      if (fcRes.status === 'fulfilled') setForecast(fcRes.value);
-      if (sentRes.status === 'fulfilled') setSentiment(sentRes.value);
-      if (brRes.status === 'fulfilled') setBranches(brRes.value);
-      if (devRes.status === 'fulfilled') setDevices(devRes.value);
-      const failedCount = [fcRes, sentRes, brRes, devRes].filter((r) => r.status === 'rejected').length;
+      const tasks: Promise<unknown>[] = [];
+      const labels: ('forecast' | 'sentiment' | 'branches' | 'devices')[] = [];
+      if (canViewAi) {
+        tasks.push(adminBranchAiService.getDemandForecast(factor));
+        labels.push('forecast');
+        tasks.push(adminBranchAiService.getSentimentDashboard());
+        labels.push('sentiment');
+      }
+      if (canManageBranchDevice) {
+        tasks.push(adminBranchAiService.listBranches());
+        labels.push('branches');
+        tasks.push(adminBranchAiService.listDevices());
+        labels.push('devices');
+      }
+      const results = await Promise.allSettled(tasks);
+      let failedCount = 0;
+      results.forEach((res, idx) => {
+        if (res.status === 'fulfilled') {
+          const kind = labels[idx];
+          if (kind === 'forecast') setForecast(res.value as DemandForecastDto);
+          if (kind === 'sentiment') setSentiment(res.value as SentimentDashboardDto);
+          if (kind === 'branches') setBranches(res.value as BranchDto[]);
+          if (kind === 'devices') setDevices(res.value as PosDeviceDto[]);
+        } else {
+          failedCount += 1;
+        }
+      });
       if (failedCount > 0) {
         showToast(`Có ${failedCount} phân hệ không thể tải dữ liệu. Vui lòng thử Đồng bộ lại.`);
       }
     } finally {
       setLoading(false);
     }
-  }, [factor, showToast]);
+  }, [canManageBranchDevice, canViewAi, factor, showToast]);
+
+  React.useEffect(() => {
+    if ((activeTab === 'forecast' || activeTab === 'sentiment') && !canViewAi && canManageBranchDevice) {
+      setActiveTab('branches');
+    } else if ((activeTab === 'branches' || activeTab === 'devices') && !canManageBranchDevice && canViewAi) {
+      setActiveTab('forecast');
+    }
+  }, [activeTab, canManageBranchDevice, canViewAi]);
 
   React.useEffect(() => {
     void loadAll();
@@ -244,19 +280,33 @@ export default function AdminAiHubPage() {
         </button>
       </div>
 
+      {!canViewAi && !canManageBranchDevice ? (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-6 text-sm text-amber-900">
+          Tài khoản của bạn chưa được cấp quyền truy cập phân hệ Tự động hóa (AI) hoặc Cấu hình Chi nhánh/Thiết bị LAN.
+        </div>
+      ) : (
+        <>
       {/* Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-ops-border">
         {(
           [
-            { id: 'forecast', label: 'Dự Báo BOM & Auto-PO', icon: ShoppingCart },
-            {
-              id: 'sentiment',
-              label: `Cảm Xúc & Cảnh Báo Đỏ (${sentiment?.unresolvedRedAlertsCount ?? 0})`,
-              icon: MessageSquareWarning,
-            },
-            { id: 'branches', label: `Chi Nhánh & VietQR (${branches.length})`, icon: Building2 },
-            { id: 'devices', label: `Thiết Bị LAN (${devices.length})`, icon: Printer },
-          ] as const
+            ...(canViewAi
+              ? ([
+                  { id: 'forecast', label: 'Dự Báo BOM & Auto-PO', icon: ShoppingCart },
+                  {
+                    id: 'sentiment',
+                    label: `Cảm Xúc & Cảnh Báo Đỏ (${sentiment?.unresolvedRedAlertsCount ?? 0})`,
+                    icon: MessageSquareWarning,
+                  },
+                ] as const)
+              : []),
+            ...(canManageBranchDevice
+              ? ([
+                  { id: 'branches', label: `Chi Nhánh & VietQR (${branches.length})`, icon: Building2 },
+                  { id: 'devices', label: `Thiết Bị LAN (${devices.length})`, icon: Printer },
+                ] as const)
+              : []),
+          ]
         ).map((t) => {
           const Icon = t.icon;
           return (
@@ -809,6 +859,8 @@ export default function AdminAiHubPage() {
             </form>
           </div>
         </div>
+      )}
+        </>
       )}
 
       <AdminToast message={toastMsg} />
