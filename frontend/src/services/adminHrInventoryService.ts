@@ -172,9 +172,17 @@ export const adminHrInventoryService = {
     });
   },
 
-  publishRoster(weekStart?: string): Promise<{ publishedShifts: number }> {
+  publishRoster(weekStart?: string): Promise<{
+    publishedShifts: number;
+    skippedPastShifts?: number;
+    coverageWarnings?: string[];
+  }> {
     const qs = weekStart ? `?weekStart=${encodeURIComponent(weekStart)}` : '';
-    return fetchApi<{ publishedShifts: number }>(`/admin/roster/publish${qs}`, {
+    return fetchApi<{
+      publishedShifts: number;
+      skippedPastShifts?: number;
+      coverageWarnings?: string[];
+    }>(`/admin/roster/publish${qs}`, {
       method: 'POST',
     });
   },

@@ -101,7 +101,11 @@ public class AdminRosterService {
             );
         }).toList();
 
-        List<LeaveRequestDto> leaves = staffLeaveService.listAllLeaveRequests("ALL");
+        List<LeaveRequestDto> leaves = staffLeaveService.listAllLeaveRequests("ALL").stream()
+                .filter(l -> "PENDING".equalsIgnoreCase(l.getStatus())
+                        || (l.getStartDate() != null && l.getEndDate() != null
+                        && !l.getEndDate().isBefore(weekStart) && !l.getStartDate().isAfter(weekEnd)))
+                .toList();
         int pendingLeaves = (int) leaves.stream().filter(l -> "PENDING".equalsIgnoreCase(l.getStatus())).count();
 
         List<ShiftSwapEntity> rawSwaps = shiftSwapRepository.findAllByOrderByCreatedAtDesc();
@@ -116,24 +120,38 @@ public class AdminRosterService {
                 : workShiftRepository.findAllById(swapShiftIds).stream()
                         .collect(Collectors.toMap(WorkShiftEntity::getId, s -> s, (a, b) -> a));
 
-        List<AdminRosterDtos.ShiftSwapAdminDto> swaps = rawSwaps.stream().map(s -> {
-            WorkShiftEntity reqShift = swapShiftMap.get(s.getRequesterShiftId());
-            WorkShiftEntity tgtShift = swapShiftMap.get(s.getTargetShiftId());
-            return new AdminRosterDtos.ShiftSwapAdminDto(
-                    s.getId(),
-                    s.getRequesterId(),
-                    userNameMap.getOrDefault(s.getRequesterId(), "Nhân viên"),
-                    reqShift != null ? reqShift.getShiftDate() : null,
-                    reqShift != null ? reqShift.getShiftType() : "—",
-                    s.getTargetUserId(),
-                    userNameMap.getOrDefault(s.getTargetUserId(), "Đồng nghiệp"),
-                    tgtShift != null ? tgtShift.getShiftDate() : null,
-                    tgtShift != null ? tgtShift.getShiftType() : "—",
-                    s.getStatus(),
-                    s.getReason(),
-                    s.getCreatedAt()
-            );
-        }).toList();
+        List<AdminRosterDtos.ShiftSwapAdminDto> swaps = rawSwaps.stream()
+                .filter(s -> {
+                    if ("PENDING_MANAGER".equalsIgnoreCase(s.getStatus())
+                            || "PENDING_PEER".equalsIgnoreCase(s.getStatus())) {
+                        return true;
+                    }
+                    WorkShiftEntity reqS = swapShiftMap.get(s.getRequesterShiftId());
+                    WorkShiftEntity tgtS = swapShiftMap.get(s.getTargetShiftId());
+                    boolean reqInWeek = reqS != null && reqS.getShiftDate() != null
+                            && !reqS.getShiftDate().isBefore(weekStart) && !reqS.getShiftDate().isAfter(weekEnd);
+                    boolean tgtInWeek = tgtS != null && tgtS.getShiftDate() != null
+                            && !tgtS.getShiftDate().isBefore(weekStart) && !tgtS.getShiftDate().isAfter(weekEnd);
+                    return reqInWeek || tgtInWeek;
+                })
+                .map(s -> {
+                    WorkShiftEntity reqShift = swapShiftMap.get(s.getRequesterShiftId());
+                    WorkShiftEntity tgtShift = swapShiftMap.get(s.getTargetShiftId());
+                    return new AdminRosterDtos.ShiftSwapAdminDto(
+                            s.getId(),
+                            s.getRequesterId(),
+                            userNameMap.getOrDefault(s.getRequesterId(), "Nhân viên"),
+                            reqShift != null ? reqShift.getShiftDate() : null,
+                            reqShift != null ? reqShift.getShiftType() : "—",
+                            s.getTargetUserId(),
+                            userNameMap.getOrDefault(s.getTargetUserId(), "Đồng nghiệp"),
+                            tgtShift != null ? tgtShift.getShiftDate() : null,
+                            tgtShift != null ? tgtShift.getShiftType() : "—",
+                            s.getStatus(),
+                            s.getReason(),
+                            s.getCreatedAt()
+                    );
+                }).toList();
 
         int pendingSwaps = (int) swaps.stream()
                 .filter(s -> "PENDING_MANAGER".equalsIgnoreCase(s.status()))
@@ -268,20 +286,52 @@ public class AdminRosterService {
     }
 
     @Transactional
-    public int publishWeeklyRoster(LocalDate weekStartParam, UUID publisherId) {
-        LocalDate baseDate = weekStartParam != null ? weekStartParam : LocalDate.now(RESTAURANT_ZONE);
+    public AdminRosterDtos.PublishRosterResult publishWeeklyRoster(LocalDate weekStartParam, UUID publisherId) {
+        LocalDate today = LocalDate.now(RESTAURANT_ZONE);
+        LocalDate baseDate = weekStartParam != null ? weekStartParam : today;
         LocalDate weekStart = baseDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         LocalDate weekEnd = weekStart.plusDays(6);
 
-        List<WorkShiftEntity> shifts = workShiftRepository
+        List<WorkShiftEntity> allWeekShifts = workShiftRepository
                 .findByShiftDateBetweenOrderByShiftDateAscStartTimeAsc(weekStart, weekEnd);
+
+        // Chỉ ban hành các ca từ hôm nay trở đi, không ghi đè trạng thái các ngày đã qua
+        List<WorkShiftEntity> publishableShifts = allWeekShifts.stream()
+                .filter(ws -> ws.getShiftDate() != null && !ws.getShiftDate().isBefore(today))
+                .toList();
+        int skippedPast = allWeekShifts.size() - publishableShifts.size();
+
         Instant now = Instant.now();
-        for (WorkShiftEntity ws : shifts) {
+        for (WorkShiftEntity ws : publishableShifts) {
             ws.setIsPublished(true);
             ws.setPublishedAt(now);
             ws.setUpdatedAt(now);
         }
-        workShiftRepository.saveAll(shifts);
+        if (!publishableShifts.isEmpty()) {
+            workShiftRepository.saveAll(publishableShifts);
+        }
+
+        // Kiểm tra phủ nhân sự tối thiểu (BOH & FOH) cho các ngày từ hôm nay đến cuối tuần
+        List<String> coverageWarnings = new ArrayList<>();
+        Map<LocalDate, List<WorkShiftEntity>> shiftsByDate = publishableShifts.stream()
+                .filter(ws -> !"ABSENT".equalsIgnoreCase(ws.getStatus()) && !"ON_LEAVE".equalsIgnoreCase(ws.getStatus()))
+                .collect(Collectors.groupingBy(WorkShiftEntity::getShiftDate));
+
+        LocalDate checkStart = weekStart.isBefore(today) ? today : weekStart;
+        for (LocalDate d = checkStart; !d.isAfter(weekEnd); d = d.plusDays(1)) {
+            List<WorkShiftEntity> dayShifts = shiftsByDate.getOrDefault(d, List.of());
+            boolean hasBoh = dayShifts.stream().anyMatch(ws -> "BOH".equals(resolveDepartment(ws.getRoleInShift())));
+            boolean hasFoh = dayShifts.stream().anyMatch(ws -> {
+                String dept = resolveDepartment(ws.getRoleInShift());
+                return "FOH".equals(dept) || "Cashier".equals(dept);
+            });
+            if (!hasBoh) {
+                coverageWarnings.add("Ngày " + d + " chưa có nhân sự Bếp (BOH).");
+            }
+            if (!hasFoh) {
+                coverageWarnings.add("Ngày " + d + " chưa có nhân sự Phục vụ/Thu ngân (FOH).");
+            }
+        }
 
         auditLogRepository.save(AdminAuditLogEntity.builder()
                 .id(UUID.randomUUID())
@@ -289,12 +339,16 @@ public class AdminRosterService {
                 .targetType("WORK_SHIFT_WEEK")
                 .targetId(UUID.nameUUIDFromBytes(("ROSTER:" + weekStart).getBytes(StandardCharsets.UTF_8)))
                 .actorId(publisherId)
-                .reason("Ban hành lịch tuần " + weekStart + " -> " + weekEnd + " (" + shifts.size() + " ca)")
-                .metadata("{\"weekStart\":\"" + weekStart + "\",\"weekEnd\":\"" + weekEnd + "\",\"shifts\":" + shifts.size() + "}")
+                .reason("Ban hành lịch tuần " + weekStart + " -> " + weekEnd + " (" + publishableShifts.size()
+                        + " ca, bỏ qua " + skippedPast + " ca quá khứ)")
+                .metadata("{\"weekStart\":\"" + weekStart + "\",\"weekEnd\":\"" + weekEnd
+                        + "\",\"shifts\":" + publishableShifts.size()
+                        + ",\"skippedPast\":" + skippedPast
+                        + ",\"warnings\":" + coverageWarnings.size() + "}")
                 .createdAt(now)
                 .build());
 
-        return shifts.size();
+        return new AdminRosterDtos.PublishRosterResult(publishableShifts.size(), skippedPast, coverageWarnings);
     }
 
     @Transactional
@@ -332,14 +386,52 @@ public class AdminRosterService {
         }
 
         Instant now = Instant.now();
-        UUID originalReqUser = reqShift.getUserId();
-        reqShift.setUserId(tgtShift.getUserId());
-        reqShift.setStatus("SWAPPED");
-        reqShift.setUpdatedAt(now);
+        if (Objects.equals(reqShift.getShiftDate(), tgtShift.getShiftDate())) {
+            // Đổi ca trong CÙNG ngày: hoán đổi thông tin ca thay vì userId để không vi phạm UNIQUE(user_id, shift_date)
+            String tmpType = reqShift.getShiftType();
+            LocalTime tmpStart = reqShift.getStartTime();
+            LocalTime tmpEnd = reqShift.getEndTime();
+            String tmpRole = reqShift.getRoleInShift();
 
-        tgtShift.setUserId(originalReqUser);
-        tgtShift.setStatus("SWAPPED");
-        tgtShift.setUpdatedAt(now);
+            reqShift.setShiftType(tgtShift.getShiftType());
+            reqShift.setStartTime(tgtShift.getStartTime());
+            reqShift.setEndTime(tgtShift.getEndTime());
+            reqShift.setRoleInShift(tgtShift.getRoleInShift());
+            reqShift.setStatus("SWAPPED");
+            reqShift.setUpdatedAt(now);
+
+            tgtShift.setShiftType(tmpType);
+            tgtShift.setStartTime(tmpStart);
+            tgtShift.setEndTime(tmpEnd);
+            tgtShift.setRoleInShift(tmpRole);
+            tgtShift.setStatus("SWAPPED");
+            tgtShift.setUpdatedAt(now);
+        } else {
+            // Đổi ca KHÁC ngày: kiểm tra không ai đã có ca khác vào ngày đổi sang trước khi hoán đổi userId
+            workShiftRepository.findFirstByUserIdAndShiftDate(swap.getRequesterId(), tgtShift.getShiftDate())
+                    .filter(other -> !Objects.equals(other.getId(), reqShift.getId()))
+                    .ifPresent(other -> {
+                        throw new ResponseStatusException(
+                                HttpStatus.CONFLICT,
+                                "Nhân sự yêu cầu đã có ca làm việc khác vào ngày " + tgtShift.getShiftDate() + ".");
+                    });
+            workShiftRepository.findFirstByUserIdAndShiftDate(swap.getTargetUserId(), reqShift.getShiftDate())
+                    .filter(other -> !Objects.equals(other.getId(), tgtShift.getId()))
+                    .ifPresent(other -> {
+                        throw new ResponseStatusException(
+                                HttpStatus.CONFLICT,
+                                "Đồng nghiệp nhận đổi đã có ca làm việc khác vào ngày " + reqShift.getShiftDate() + ".");
+                    });
+
+            UUID originalReqUser = reqShift.getUserId();
+            reqShift.setUserId(tgtShift.getUserId());
+            reqShift.setStatus("SWAPPED");
+            reqShift.setUpdatedAt(now);
+
+            tgtShift.setUserId(originalReqUser);
+            tgtShift.setStatus("SWAPPED");
+            tgtShift.setUpdatedAt(now);
+        }
 
         workShiftRepository.saveAll(List.of(reqShift, tgtShift));
 

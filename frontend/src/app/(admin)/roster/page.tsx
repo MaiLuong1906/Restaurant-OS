@@ -122,7 +122,12 @@ export default function AdminRosterPage() {
     setBusy(true);
     try {
       const res = await adminHrInventoryService.publishRoster(weekStart);
-      showToast(`Đã ban hành lịch tuần (${res.publishedShifts} ca) tới toàn bộ nhân sự!`);
+      const warnCount = res.coverageWarnings?.length ?? 0;
+      showToast(
+        warnCount > 0
+          ? `Đã ban hành ${res.publishedShifts} ca (từ hôm nay trở đi). Cảnh báo phủ ca: ${res.coverageWarnings?.[0]}`
+          : `Đã ban hành lịch tuần (${res.publishedShifts} ca từ hôm nay trở đi) tới toàn bộ nhân sự!`
+      );
       await loadRoster();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể ban hành lịch tuần.');
@@ -179,7 +184,7 @@ export default function AdminRosterPage() {
         <div>
           <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Lịch Phân Ca Tuần & Phê Duyệt Nhân Sự</h1>
           <p className="text-sm text-ops-muted mt-0.5">
-            Xếp lịch tuần trực tiếp trên DB, duyệt đơn nghỉ phép / đổi ca (UC_MGR_09) & tối ưu phân ca AI (UC_OWN_09)
+            Xếp lịch tuần trực tiếp trên DB, duyệt đơn nghỉ phép / đổi ca (UC_MGR_09) & gợi ý phân ca tuần heuristic (UC_OWN_09)
           </p>
         </div>
 

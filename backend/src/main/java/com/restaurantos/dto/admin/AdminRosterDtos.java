@@ -93,4 +93,10 @@ public final class AdminRosterDtos {
             String strategySummary,
             List<AiRosterSuggestionItem> suggestions
     ) {}
+
+    public record PublishRosterResult(
+            int publishedShifts,
+            int skippedPastShifts,
+            List<String> coverageWarnings
+    ) {}
 }

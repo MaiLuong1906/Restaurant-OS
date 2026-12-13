@@ -22,7 +22,7 @@ function getCurrentMonthKey(): string {
 
 export default function AdminPayrollPage() {
   const [month, setMonth] = React.useState<string>(() => getCurrentMonthKey());
-  const [tipPoolInput, setTipPoolInput] = React.useState<string>('15000000');
+  const [tipPoolInput, setTipPoolInput] = React.useState<string>('0');
   const [payroll, setPayroll] = React.useState<AdminPayrollSummaryDto | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
@@ -166,13 +166,16 @@ export default function AdminPayrollPage() {
       {!payroll?.isLocked && (
         <div className="bg-white border border-ops-border rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="text-xs">
-            <strong className="text-ops-ink">Tổng Quỹ Tip tập trung kỳ {month} (VND):</strong>
-            <p className="text-ops-muted">Tự động phân bổ đều theo tỷ trọng số giờ công thực tế của từng nhân viên.</p>
+            <strong className="text-ops-ink">Tổng Quỹ Tip tập trung kỳ {month} (nhập tay, VND):</strong>
+            <p className="text-ops-muted">
+              Nhập số tiền quỹ Tip đã kiểm đếm trong kỳ; hệ thống phân bổ khớp 100% theo tỷ trọng giờ công thực tế (Largest-Remainder).
+            </p>
           </div>
           <input
             type="number"
             min={0}
             step={100000}
+            placeholder="0"
             value={tipPoolInput}
             onChange={(e) => setTipPoolInput(e.target.value)}
             className="w-full sm:w-52 px-3 py-2 bg-ops-bg border border-ops-border rounded-lg font-mono text-sm font-bold text-right"

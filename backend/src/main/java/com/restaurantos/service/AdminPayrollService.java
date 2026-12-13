@@ -51,6 +51,26 @@ public class AdminPayrollService {
 
     private static final ZoneId RESTAURANT_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
+    /**
+     * Tỷ lệ BHXH phần người lao động đóng (8% vào quỹ hưu trí & tử tuất theo Luật BHXH 41/2024/QH15).
+     */
+    static final double BHXH_EMPLOYEE_RATE = 0.08;
+
+    /**
+     * Trần tiền lương tháng đóng BHXH bắt buộc: 20 × mức lương cơ sở (2.340.000 VND theo NĐ 73/2024/NĐ-CP).
+     */
+    static final long BHXH_STATUTORY_SALARY_CAP_VND = 46_800_000L;
+
+    // Đơn giá giờ & phụ cấp mặc định theo vai trò (fallback khi chưa có bảng cấu hình lương riêng theo hợp đồng)
+    private static final long DEFAULT_HOURLY_RATE_MANAGER_VND = 85_000L;
+    private static final long DEFAULT_HOURLY_RATE_CHEF_VND = 65_000L;
+    private static final long DEFAULT_HOURLY_RATE_CASHIER_VND = 45_000L;
+    private static final long DEFAULT_HOURLY_RATE_STAFF_VND = 38_000L;
+
+    private static final long DEFAULT_ALLOWANCE_MANAGER_VND = 2_000_000L;
+    private static final long DEFAULT_ALLOWANCE_CHEF_VND = 1_200_000L;
+    private static final long DEFAULT_ALLOWANCE_STAFF_VND = 600_000L;
+
     private final PayslipRepository payslipRepository;
     private final TipRecordRepository tipRecordRepository;
     private final WorkShiftRepository workShiftRepository;
@@ -153,7 +173,7 @@ public class AdminPayrollService {
             long baseSalary = hourlyRate * hours;
             long allowance = hours > 0 ? defaultAllowance(roleCode) : 0L;
             long tipShare = tipShareByUser.getOrDefault(staff.getId(), 0L);
-            long bhxh = Math.round(baseSalary * 0.08);
+            long bhxh = calculateBhxhVnd(baseSalary);
             long netSalary = Math.max(0L, baseSalary + allowance + tipShare - bhxh);
 
             PayslipEntity entity = existingByStaff.getOrDefault(staff.getId(), new PayslipEntity());
@@ -204,6 +224,13 @@ public class AdminPayrollService {
                 tipRecordRepository.saveAll(tipsToSave);
             }
         } catch (DataIntegrityViolationException ex) {
+            if (idempotencyKey != null) {
+                List<PayslipEntity> replayed = payslipRepository.findByMonthOrderByStaffNameAsc(month);
+                if (!replayed.isEmpty()
+                        && replayed.stream().anyMatch(p -> idempotencyKey.equals(p.getGenerateIdempotencyKey()))) {
+                    return getPayrollByMonth(month);
+                }
+            }
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "Xung đột đồng thời khi tính bảng lương tháng " + month + ". Vui lòng tải lại trang.");
@@ -419,20 +446,26 @@ public class AdminPayrollService {
         return null;
     }
 
+    static long calculateBhxhVnd(long baseSalaryVnd) {
+        if (baseSalaryVnd <= 0L) return 0L;
+        long cappedBase = Math.min(baseSalaryVnd, BHXH_STATUTORY_SALARY_CAP_VND);
+        return Math.round(cappedBase * BHXH_EMPLOYEE_RATE);
+    }
+
     private long defaultHourlyRate(String roleCode) {
         return switch (roleCode != null ? roleCode.toUpperCase(Locale.ROOT) : "") {
-            case "MANAGER" -> 85_000L;
-            case "CHEF" -> 65_000L;
-            case "CASHIER" -> 45_000L;
-            default -> 38_000L;
+            case "MANAGER" -> DEFAULT_HOURLY_RATE_MANAGER_VND;
+            case "CHEF" -> DEFAULT_HOURLY_RATE_CHEF_VND;
+            case "CASHIER" -> DEFAULT_HOURLY_RATE_CASHIER_VND;
+            default -> DEFAULT_HOURLY_RATE_STAFF_VND;
         };
     }
 
     private long defaultAllowance(String roleCode) {
         return switch (roleCode != null ? roleCode.toUpperCase(Locale.ROOT) : "") {
-            case "MANAGER" -> 2_000_000L;
-            case "CHEF" -> 1_200_000L;
-            default -> 600_000L;
+            case "MANAGER" -> DEFAULT_ALLOWANCE_MANAGER_VND;
+            case "CHEF" -> DEFAULT_ALLOWANCE_CHEF_VND;
+            default -> DEFAULT_ALLOWANCE_STAFF_VND;
         };
     }
 
