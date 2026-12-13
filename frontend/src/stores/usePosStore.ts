@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import {
-  AttendanceMethod,
   CashDrawerLog,
   CashPayoutEntry,
   CashierAttendanceEntry,
@@ -272,11 +271,6 @@ function createInitialShift(now: Date = new Date()): ShiftSettlementRecord {
   };
 }
 
-function parseMinutesOfDay(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number);
-  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
-}
-
 function createInitialAttendance(
   shift: ShiftSettlementRecord,
   now: Date = new Date()
@@ -525,11 +519,6 @@ interface PosStoreState {
   recordInternalPayout: (amount: number, note: string) => CashPayoutEntry | null;
   settleShiftAndBalance: (actualCountedCash: number, discrepancyReason: string) => void;
   reopenShiftDemo: () => void;
-
-  // UC6: Cashier Timekeeping (Chấm công vào ca / nghỉ ca / tan ca)
-  clockInAttendance: (method: AttendanceMethod, pinCode?: string, note?: string) => boolean;
-  toggleBreakAttendance: () => void;
-  clockOutAttendance: (note?: string) => void;
 }
 
 const initialShiftSeed = createInitialShift(SSR_FALLBACK_DATE);
@@ -2462,153 +2451,6 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
       },
       lastActionToast: 'Đã mở lại ca thu ngân (Chế độ Demo).',
     });
-  },
-
-  // UC6: Cashier Timekeeping (Chấm công Thu ngân)
-  clockInAttendance: (method, pinCode, note) => {
-    if (method === 'PIN' && (!pinCode || pinCode.trim().length < 4)) {
-      set({
-        lastActionToast: 'Vui lòng nhập đủ mã PIN gồm ít nhất 4 chữ số để chấm công vào ca.',
-      });
-      return false;
-    }
-
-    const now = new Date();
-    const idempotencyKey = generateIdempotencyKey();
-    const checkInTime = formatTimeHHMM(now);
-    const { shift, attendanceLogs } = get();
-    const lateDiff = Math.max(
-      0,
-      parseMinutesOfDay(checkInTime) - parseMinutesOfDay(shift.startTime)
-    );
-    const isLate = lateDiff > 5 && lateDiff < 240;
-    const lateMinutes = isLate ? lateDiff : 0;
-
-    const entry: CashierAttendanceEntry = {
-      id: `att_${Date.now()}`,
-      staffId: 'cashier_minh_anh',
-      staffName: shift.cashierName,
-      shiftId: shift.shiftId,
-      shiftName: shift.shiftName,
-      date: formatShortDateVN(now),
-      checkInTime,
-      method,
-      isLate,
-      lateMinutes,
-      status: 'WORKING',
-      breakMinutes: 0,
-      note: note?.trim() || undefined,
-      idempotencyKey,
-    };
-
-    const filteredLogs = attendanceLogs.filter((l) => l.id !== entry.id);
-
-    set({
-      currentAttendance: entry,
-      attendanceLogs: [entry, ...filteredLogs],
-      shift: {
-        ...shift,
-        checkedInAt: checkInTime,
-      },
-      lastActionToast: `Chấm công vào ca thành công lúc ${checkInTime} (${
-        method === 'FACE_SCAN' ? 'Quét khuôn mặt' : 'Mã PIN'
-      }).`,
-    });
-
-    fetchApi('/pos/attendance/clock-in', {
-      method: 'POST',
-      headers: { 'X-Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({
-        staffId: entry.staffId,
-        shiftId: entry.shiftId,
-        method,
-        checkInTime,
-        note: entry.note,
-        idempotencyKey,
-      }),
-    }).catch(() => {});
-
-    return true;
-  },
-
-  toggleBreakAttendance: () => {
-    const now = new Date();
-    const { currentAttendance, attendanceLogs } = get();
-    if (
-      currentAttendance.status === 'NOT_CHECKED_IN' ||
-      currentAttendance.status === 'CHECKED_OUT'
-    ) {
-      return;
-    }
-
-    const nowHHMM = formatTimeHHMM(now);
-    const isResuming = currentAttendance.status === 'ON_BREAK';
-    let addedBreakMin = 0;
-
-    if (isResuming && currentAttendance.breakStartedAt) {
-      const diff =
-        parseMinutesOfDay(nowHHMM) - parseMinutesOfDay(currentAttendance.breakStartedAt);
-      addedBreakMin = Math.max(1, diff);
-    }
-
-    const updated: CashierAttendanceEntry = {
-      ...currentAttendance,
-      status: isResuming ? 'WORKING' : 'ON_BREAK',
-      breakStartedAt: isResuming ? undefined : nowHHMM,
-      breakMinutes: currentAttendance.breakMinutes + addedBreakMin,
-    };
-
-    set({
-      currentAttendance: updated,
-      attendanceLogs: attendanceLogs.map((l) => (l.id === updated.id ? updated : l)),
-      lastActionToast: isResuming
-        ? `Đã chấm công quay lại làm việc lúc ${nowHHMM}.`
-        : `Đã bắt đầu nghỉ giữa ca lúc ${nowHHMM}.`,
-    });
-  },
-
-  clockOutAttendance: (note) => {
-    const now = new Date();
-    const idempotencyKey = generateIdempotencyKey();
-    const checkOutTime = formatTimeHHMM(now);
-    const { currentAttendance, attendanceLogs } = get();
-
-    let extraBreak = 0;
-    if (currentAttendance.status === 'ON_BREAK' && currentAttendance.breakStartedAt) {
-      extraBreak = Math.max(
-        1,
-        parseMinutesOfDay(checkOutTime) - parseMinutesOfDay(currentAttendance.breakStartedAt)
-      );
-    }
-
-    const updated: CashierAttendanceEntry = {
-      ...currentAttendance,
-      checkOutTime,
-      status: 'CHECKED_OUT',
-      breakStartedAt: undefined,
-      breakMinutes: currentAttendance.breakMinutes + extraBreak,
-      note: note?.trim() ? note.trim() : currentAttendance.note,
-      idempotencyKey,
-    };
-
-    set({
-      currentAttendance: updated,
-      attendanceLogs: attendanceLogs.map((l) => (l.id === updated.id ? updated : l)),
-      lastActionToast: `Đã chấm công tan ca (Check-out) lúc ${checkOutTime}.`,
-    });
-
-    fetchApi('/pos/attendance/clock-out', {
-      method: 'POST',
-      headers: { 'X-Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({
-        attendanceId: updated.id,
-        shiftId: updated.shiftId,
-        checkOutTime,
-        breakMinutes: updated.breakMinutes,
-        note: updated.note,
-        idempotencyKey,
-      }),
-    }).catch(() => {});
   },
 }));
 
