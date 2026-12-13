@@ -64,6 +64,9 @@ public class PosShiftService {
     private static final Set<Integer> ALLOWED_VND_DENOMINATIONS = Set.of(
             500_000, 200_000, 100_000, 50_000, 20_000, 10_000, 5_000, 2_000, 1_000
     );
+    private static final Set<String> ALLOWED_DRAWER_EVENT_TYPES = Set.of(
+            "NO_SALE_OPEN", "MAKE_CHANGE", "CASH_DROP", "MANUAL_CHECK", "OPEN_DRAWER"
+    );
     private static final TypeReference<Map<String, Integer>> DENOMINATION_MAP_TYPE = new TypeReference<>() {};
 
     private final CashShiftRepository cashShiftRepository;
@@ -513,6 +516,16 @@ public class PosShiftService {
         if (request == null || normalizeBlankToNull(request.reason()) == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Bắt buộc nhập lý do mở két tiền thủ công.");
         }
+        String eventType = normalizeBlankToNull(request.eventType()) != null
+                ? request.eventType().trim().toUpperCase(Locale.ROOT)
+                : "NO_SALE_OPEN";
+        if (!ALLOWED_DRAWER_EVENT_TYPES.contains(eventType)) {
+            throw BusinessException.badRequest(
+                    "INVALID_DRAWER_EVENT_TYPE",
+                    "Loại sự kiện mở két không hợp lệ: " + eventType
+                            + ". Các giá trị hợp lệ: " + String.join(", ", ALLOWED_DRAWER_EVENT_TYPES));
+        }
+
         UserEntity caller = resolveAuthenticatedUser(authenticatedUserId);
         String idempotencyKey = resolveIdempotencyKey(headerIdempotencyKey, request.idempotencyKey());
         if (idempotencyKey != null) {
@@ -525,9 +538,14 @@ public class PosShiftService {
         }
 
         CashShiftEntity shift = resolveAndLockOpenShiftForAction(request.shiftId(), caller);
-        String eventType = normalizeBlankToNull(request.eventType()) != null
-                ? request.eventType().trim().toUpperCase(Locale.ROOT)
-                : "NO_SALE_OPEN";
+
+        // Post-lock idempotency replay check chống race condition khi 2 request trùng key đến đồng thời
+        if (idempotencyKey != null) {
+            Optional<CashDrawerEventEntity> postLockReplay = drawerEventRepository.findByIdempotencyKey(idempotencyKey);
+            if (postLockReplay.isPresent()) {
+                return toShiftResponse(shift, caller.getId());
+            }
+        }
         String reason = request.reason().trim();
 
         UUID approverId = null;
@@ -626,10 +644,12 @@ public class PosShiftService {
         String reason = normalizeBlankToNull(request.discrepancyReason());
 
         if (discrepancy != 0L && reason == null) {
-            throw BusinessException.conflict(
-                    "DISCREPANCY_REASON_REQUIRED",
-                    "Số tiền mặt thực tế đang lệch " + discrepancy
-                            + " VND so với sổ cái — bắt buộc nhập lý do giải trình để gửi Quản lý duyệt.");
+            boolean canViewExpected = resolveUserRole(caller).hasPermission(Permission.POS_CASH_SHIFT_APPROVE);
+            String message = canViewExpected
+                    ? "Số tiền mặt thực tế đang lệch " + discrepancy
+                            + " VND so với sổ cái — bắt buộc nhập lý do giải trình để gửi Quản lý duyệt."
+                    : "Số tiền mặt thực tế không khớp với sổ cái — bắt buộc nhập lý do giải trình để gửi Quản lý duyệt.";
+            throw BusinessException.conflict("DISCREPANCY_REASON_REQUIRED", message);
         }
 
         String nextStatus = discrepancy != 0L ? "PENDING_APPROVAL" : "CLOSED";

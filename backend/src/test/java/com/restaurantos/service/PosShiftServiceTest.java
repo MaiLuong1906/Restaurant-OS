@@ -43,7 +43,6 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -236,8 +235,13 @@ class PosShiftServiceTest {
 
         assertThatThrownBy(() -> posShiftService.settleShift(req, "idem-settle-1", cashierId))
                 .isInstanceOf(BusinessException.class)
-                .extracting("errorCode")
-                .isEqualTo("DISCREPANCY_REASON_REQUIRED");
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getErrorCode()).isEqualTo("DISCREPANCY_REASON_REQUIRED");
+                    // Blind Count: tuyệt đối không rò rỉ con số chênh lệch trong message lỗi cho thu ngân
+                    assertThat(be.getMessage()).doesNotContain("50000");
+                    assertThat(be.getMessage()).doesNotContain("-50000");
+                });
     }
 
     @Test
@@ -300,6 +304,51 @@ class PosShiftServiceTest {
 
         verify(drawerEventRepository).save(any(CashDrawerEventEntity.class));
         verify(auditLogRepository).save(any());
+    }
+
+    @Test
+    void recordDrawerEvent_shouldRejectInvalidEventTypeAndSupportIdempotentReplay() {
+        UUID shiftId = UUID.randomUUID();
+        PosShiftDtos.RecordDrawerEventRequest invalidReq = new PosShiftDtos.RecordDrawerEventRequest(
+                shiftId, "INVALID_VERY_LONG_EVENT_TYPE_OVER_40_CHARS_12345", "Test", null, "idem-drw-bad"
+        );
+        assertThatThrownBy(() -> posShiftService.recordDrawerEvent(invalidReq, "idem-drw-bad", cashierId))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo("INVALID_DRAWER_EVENT_TYPE");
+
+        CashShiftEntity shift = CashShiftEntity.builder()
+                .id(shiftId)
+                .cashierId(cashierId)
+                .startTime(Instant.now().minusSeconds(600))
+                .openingCash(1_000_000L)
+                .status("OPEN")
+                .build();
+        CashDrawerEventEntity existing = CashDrawerEventEntity.builder()
+                .id(UUID.randomUUID())
+                .shiftId(shiftId)
+                .eventType("NO_SALE_OPEN")
+                .reason("Đổi tiền lẻ")
+                .actorId(cashierId)
+                .idempotencyKey("idem-drw-replay")
+                .build();
+
+        when(userRepository.findById(cashierId)).thenReturn(Optional.of(cashierUser));
+        when(drawerEventRepository.findByIdempotencyKey("idem-drw-replay"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(existing));
+        when(cashShiftRepository.findByIdForUpdate(shiftId)).thenReturn(Optional.of(shift));
+        when(payoutRepository.findByShiftIdOrderByCreatedAtDesc(shiftId)).thenReturn(List.of());
+        when(drawerEventRepository.findByShiftIdOrderByCreatedAtDesc(shiftId)).thenReturn(List.of(existing));
+        when(userRepository.findAllById(any())).thenReturn(List.of(cashierUser));
+        when(paymentRepository.findByCreatedAtBetween(any(), any())).thenReturn(List.of());
+        when(billRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(any(), any())).thenReturn(List.of());
+
+        PosShiftDtos.RecordDrawerEventRequest replayReq = new PosShiftDtos.RecordDrawerEventRequest(
+                shiftId, "NO_SALE_OPEN", "Đổi tiền lẻ", null, "idem-drw-replay"
+        );
+        PosShiftDtos.CashShiftResponse res = posShiftService.recordDrawerEvent(replayReq, "idem-drw-replay", cashierId);
+        assertThat(res.drawerEvents()).hasSize(1);
     }
 
     @Test
