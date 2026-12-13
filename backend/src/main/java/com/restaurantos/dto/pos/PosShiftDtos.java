@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotNull;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -19,9 +20,14 @@ public final class PosShiftDtos {
     public record OpenShiftRequest(
             @Min(value = 0, message = "Số dư tiền mặt đầu ca không được âm")
             Long openingCash,
+            Map<String, Integer> openingDenominations,
             String notes,
             String idempotencyKey
-    ) {}
+    ) {
+        public OpenShiftRequest(Long openingCash, String notes, String idempotencyKey) {
+            this(openingCash, null, notes, idempotencyKey);
+        }
+    }
 
     public record RecordPayoutRequest(
             UUID shiftId,
@@ -32,8 +38,13 @@ public final class PosShiftDtos {
             String note,
             String spenderName,
             String receiptImageUrl,
+            String managerApprovalToken,
             String idempotencyKey
-    ) {}
+    ) {
+        public RecordPayoutRequest(UUID shiftId, Long amount, String note, String spenderName, String receiptImageUrl, String idempotencyKey) {
+            this(shiftId, amount, note, spenderName, receiptImageUrl, null, idempotencyKey);
+        }
+    }
 
     public record ReconcilePayoutRequest(
             @NotNull(message = "Số tiền thực chi không được để trống")
@@ -48,12 +59,46 @@ public final class PosShiftDtos {
             @NotNull(message = "Số tiền mặt kiểm đếm thực tế không được để trống")
             @Min(value = 0, message = "Số tiền mặt kiểm đếm thực tế không được âm")
             Long actualCountedCash,
+            Map<String, Integer> closingDenominations,
             String discrepancyReason,
             String idempotencyKey
-    ) {}
+    ) {
+        public SettleShiftRequest(UUID shiftId, Long actualCountedCash, String discrepancyReason, String idempotencyKey) {
+            this(shiftId, actualCountedCash, null, discrepancyReason, idempotencyKey);
+        }
+    }
 
     public record ApproveShiftRequest(
             String approvalNote
+    ) {}
+
+    public record RecordDrawerEventRequest(
+            UUID shiftId,
+            String eventType,
+            @NotBlank(message = "Bắt buộc nhập lý do mở két tiền thủ công")
+            String reason,
+            String managerApprovalToken,
+            String idempotencyKey
+    ) {}
+
+    public record CashDrawerEventResponse(
+            UUID id,
+            UUID shiftId,
+            String eventType,
+            String reason,
+            String actorName,
+            String approverName,
+            String idempotencyKey,
+            Instant createdAt
+    ) {}
+
+    public record PreCloseCheckResponse(
+            UUID shiftId,
+            int openTablesCount,
+            int pendingPayoutsCount,
+            int unapprovedPayoutsCount,
+            boolean canCloseCleanly,
+            List<String> warnings
     ) {}
 
     public record CashPayoutResponse(
@@ -91,9 +136,13 @@ public final class PosShiftDtos {
             Long discrepancy,
             String discrepancyReason,
             String status, // OPEN, PENDING_APPROVAL, CLOSED
+            boolean blindMode,
             UUID verifiedBy,
             String verifiedByName,
             String notes,
-            List<CashPayoutResponse> payoutLogs
+            Map<String, Integer> openingDenominations,
+            Map<String, Integer> closingDenominations,
+            List<CashPayoutResponse> payoutLogs,
+            List<CashDrawerEventResponse> drawerEvents
     ) {}
 }

@@ -17,6 +17,7 @@ import com.restaurantos.entity.TableEntity;
 import com.restaurantos.entity.TableReservationEntity;
 import com.restaurantos.exception.BusinessException;
 import com.restaurantos.repository.BillRepository;
+import com.restaurantos.repository.CashShiftRepository;
 import com.restaurantos.repository.OrderItemRepository;
 import com.restaurantos.repository.OrderRepository;
 import com.restaurantos.repository.PaymentRepository;
@@ -76,6 +77,7 @@ public class BillingService {
     private final VietQrProperties vietQrProperties;
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
     private final ObjectProvider<TableSessionService> tableSessionServiceProvider;
+    private final ObjectProvider<CashShiftRepository> cashShiftRepositoryProvider;
 
     /**
      * GET /api/v1/pos/orders/{orderId}/vietqr?discountAmount=...
@@ -298,6 +300,18 @@ public class BillingService {
         var existingPaymentOpt = paymentRepository.findByIdempotencyKey(normalizedKey);
         if (existingPaymentOpt.isPresent()) {
             return buildReplaySettleResponse(orderId, existingPaymentOpt.get());
+        }
+
+        // Shift Guard: Chặn cứng thanh toán TIỀN MẶT nếu chưa có ca thu ngân nào đang OPEN
+        if ("CASH".equals(paymentMethod) && cashShiftRepositoryProvider != null) {
+            CashShiftRepository cashShiftRepo = cashShiftRepositoryProvider.getIfAvailable();
+            if (cashShiftRepo != null
+                    && cashShiftRepo.findFirstByStatusOrderByStartTimeDesc("OPEN").isEmpty()) {
+                throw BusinessException.conflict(
+                        "SHIFT_NOT_OPEN",
+                        "Chưa có ca thu ngân nào đang mở. Vui lòng mở ca & niêm phong quỹ đầu ca trước khi thu tiền mặt."
+                );
+            }
         }
 
         // 2. Khóa bi quan Order & Table để chống chốt bill trùng đồng thời
@@ -553,6 +567,13 @@ public class BillingService {
         posPaidPayload.put("tableStatus", table.getStatus());
         posPaidPayload.put("timestamp", now);
         publishRealtimeEventAfterCommit(TableService.POS_TABLES_TOPIC, posPaidPayload);
+        publishRealtimeEventAfterCommit(PosShiftService.MANAGER_SHIFTS_TOPIC, Map.of(
+                "eventType", "BILL_SETTLED",
+                "billId", bill.getId(),
+                "paymentMethod", paymentMethod,
+                "finalAmount", finalAmount,
+                "timestamp", now
+        ));
 
         String settleMessage = depositRefund > 0
                 ? "Đã xác nhận thanh toán. Hoàn lại tiền cọc thừa cho khách: " + depositRefund + " VND."

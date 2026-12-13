@@ -155,7 +155,8 @@ class CustomerCheckoutAndReviewTest {
                 jwtTokenProvider,
                 vietQrProperties,
                 messagingTemplateProvider,
-                tableSessionServiceProvider
+                tableSessionServiceProvider,
+                null
         );
 
         reviewService = new ReviewService(
