@@ -663,10 +663,9 @@ export function ShiftSettlementView({
                   <button
                     type="button"
                     onClick={() => {
-                      setPayoutOpen((v) => {
-                        if (!v) setPayoutIdempotencyKey(generateIdempotencyKey());
-                        return !v;
-                      });
+                      const nextOpen = !payoutOpen;
+                      if (nextOpen) setPayoutIdempotencyKey(generateIdempotencyKey());
+                      setPayoutOpen(nextOpen);
                       setPayoutError(null);
                     }}
                     className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-primary-200 bg-primary-50 px-3 text-xs font-bold text-primary-700 hover:bg-primary-100"
