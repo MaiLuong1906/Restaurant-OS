@@ -1,12 +1,14 @@
 package com.restaurantos.service;
 
 import com.restaurantos.dto.admin.AdminFinanceBcgDtos;
+import com.restaurantos.entity.AdminAuditLogEntity;
 import com.restaurantos.entity.BillEntity;
 import com.restaurantos.entity.DishEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
 import com.restaurantos.entity.OperatingExpenseEntity;
 import com.restaurantos.entity.OrderItemEntity;
+import com.restaurantos.repository.AdminAuditLogRepository;
 import com.restaurantos.repository.BillRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
@@ -54,6 +56,13 @@ public class AdminFinanceBcgService {
     private static final Set<String> VALID_PERIODS = Set.of("month", "quarter", "year");
     private static final Set<String> VALID_EXPENSE_CATEGORIES = Set.of("RENT", "UTILITIES", "MARKETING", "OTHER");
 
+    // Ngưỡng định mức P&L chuẩn ngành F&B full-service (% trên doanh thu thuần)
+    private static final double TARGET_FOOD_COST_PCT = 32.0;
+    private static final double TARGET_LABOR_COST_PCT = 26.0;
+    private static final double TARGET_RENT_COST_PCT = 10.0;
+    private static final double TARGET_UTILITIES_COST_PCT = 4.5;
+    private static final double TARGET_MARKETING_OTHER_PCT = 5.0;
+
     private final BillRepository billRepository;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
@@ -63,6 +72,7 @@ public class AdminFinanceBcgService {
     private final KitchenWastageRepository kitchenWastageRepository;
     private final PayslipRepository payslipRepository;
     private final OperatingExpenseRepository expenseRepository;
+    private final AdminAuditLogRepository auditLogRepository;
 
     private record BomCostIndex(
             Map<String, Long> byDishAndPortion, // "dishId|portionId"
@@ -211,23 +221,23 @@ public class AdminFinanceBcgService {
                         "NET_REVENUE", "1. Doanh thu thuần F&B (Net Revenue)", netRevenue, 100.0, 100.0, "BENCHMARK",
                         paidBills.size() + " hóa đơn đã thu · Giảm giá: " + discountTotal + " VND"),
                 new AdminFinanceBcgDtos.PnlWaterfallLine(
-                        "FOOD_COST", "2. Giá vốn nguyên liệu BOM & Hao hụt bếp (COGS)", totalFoodCost, foodCostPct, 32.0,
-                        foodCostPct <= 32.0 ? "TỐT (DƯỚI TARGET)" : "VƯỢT ĐỊNH MỨC",
+                        "FOOD_COST", "2. Giá vốn nguyên liệu BOM & Hao hụt bếp (COGS)", totalFoodCost, foodCostPct, TARGET_FOOD_COST_PCT,
+                        foodCostPct <= TARGET_FOOD_COST_PCT ? "TỐT (DƯỚI TARGET)" : "VƯỢT ĐỊNH MỨC",
                         "BOM tiêu hao: " + cogsBom + " VND · Hao hụt bếp: " + kitchenWastageLoss + " VND"),
                 new AdminFinanceBcgDtos.PnlWaterfallLine(
-                        "LABOR", "3. Chi phí nhân công & Quỹ Tip (Labor - FINAL)", laborCost, laborPct, 26.0,
-                        laborPct <= 26.0 ? "TỐT (DƯỚI TARGET)" : "CAO HƠN TARGET",
+                        "LABOR", "3. Chi phí nhân công & Quỹ Tip (Labor - FINAL)", laborCost, laborPct, TARGET_LABOR_COST_PCT,
+                        laborPct <= TARGET_LABOR_COST_PCT ? "TỐT (DƯỚI TARGET)" : "CAO HƠN TARGET",
                         "Tổng hợp từ bảng lương đã chốt FINAL kỳ " + periodLabel),
                 new AdminFinanceBcgDtos.PnlWaterfallLine(
-                        "RENT", "4. Chi phí thuê mặt bằng", rentCost, pct(rentCost, netRevenue), 10.0,
-                        pct(rentCost, netRevenue) <= 10.0 ? "CHUẨN ĐỊNH MỨC" : "CẦN LƯU Ý", "Chi phí cố định mặt bằng"),
+                        "RENT", "4. Chi phí thuê mặt bằng", rentCost, pct(rentCost, netRevenue), TARGET_RENT_COST_PCT,
+                        pct(rentCost, netRevenue) <= TARGET_RENT_COST_PCT ? "CHUẨN ĐỊNH MỨC" : "CẦN LƯU Ý", "Chi phí cố định mặt bằng"),
                 new AdminFinanceBcgDtos.PnlWaterfallLine(
-                        "UTILITIES", "5. Điện, nước, gas bếp", utilitiesCost, pct(utilitiesCost, netRevenue), 4.5,
-                        pct(utilitiesCost, netRevenue) <= 4.5 ? "TIẾT KIỆM" : "VƯỢT TARGET", "Chi phí tiện ích vận hành"),
+                        "UTILITIES", "5. Điện, nước, gas bếp", utilitiesCost, pct(utilitiesCost, netRevenue), TARGET_UTILITIES_COST_PCT,
+                        pct(utilitiesCost, netRevenue) <= TARGET_UTILITIES_COST_PCT ? "TIẾT KIỆM" : "VƯỢT TARGET", "Chi phí tiện ích vận hành"),
                 new AdminFinanceBcgDtos.PnlWaterfallLine(
                         "MARKETING_OTHER", "6. Marketing & vận hành phụ trợ", marketingCost + otherCost,
-                        pct(marketingCost + otherCost, netRevenue), 5.0,
-                        pct(marketingCost + otherCost, netRevenue) <= 5.0 ? "TỐT" : "VƯỢT TARGET",
+                        pct(marketingCost + otherCost, netRevenue), TARGET_MARKETING_OTHER_PCT,
+                        pct(marketingCost + otherCost, netRevenue) <= TARGET_MARKETING_OTHER_PCT ? "TỐT" : "VƯỢT TARGET",
                         "Marketing: " + marketingCost + " VND · Khác: " + otherCost + " VND")
         );
 
@@ -340,8 +350,10 @@ public class AdminFinanceBcgService {
             return new AdminFinanceBcgDtos.BcgMatrixResponse(days, 0.0, 0.0, 0, 0, 0, 0, List.of());
         }
 
+        // Tính ngưỡng phổ biến trung bình CHỈ trên các món có phát sinh lượt bán (> 0) để tránh món 0 suất kéo tụt ngưỡng
         double avgPopularity = allDishes.stream()
                 .mapToInt(d -> soldUnitsByDish.getOrDefault(d.getId(), 0))
+                .filter(sold -> sold > 0)
                 .average()
                 .orElse(0.0);
 
@@ -351,7 +363,7 @@ public class AdminFinanceBcgService {
             long bomCost = resolvedBom != null ? resolvedBom : Math.round(price * FALLBACK_FOOD_COST_RATIO);
             return price > 0 ? ((double) (price - bomCost) * 100.0) / price : 0.0;
         }).toList();
-        double avgMargin = margins.stream().mapToDouble(Double::doubleValue).average().orElse(55.0);
+        double avgMargin = margins.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
 
         List<AdminFinanceBcgDtos.BcgDishAnalyticsDto> analytics = allDishes.stream().map(d -> {
             long price = safeLong(d.getPrice());
@@ -412,11 +424,30 @@ public class AdminFinanceBcgService {
 
     @Transactional
     public DishEntity applySuggestedPrice(UUID dishId, Long newPriceVnd) {
+        return applySuggestedPrice(dishId, newPriceVnd, null);
+    }
+
+    @Transactional
+    public DishEntity applySuggestedPrice(UUID dishId, Long newPriceVnd, UUID actorId) {
         DishEntity dish = dishRepository.findById(dishId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy món ăn."));
+        long oldPrice = safeLong(dish.getPrice());
+        Instant now = Instant.now();
         dish.setPrice(newPriceVnd);
-        dish.setUpdatedAt(Instant.now());
-        return dishRepository.save(dish);
+        dish.setUpdatedAt(now);
+        DishEntity saved = dishRepository.save(dish);
+
+        auditLogRepository.save(AdminAuditLogEntity.builder()
+                .id(UUID.randomUUID())
+                .actionType("DISH_PRICE_UPDATED")
+                .targetType("DISH")
+                .targetId(saved.getId())
+                .actorId(actorId)
+                .reason("Áp dụng giá đề xuất BCG cho món " + saved.getName() + ": " + oldPrice + " -> " + newPriceVnd + " VND")
+                .metadata("{\"oldPriceVnd\":" + oldPrice + ",\"newPriceVnd\":" + newPriceVnd + "}")
+                .createdAt(now)
+                .build());
+        return saved;
     }
 
     /**

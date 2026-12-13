@@ -96,9 +96,11 @@ public class AdminFinanceBcgController {
     @Operation(summary = "Áp dụng nhanh mức giá tối ưu đề xuất từ Ma trận BCG cho món ăn")
     public ResponseEntity<ApiResponse<Map<String, Object>>> applySuggestedPrice(
             @PathVariable UUID dishId,
-            @Valid @RequestBody AdminFinanceBcgDtos.ApplySuggestedPriceRequest request
+            @Valid @RequestBody AdminFinanceBcgDtos.ApplySuggestedPriceRequest request,
+            @AuthenticationPrincipal UserEntity currentUser
     ) {
-        DishEntity updated = financeBcgService.applySuggestedPrice(dishId, request.newPriceVnd());
+        DishEntity updated = financeBcgService.applySuggestedPrice(
+                dishId, request.newPriceVnd(), currentUser != null ? currentUser.getId() : null);
         return ResponseEntity.ok(ApiResponse.success(
                 Map.of("dishId", updated.getId(), "dishName", updated.getName(), "newPriceVnd", updated.getPrice()),
                 "Đã cập nhật giá bán tối ưu cho món " + updated.getName()));

@@ -13,4 +13,6 @@ public interface PromotionRedemptionRepository extends JpaRepository<PromotionRe
     Optional<PromotionRedemptionEntity> findByIdempotencyKey(String idempotencyKey);
 
     Optional<PromotionRedemptionEntity> findByPromotionIdAndOrderId(UUID promotionId, UUID orderId);
+
+    boolean existsByPromotionId(UUID promotionId);
 }

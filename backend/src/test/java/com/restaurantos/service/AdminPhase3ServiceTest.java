@@ -3,6 +3,7 @@ package com.restaurantos.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restaurantos.dto.admin.AdminFinanceBcgDtos;
 import com.restaurantos.dto.admin.AdminPromotionDtos;
+import com.restaurantos.entity.AdminAuditLogEntity;
 import com.restaurantos.entity.BillEntity;
 import com.restaurantos.entity.DishEntity;
 import com.restaurantos.entity.DishRecipeEntity;
@@ -11,6 +12,7 @@ import com.restaurantos.entity.OrderItemEntity;
 import com.restaurantos.entity.PayslipEntity;
 import com.restaurantos.entity.PromotionEntity;
 import com.restaurantos.entity.PromotionRedemptionEntity;
+import com.restaurantos.repository.AdminAuditLogRepository;
 import com.restaurantos.repository.BillRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
@@ -24,6 +26,7 @@ import com.restaurantos.repository.PromotionRedemptionRepository;
 import com.restaurantos.repository.PromotionRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
@@ -41,6 +44,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -48,6 +53,7 @@ class AdminPhase3ServiceTest {
 
     @Mock private PromotionRepository promotionRepository;
     @Mock private PromotionRedemptionRepository redemptionRepository;
+    @Mock private AdminAuditLogRepository auditLogRepository;
     @Mock private BillRepository billRepository;
     @Mock private OrderRepository orderRepository;
     @Mock private OrderItemRepository orderItemRepository;
@@ -62,11 +68,11 @@ class AdminPhase3ServiceTest {
         return new AdminFinanceBcgService(
                 billRepository, orderRepository, orderItemRepository, dishRepository,
                 dishRecipeRepository, inventoryItemRepository, kitchenWastageRepository,
-                payslipRepository, expenseRepository);
+                payslipRepository, expenseRepository, auditLogRepository);
     }
 
     private AdminPromotionService newPromoService() {
-        return new AdminPromotionService(promotionRepository, redemptionRepository, new ObjectMapper());
+        return new AdminPromotionService(promotionRepository, redemptionRepository, auditLogRepository, new ObjectMapper());
     }
 
     @Test
@@ -280,5 +286,84 @@ class AdminPhase3ServiceTest {
         // Fallback thống nhất 30% -> 20,000 * 0.30 = 6,000 VND
         assertThat(tea.bomUnitCostVnd()).isEqualTo(6_000L);
         assertThat(tea.bomEstimated()).isTrue();
+    }
+
+    @Test
+    void deletePromotion_blocksHardDeleteWhenRedeemedAndWritesAuditLogWhenUnused() {
+        UUID usedId = UUID.randomUUID();
+        UUID unusedId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+
+        PromotionEntity usedPromo = PromotionEntity.builder()
+                .id(usedId).code("USED10").name("Đã áp dụng").budgetUsedVnd(50_000L).build();
+        when(promotionRepository.findById(usedId)).thenReturn(Optional.of(usedPromo));
+
+        AdminPromotionService service = newPromoService();
+        assertThatThrownBy(() -> service.deletePromotion(usedId, actorId))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        verify(promotionRepository, never()).delete(usedPromo);
+
+        PromotionEntity unusedPromo = PromotionEntity.builder()
+                .id(unusedId).code("NEW10").name("Chưa dùng").budgetUsedVnd(0L).build();
+        when(promotionRepository.findById(unusedId)).thenReturn(Optional.of(unusedPromo));
+        when(redemptionRepository.existsByPromotionId(unusedId)).thenReturn(false);
+
+        service.deletePromotion(unusedId, actorId);
+        verify(promotionRepository).delete(unusedPromo);
+
+        ArgumentCaptor<AdminAuditLogEntity> captor = ArgumentCaptor.forClass(AdminAuditLogEntity.class);
+        verify(auditLogRepository).save(captor.capture());
+        assertThat(captor.getValue().getActionType()).isEqualTo("PROMOTION_DELETED");
+        assertThat(captor.getValue().getTargetId()).isEqualTo(unusedId);
+    }
+
+    @Test
+    void applySuggestedPrice_recordsDishPriceUpdatedAuditLog() {
+        UUID dishId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+        DishEntity dish = DishEntity.builder().id(dishId).name("Bò bít tết").price(250_000L).build();
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        DishEntity updated = newFinanceService().applySuggestedPrice(dishId, 265_000L, actorId);
+        assertThat(updated.getPrice()).isEqualTo(265_000L);
+
+        ArgumentCaptor<AdminAuditLogEntity> captor = ArgumentCaptor.forClass(AdminAuditLogEntity.class);
+        verify(auditLogRepository).save(captor.capture());
+        assertThat(captor.getValue().getActionType()).isEqualTo("DISH_PRICE_UPDATED");
+        assertThat(captor.getValue().getTargetId()).isEqualTo(dishId);
+        assertThat(captor.getValue().getReason()).contains("250000").contains("265000");
+    }
+
+    @Test
+    void bcgMatrix_avgPopularityExcludesZeroSoldDishes() {
+        UUID orderId = UUID.randomUUID();
+        UUID hotDish = UUID.randomUUID();
+        UUID slowDish = UUID.randomUUID();
+        UUID zeroDish1 = UUID.randomUUID();
+        UUID zeroDish2 = UUID.randomUUID();
+
+        List<DishEntity> dishes = List.of(
+                DishEntity.builder().id(hotDish).name("Món hot").category("MAIN").price(100_000L).build(),
+                DishEntity.builder().id(slowDish).name("Món chậm").category("MAIN").price(100_000L).build(),
+                DishEntity.builder().id(zeroDish1).name("Chưa bán 1").category("MAIN").price(100_000L).build(),
+                DishEntity.builder().id(zeroDish2).name("Chưa bán 2").category("MAIN").price(100_000L).build()
+        );
+        BillEntity paidBill = BillEntity.builder().id(UUID.randomUUID()).orderId(orderId).status("PAID").build();
+        List<OrderItemEntity> items = List.of(
+                OrderItemEntity.builder().id(UUID.randomUUID()).orderId(orderId).dishId(hotDish).quantity(20).unitPrice(100_000L).status("SERVED").build(),
+                OrderItemEntity.builder().id(UUID.randomUUID()).orderId(orderId).dishId(slowDish).quantity(4).unitPrice(100_000L).status("SERVED").build()
+        );
+
+        when(dishRepository.findAll()).thenReturn(dishes);
+        when(dishRecipeRepository.findAll()).thenReturn(List.of());
+        when(billRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(any(), any())).thenReturn(List.of(paidBill));
+        when(orderItemRepository.findByOrderIdIn(any())).thenReturn(items);
+
+        AdminFinanceBcgDtos.BcgMatrixResponse bcg = newFinanceService().getBcgMatrix(30);
+        // Trung bình chỉ tính trên 2 món có bán (20 và 4) => 12.0 (KHÔNG phải (20+4+0+0)/4 = 6.0)
+        assertThat(bcg.avgPopularityUnits()).isEqualTo(12.0);
     }
 }

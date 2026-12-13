@@ -76,9 +76,12 @@ public class AdminPromotionController {
 
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAuthority('MENU:CATALOG:CREATE_UPDATE')")
-    @Operation(summary = "Xóa chương trình khuyến mãi")
-    public ResponseEntity<ApiResponse<Void>> deletePromotion(@PathVariable UUID id) {
-        promotionService.deletePromotion(id);
+    @Operation(summary = "Xóa chương trình khuyến mãi (chặn xóa nếu đã có lượt áp dụng vào hóa đơn)")
+    public ResponseEntity<ApiResponse<Void>> deletePromotion(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserEntity currentUser
+    ) {
+        promotionService.deletePromotion(id, currentUser != null ? currentUser.getId() : null);
         return ResponseEntity.ok(ApiResponse.success(null, "Đã xóa chương trình khuyến mãi"));
     }
 

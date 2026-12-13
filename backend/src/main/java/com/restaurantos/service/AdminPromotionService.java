@@ -3,8 +3,10 @@ package com.restaurantos.service;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restaurantos.dto.admin.AdminPromotionDtos;
+import com.restaurantos.entity.AdminAuditLogEntity;
 import com.restaurantos.entity.PromotionEntity;
 import com.restaurantos.entity.PromotionRedemptionEntity;
+import com.restaurantos.repository.AdminAuditLogRepository;
 import com.restaurantos.repository.PromotionRedemptionRepository;
 import com.restaurantos.repository.PromotionRepository;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +41,7 @@ public class AdminPromotionService {
 
     private final PromotionRepository promotionRepository;
     private final PromotionRedemptionRepository redemptionRepository;
+    private final AdminAuditLogRepository auditLogRepository;
     private final ObjectMapper objectMapper;
 
     @Transactional(readOnly = true)
@@ -131,10 +134,33 @@ public class AdminPromotionService {
 
     @Transactional
     public void deletePromotion(UUID id) {
-        if (!promotionRepository.existsById(id)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy chương trình khuyến mãi.");
+        deletePromotion(id, null);
+    }
+
+    @Transactional
+    public void deletePromotion(UUID id, UUID actorId) {
+        PromotionEntity promo = promotionRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy chương trình khuyến mãi."));
+
+        boolean hasBeenUsed = (promo.getBudgetUsedVnd() != null && promo.getBudgetUsedVnd() > 0L)
+                || redemptionRepository.existsByPromotionId(id);
+        if (hasBeenUsed) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Không thể xóa cứng khuyến mãi '" + promo.getCode()
+                            + "' vì đã có lượt áp dụng vào hóa đơn. Vui lòng tắt kích hoạt (isActive = false) để bảo toàn lịch sử tài chính.");
         }
-        promotionRepository.deleteById(id);
+
+        promotionRepository.delete(promo);
+        auditLogRepository.save(AdminAuditLogEntity.builder()
+                .id(UUID.randomUUID())
+                .actionType("PROMOTION_DELETED")
+                .targetType("PROMOTION")
+                .targetId(promo.getId())
+                .actorId(actorId)
+                .reason("Xóa chương trình khuyến mãi chưa sử dụng: " + promo.getCode() + " (" + promo.getName() + ")")
+                .createdAt(Instant.now())
+                .build());
     }
 
     @Transactional(readOnly = true)
