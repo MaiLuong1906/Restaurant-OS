@@ -30,6 +30,10 @@ import {
   CashDenominationCalculator,
   DenominationSummaryBadges,
 } from '@/components/pos/CashDenominationCalculator';
+import {
+  ReceiptImageUploader,
+  ReceiptPreviewButton,
+} from '@/components/pos/ReceiptImageUploader';
 import { formatVND } from '@/lib/utils';
 
 interface ShiftActionResult {
@@ -127,6 +131,7 @@ export function ShiftSettlementView({
   const [reconcileTarget, setReconcileTarget] = React.useState<CashPayoutDto | null>(null);
   const [actualSpentStr, setActualSpentStr] = React.useState<string>('');
   const [receiptUrlStr, setReceiptUrlStr] = React.useState<string>('');
+  const [receiptUploading, setReceiptUploading] = React.useState<boolean>(false);
 
   // --- Mở két thủ công (No-Sale Drawer Audit) ---
   const [drawerModalOpen, setDrawerModalOpen] = React.useState<boolean>(false);
@@ -812,6 +817,7 @@ export function ShiftSettlementView({
                           </p>
                         </div>
                         <div className="flex items-center gap-2">
+                          <ReceiptPreviewButton url={pn.receiptImageUrl} />
                           <strong className="ops-nums text-danger-600">
                             -{formatVND(pn.actualSpentAmount ?? pn.amount)}
                           </strong>
@@ -1123,16 +1129,12 @@ export function ShiftSettlementView({
                   required
                 />
               </div>
-              <div>
-                <label className="text-xs font-bold text-ink">Link ảnh hóa đơn (tuỳ chọn)</label>
-                <input
-                  type="url"
-                  value={receiptUrlStr}
-                  onChange={(e) => setReceiptUrlStr(e.target.value)}
-                  placeholder="https://..."
-                  className="mt-1 min-h-11 w-full rounded-xl border border-sand-300 px-3 text-sm outline-none focus:border-primary-500"
-                />
-              </div>
+              <ReceiptImageUploader
+                value={receiptUrlStr}
+                onChange={setReceiptUrlStr}
+                onUploadingChange={setReceiptUploading}
+                disabled={submitting}
+              />
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -1143,10 +1145,10 @@ export function ShiftSettlementView({
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting}
-                  className="cursor-pointer rounded-lg bg-primary-500 px-4 py-2 text-xs font-bold text-white hover:bg-primary-600"
+                  disabled={submitting || receiptUploading}
+                  className="cursor-pointer rounded-lg bg-primary-500 px-4 py-2 text-xs font-bold text-white hover:bg-primary-600 disabled:opacity-60"
                 >
-                  {submitting ? 'Đang lưu...' : 'Xác nhận hoàn ứng'}
+                  {receiptUploading ? 'Đang tải ảnh...' : submitting ? 'Đang lưu...' : 'Xác nhận hoàn ứng'}
                 </button>
               </div>
             </form>

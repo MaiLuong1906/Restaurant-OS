@@ -19,6 +19,10 @@ import { createStaffStompClient } from '@/lib/stomp';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
 import { DenominationSummaryBadges } from '@/components/pos/CashDenominationCalculator';
+import {
+  ReceiptImageUploader,
+  ReceiptPreviewButton,
+} from '@/components/pos/ReceiptImageUploader';
 import { adminOpsService, CashPayoutDto, CashShiftDto } from '@/services/adminOpsService';
 
 function formatTimeVn(iso?: string | null): string {
@@ -62,6 +66,7 @@ export default function AdminCashPage() {
   const [reconcileTarget, setReconcileTarget] = React.useState<CashPayoutDto | null>(null);
   const [actualSpentInput, setActualSpentInput] = React.useState('');
   const [receiptUrlInput, setReceiptUrlInput] = React.useState('');
+  const [receiptUploading, setReceiptUploading] = React.useState(false);
 
   // Settle Shift Modal
   const [shiftCloseModalOpen, setShiftCloseModalOpen] = React.useState(false);
@@ -524,15 +529,18 @@ export default function AdminCashPage() {
                             {p.actualSpentAmount != null ? formatVND(p.actualSpentAmount) : '—'}
                           </td>
                           <td className="py-3 px-3">
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
-                                p.receiptStatus === 'RECONCILED'
-                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                  : 'bg-amber-50 text-amber-800 border-amber-200'
-                              }`}
-                            >
-                              {p.receiptStatus === 'RECONCILED' ? 'Đã hoàn ứng' : 'Chờ hóa đơn'}
-                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                  p.receiptStatus === 'RECONCILED'
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                                }`}
+                              >
+                                {p.receiptStatus === 'RECONCILED' ? 'Đã hoàn ứng' : 'Chờ hóa đơn'}
+                              </span>
+                              <ReceiptPreviewButton url={p.receiptImageUrl} />
+                            </div>
                           </td>
                           <td className="py-3 px-3 text-right space-x-1.5">
                             {currentShift.status === 'OPEN' && !p.approvedByName && (
@@ -854,16 +862,12 @@ export default function AdminCashPage() {
                   required
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-ops-ink mb-1">Link ảnh chụp hóa đơn (tùy chọn)</label>
-                <input
-                  type="url"
-                  value={receiptUrlInput}
-                  onChange={(e) => setReceiptUrlInput(e.target.value)}
-                  placeholder="https://..."
-                  className="w-full px-3 py-2 bg-ops-bg border border-ops-border rounded-lg text-sm"
-                />
-              </div>
+              <ReceiptImageUploader
+                value={receiptUrlInput}
+                onChange={setReceiptUrlInput}
+                onUploadingChange={setReceiptUploading}
+                disabled={submitting}
+              />
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -874,10 +878,10 @@ export default function AdminCashPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting}
-                  className="px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold cursor-pointer"
+                  disabled={submitting || receiptUploading}
+                  className="px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold cursor-pointer disabled:opacity-60"
                 >
-                  Xác Nhận Hoàn Ứng
+                  {receiptUploading ? 'Đang tải ảnh...' : submitting ? 'Đang lưu...' : 'Xác Nhận Hoàn Ứng'}
                 </button>
               </div>
             </form>
@@ -1121,9 +1125,12 @@ export default function AdminCashPage() {
                             {p.approvedByName ? ` · Duyệt: ${p.approvedByName}` : ''}
                           </p>
                         </div>
-                        <strong className="font-mono text-rose-700 shrink-0">
-                          -{formatVND(p.actualSpentAmount ?? p.amount)}
-                        </strong>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <ReceiptPreviewButton url={p.receiptImageUrl} />
+                          <strong className="font-mono text-rose-700">
+                            -{formatVND(p.actualSpentAmount ?? p.amount)}
+                          </strong>
+                        </div>
                       </li>
                     ))}
                   </ul>
