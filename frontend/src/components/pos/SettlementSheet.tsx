@@ -8,6 +8,7 @@ import {
   Loader2,
   Lock,
   LockOpen,
+  Maximize2,
   Printer,
   QrCode,
   ShieldCheck,
@@ -16,9 +17,11 @@ import {
   X,
 } from 'lucide-react';
 import { CashierTable, DiscountRule, PaymentMethodType } from '@/types';
+import { useRouter } from 'next/navigation';
 import {
   PRESET_DISCOUNTS,
   computeTableDepositSummary,
+  usePosStore,
 } from '@/stores/usePosStore';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { getDiscountCeiling } from '@/lib/rbac';
@@ -81,6 +84,7 @@ export function SettlementSheet({
   const [method, setMethod] = React.useState<PaymentMethodType>('CASH');
   const [cashInput, setCashInput] = React.useState<string>('');
   const [autoPrintEscPos, setAutoPrintEscPos] = React.useState(true);
+  const [qrZoomOpen, setQrZoomOpen] = React.useState(false);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
 
   // Chiết khấu tùy chỉnh (ẩn mặc định, chỉ mở khi bấm "Khác") & duyệt PIN Quản lý
@@ -102,7 +106,12 @@ export function SettlementSheet({
   const [vietQrLoading, setVietQrLoading] = React.useState(false);
   const [vietQrError, setVietQrError] = React.useState<string | null>(null);
 
+  const router = useRouter();
   const staffUser = useAuthStore((s) => s.staffUser);
+  const backendShift = usePosStore((s) => s.backendShift);
+  const shiftInitialized = usePosStore((s) => s.shiftInitialized);
+  const isCashBlockedByShiftGuard =
+    method === 'CASH' && shiftInitialized && backendShift?.status !== 'OPEN';
   const discountCeiling = getDiscountCeiling(staffUser?.role ?? 'CASHIER');
 
   const {
@@ -393,13 +402,31 @@ export function SettlementSheet({
                   </div>
                 ) : vietQrData?.vietQrUrl ? (
                   <div className="flex flex-col items-center gap-4 sm:flex-row">
-                    <div className="shrink-0 rounded-xl border border-sand-300 bg-white p-2 shadow-2xs">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={vietQrData.vietQrUrl}
-                        alt={`Mã VietQR thanh toán ${formatVND(vietQrData.finalAmount)}`}
-                        className="h-40 w-40 rounded-lg object-contain"
-                      />
+                    <div className="flex shrink-0 flex-col items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setQrZoomOpen(true)}
+                        title="Bấm để phóng to mã VietQR"
+                        className="group relative cursor-pointer rounded-xl border border-sand-300 bg-white p-2 shadow-2xs transition-transform hover:scale-[1.02]"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={vietQrData.vietQrUrl}
+                          alt={`Mã VietQR thanh toán ${formatVND(vietQrData.finalAmount)}`}
+                          className="h-40 w-40 rounded-lg object-contain"
+                        />
+                        <span className="absolute right-2 top-2 inline-flex h-7 w-7 items-center justify-center rounded-lg bg-ink/75 text-white opacity-90 shadow-xs transition-opacity group-hover:opacity-100">
+                          <Maximize2 className="h-3.5 w-3.5" />
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQrZoomOpen(true)}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sand-300 bg-white px-3 py-1.5 text-xs font-bold text-primary-600 transition-colors hover:bg-primary-50"
+                      >
+                        <Maximize2 className="h-3.5 w-3.5" />
+                        <span>Phóng to mã QR</span>
+                      </button>
                     </div>
                     <div className="flex-1 space-y-2 text-xs w-full">
                       <p className="text-sm font-extrabold text-ink">
@@ -697,6 +724,34 @@ export function SettlementSheet({
             </div>
 
             <div className="mt-5 space-y-3">
+              {/* Cảnh báo Shift Guard khi chưa mở ca thu ngân mà chọn Tiền mặt */}
+              {isCashBlockedByShiftGuard && (
+                <div className="flex flex-col gap-2 rounded-xl border border-danger-200 bg-kds-overdue-bg p-3 text-xs text-danger-700">
+                  <p className="font-bold">
+                    Chưa mở ca thu ngân — thanh toán tiền mặt đang bị khóa để chống thất thoát két.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        router.push('/pos/shift');
+                      }}
+                      className="cursor-pointer rounded-lg bg-danger-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-danger-700"
+                    >
+                      Mở ca ngay
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMethod('VIETQR')}
+                      className="cursor-pointer rounded-lg border border-danger-300 bg-white px-3 py-1.5 text-xs font-bold text-danger-700 hover:bg-danger-50"
+                    >
+                      Chuyển sang VietQR
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Dòng In hóa đơn gọn */}
               <div className="flex items-center justify-between rounded-lg border border-sand-200 bg-white px-3 py-2 text-xs">
                 <label className="flex cursor-pointer items-center gap-2 font-semibold text-ink">
@@ -720,8 +775,12 @@ export function SettlementSheet({
 
               <button
                 type="button"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isCashBlockedByShiftGuard}
                 onClick={async () => {
+                  if (isCashBlockedByShiftGuard) {
+                    toast.warning('Chưa mở ca thu ngân — vui lòng mở ca trước khi thu tiền mặt.');
+                    return;
+                  }
                   if (needsManagerApproval && !isApprovalValid) {
                     toast.warning('Vui lòng nhập mã PIN Quản lý để duyệt chiết khấu vượt hạn mức.');
                     return;
@@ -758,6 +817,66 @@ export function SettlementSheet({
           </div>
         </div>
       </div>
+
+      {/* Modal phóng to mã VietQR cho khách quét */}
+      {qrZoomOpen && vietQrData?.vietQrUrl && (
+        <div
+          className="fixed inset-0 z-60 flex items-center justify-center bg-ink/75 p-4 backdrop-blur-xs"
+          onClick={() => setQrZoomOpen(false)}
+        >
+          <div
+            className="flex w-full max-w-md flex-col items-center gap-4 rounded-2xl border border-sand-200 bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex w-full items-center justify-between border-b border-sand-200 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-ink">
+                  Quét mã VietQR — {table.label}
+                </h3>
+                <p className="ops-nums text-lg font-black text-primary-600">
+                  {formatVND(vietQrData.finalAmount)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQrZoomOpen(false)}
+                className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-sand-300 bg-white text-ink hover:bg-sand-100"
+                aria-label="Đóng phóng to QR"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl border border-sand-200 bg-white p-3 shadow-sm">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={vietQrData.vietQrUrl}
+                alt={`Mã VietQR thanh toán ${formatVND(vietQrData.finalAmount)}`}
+                className="h-72 w-72 rounded-xl object-contain sm:h-80 sm:w-80"
+              />
+            </div>
+
+            <div className="w-full space-y-1.5 rounded-xl bg-sand-50 p-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted">Ngân hàng:</span>
+                <strong className="text-ink">
+                  {vietQrData.bankId} • {vietQrData.accountName}
+                </strong>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted">STK:</span>
+                <strong className="ops-nums font-mono text-primary-600">
+                  {vietQrData.accountNo}
+                </strong>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted">Nội dung:</span>
+                <strong className="font-mono text-ink">{vietQrData.transferContent}</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

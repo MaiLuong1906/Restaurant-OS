@@ -6,30 +6,58 @@ import { ShiftSettlementView } from '@/components/pos/ShiftSettlementModal';
 
 export default function PosShiftPage() {
   const {
-    shift,
-    isCashDrawerOpen,
+    backendShift,
+    shiftHistory,
+    preCloseCheck,
+    shiftLoading,
+    shiftInitialized,
+    shiftError,
     syncRealtimeClockSeed,
     initializeWebSocket,
-    settleShiftAndBalance,
-    recordInternalPayout,
-    reopenShiftDemo,
-    toggleCashDrawer,
+    fetchCurrentShift,
+    fetchShiftHistory,
+    fetchPreCloseCheck,
+    openCashShift,
+    recordCashPayout,
+    reconcileCashPayout,
+    recordCashDrawerEvent,
+    settleCashShift,
   } = usePosStore();
 
   React.useEffect(() => {
     syncRealtimeClockSeed();
     initializeWebSocket();
-  }, [syncRealtimeClockSeed, initializeWebSocket]);
+    void fetchCurrentShift();
+    void fetchShiftHistory();
+  }, [syncRealtimeClockSeed, initializeWebSocket, fetchCurrentShift, fetchShiftHistory]);
+
+  React.useEffect(() => {
+    if (backendShift?.status === 'OPEN') {
+      void fetchPreCloseCheck();
+    }
+  }, [backendShift?.id, backendShift?.status, fetchPreCloseCheck]);
 
   return (
     <div className="min-h-screen bg-ops-bg font-sans text-ink">
       <ShiftSettlementView
-        shift={shift}
-        isCashDrawerOpen={isCashDrawerOpen}
-        onSettleShift={settleShiftAndBalance}
-        onRecordPayout={recordInternalPayout}
-        onReopenShiftDemo={reopenShiftDemo}
-        onTriggerCashDrawer={(reason) => toggleCashDrawer(reason)}
+        shift={backendShift}
+        history={shiftHistory}
+        preCloseCheck={preCloseCheck}
+        loading={shiftLoading}
+        initialized={shiftInitialized}
+        error={shiftError}
+        onRefresh={() => {
+          void fetchCurrentShift();
+          void fetchShiftHistory();
+        }}
+        onRefreshPreCloseCheck={() => {
+          void fetchPreCloseCheck();
+        }}
+        onOpenShift={openCashShift}
+        onRecordPayout={recordCashPayout}
+        onReconcilePayout={reconcileCashPayout}
+        onRecordDrawerEvent={recordCashDrawerEvent}
+        onSettleShift={settleCashShift}
       />
     </div>
   );

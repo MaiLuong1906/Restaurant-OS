@@ -1,48 +1,21 @@
 import { fetchApi } from '@/lib/api-client';
 import { generateIdempotencyKey } from '@/lib/utils';
+import {
+  CashDrawerEventDto,
+  CashPayoutDto,
+  CashShiftDto,
+  DenominationMap,
+  PreCloseCheckDto,
+  posShiftService,
+} from '@/services/posShiftService';
 
-// ─── Cash Shift & Petty Cash (UC_MGR_01, UC_MGR_06, UC_CASH_05) ─────────────
-
-export interface CashPayoutDto {
-  id: string;
-  shiftId: string;
-  amount: number;
-  actualSpentAmount?: number | null;
-  note: string;
-  spenderName: string;
-  receiptStatus: string;
-  receiptImageUrl?: string | null;
-  approvedByName?: string | null;
-  createdByName: string;
-  idempotencyKey?: string | null;
-  createdAt: string;
-}
-
-export interface CashShiftDto {
-  id: string;
-  cashierId: string;
-  cashierName: string;
-  startTime: string;
-  endTime?: string | null;
-  openingCash: number;
-  cashSales: number;
-  depositCashCollected: number;
-  cashRefundsOrPayouts: number;
-  expectedCashInDrawer: number;
-  bankTransferSales: number;
-  cardSales: number;
-  qrAndCardSales: number;
-  totalOrdersSettled: number;
-  totalRevenue: number;
-  actualCountedCash?: number | null;
-  discrepancy?: number | null;
-  discrepancyReason?: string | null;
-  status: 'OPEN' | 'PENDING_APPROVAL' | 'CLOSED' | string;
-  verifiedBy?: string | null;
-  verifiedByName?: string | null;
-  notes?: string | null;
-  payoutLogs: CashPayoutDto[];
-}
+export type {
+  CashDrawerEventDto,
+  CashPayoutDto,
+  CashShiftDto,
+  DenominationMap,
+  PreCloseCheckDto,
+};
 
 // ─── Admin Bills & Void/Refund (UC_MGR_04, UC_MGR_05) ───────────────────────
 
@@ -161,81 +134,17 @@ export interface KdsSlaMonitorDto {
 }
 
 export const adminOpsService = {
-  // Cash Shift
-  getCurrentShift(): Promise<CashShiftDto> {
-    return fetchApi<CashShiftDto>('/pos/shifts/current');
-  },
-
-  getShiftHistory(): Promise<CashShiftDto[]> {
-    return fetchApi<CashShiftDto[]>('/pos/shifts/history');
-  },
-
-  openShift(
-    openingCash: number,
-    notes?: string,
-    idempotencyKey = generateIdempotencyKey()
-  ): Promise<CashShiftDto> {
-    return fetchApi<CashShiftDto>('/pos/shifts/open', {
-      method: 'POST',
-      headers: { 'X-Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({ openingCash, notes, idempotencyKey }),
-    });
-  },
-
-  recordPayout(
-    payload: {
-      shiftId?: string;
-      amount: number;
-      note: string;
-      spenderName?: string;
-      receiptImageUrl?: string;
-    },
-    idempotencyKey = generateIdempotencyKey()
-  ): Promise<CashShiftDto> {
-    return fetchApi<CashShiftDto>('/pos/shifts/payouts', {
-      method: 'POST',
-      headers: { 'X-Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({ ...payload, idempotencyKey }),
-    });
-  },
-
-  reconcilePayout(
-    payoutId: string,
-    payload: { actualSpentAmount: number; receiptImageUrl?: string; receiptStatus?: string }
-  ): Promise<CashShiftDto> {
-    return fetchApi<CashShiftDto>(`/pos/shifts/payouts/${payoutId}/reconcile`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  approvePayout(payoutId: string): Promise<CashShiftDto> {
-    return fetchApi<CashShiftDto>(`/pos/shifts/payouts/${payoutId}/approve`, {
-      method: 'PATCH',
-    });
-  },
-
-  settleShift(
-    payload: {
-      shiftId?: string;
-      actualCountedCash: number;
-      discrepancyReason?: string;
-    },
-    idempotencyKey = generateIdempotencyKey()
-  ): Promise<CashShiftDto> {
-    return fetchApi<CashShiftDto>('/pos/shifts/settle', {
-      method: 'POST',
-      headers: { 'X-Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({ ...payload, idempotencyKey }),
-    });
-  },
-
-  approveShift(shiftId: string, approvalNote?: string): Promise<CashShiftDto> {
-    return fetchApi<CashShiftDto>(`/pos/shifts/${shiftId}/approve`, {
-      method: 'POST',
-      body: JSON.stringify({ approvalNote }),
-    });
-  },
+  // Cash Shift (re-exported from shared posShiftService)
+  getCurrentShift: posShiftService.getCurrentShift,
+  getShiftHistory: posShiftService.getShiftHistory,
+  preCloseCheck: posShiftService.preCloseCheck,
+  openShift: posShiftService.openShift,
+  recordPayout: posShiftService.recordPayout,
+  reconcilePayout: posShiftService.reconcilePayout,
+  approvePayout: posShiftService.approvePayout,
+  recordDrawerEvent: posShiftService.recordDrawerEvent,
+  settleShift: posShiftService.settleShift,
+  approveShift: posShiftService.approveShift,
 
   // Bills
   getBills(params?: {
