@@ -18,7 +18,7 @@ import {
   TableReservation,
   TipRecord,
 } from '@/types';
-import { computeTablePayable, computeTableSubtotal } from '@/stores/usePosStore';
+import { computeTablePayable, computeTableSubtotal, usePosStore } from '@/stores/usePosStore';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { staffLeavePayrollService } from '@/services/staffLeavePayrollService';
 import {
@@ -59,6 +59,10 @@ export function CashierHomeView({
 }: CashierHomeViewProps) {
   const [now, setNow] = React.useState<Date>(SSR_FALLBACK_DATE);
   const staffUser = useAuthStore((s) => s.staffUser);
+  const backendShift = usePosStore((s) => s.backendShift);
+  const shiftInitialized = usePosStore((s) => s.shiftInitialized);
+  const isShiftOpen = backendShift?.status === 'OPEN';
+  const isBlindShift = Boolean(backendShift?.status === 'OPEN' && backendShift?.blindMode);
   const [payslips, setPayslips] = React.useState<Payslip[]>([]);
   const [tips, setTips] = React.useState<TipRecord[]>([]);
   const [leaveBalance, setLeaveBalance] = React.useState<LeaveBalance | null>(null);
@@ -123,9 +127,19 @@ export function CashierHomeView({
 
   const shiftExtraRows = (
     <div className="flex items-center justify-between border-t border-dashed border-sand-200 pt-2.5">
-      <span className="text-muted">Tiền mặt dự kiến trong két</span>
+      <span className="text-muted">
+        {!isShiftOpen && shiftInitialized
+          ? 'Trạng thái két tiền'
+          : isBlindShift
+          ? 'Chế độ đối soát két'
+          : 'Tiền mặt dự kiến trong két'}
+      </span>
       <span className="ops-nums font-bold text-primary-500">
-        {formatVND(expectedCash)}
+        {!isShiftOpen && shiftInitialized
+          ? 'Chưa mở ca (Khóa thu tiền mặt)'
+          : isBlindShift
+          ? 'Blind Count (Ẩn số dư)'
+          : formatVND(backendShift?.expectedCashInDrawer ?? expectedCash)}
       </span>
     </div>
   );
@@ -181,6 +195,31 @@ export function CashierHomeView({
 
   const extraSections = (
     <>
+      {shiftInitialized && !isShiftOpen && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 shadow-warm-sm">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-700" />
+            <div>
+              <p className="text-sm font-bold">
+                {backendShift?.status === 'PENDING_APPROVAL'
+                  ? 'Ca trước đang chờ Quản lý duyệt chênh lệch két'
+                  : 'Chưa mở ca thu ngân — Thanh toán tiền mặt đang bị khóa'}
+              </p>
+              <p className="text-amber-800">
+                Vui lòng mở ca &amp; niêm phong quỹ tiền lẻ đầu ca trước khi thu tiền mặt tại quầy.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenShiftSettlement}
+            className="min-h-10 cursor-pointer rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700"
+          >
+            {backendShift?.status === 'PENDING_APPROVAL' ? 'Xem biên bản ca' : 'Mở ca ngay'}
+          </button>
+        </div>
+      )}
+
       {/* THAO TÁC NHANH THU NGÂN (Chỉ hiện trên laptop/tablet, mobile đã có FAB) */}
       <div className="hidden md:block">
         <QuickActions
@@ -355,7 +394,11 @@ export function CashierHomeView({
                 : 'bg-sand-200 text-brown-700'
             }`}
           >
-            {shift.status === 'OPEN' ? 'Đang mở ca' : 'Đã chốt ca'}
+            {isShiftOpen
+              ? 'Đang mở ca'
+              : backendShift?.status === 'PENDING_APPROVAL'
+              ? 'Chờ duyệt lệch két'
+              : 'Chưa mở ca'}
           </span>
         ),
         checkInStatus: (

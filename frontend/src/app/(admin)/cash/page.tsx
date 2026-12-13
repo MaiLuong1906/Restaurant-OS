@@ -18,6 +18,7 @@ import { ApiError } from '@/lib/api-client';
 import { createStaffStompClient } from '@/lib/stomp';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
+import { DenominationSummaryBadges } from '@/components/pos/CashDenominationCalculator';
 import { adminOpsService, CashPayoutDto, CashShiftDto } from '@/services/adminOpsService';
 
 function formatTimeVn(iso?: string | null): string {
@@ -210,7 +211,7 @@ export default function AdminCashPage() {
       showToast('Vui lòng nhập số tiền kiểm đếm thực tế hợp lệ.');
       return;
     }
-    const diff = actual - currentShift.expectedCashInDrawer;
+    const diff = actual - (currentShift.expectedCashInDrawer ?? 0);
     if (diff !== 0 && !discrepancyReason.trim()) {
       showToast('Số tiền thực tế đang lệch két — bắt buộc nhập biên bản giải trình.');
       return;
@@ -284,7 +285,7 @@ export default function AdminCashPage() {
   const parsedActualCash = hasTypedActualCash ? Number.parseInt(actualCashCount.replace(/\D/g, ''), 10) : null;
   const liveDiscrepancy =
     currentShift && parsedActualCash !== null && !Number.isNaN(parsedActualCash)
-      ? parsedActualCash - currentShift.expectedCashInDrawer
+      ? parsedActualCash - (currentShift.expectedCashInDrawer ?? 0)
       : 0;
 
   return (
@@ -450,8 +451,8 @@ export default function AdminCashPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <KpiCard
                 title="Quỹ Đầu Ca + Thu Tiền Mặt"
-                value={formatVND(currentShift.openingCash + currentShift.cashSales + currentShift.depositCashCollected)}
-                subtext={`Quỹ đầu ca: ${formatVND(currentShift.openingCash)} · Bán tiền mặt: ${formatVND(currentShift.cashSales)}`}
+                value={formatVND(currentShift.openingCash + (currentShift.cashSales ?? 0) + currentShift.depositCashCollected)}
+                subtext={`Quỹ đầu ca: ${formatVND(currentShift.openingCash)} · Bán tiền mặt: ${formatVND(currentShift.cashSales ?? 0)}`}
               />
               <KpiCard
                 title="Tổng Chi Két Nội Bộ"
@@ -461,7 +462,7 @@ export default function AdminCashPage() {
               />
               <KpiCard
                 title="Tiền Mặt Dự Kiến Trong Két"
-                value={formatVND(currentShift.expectedCashInDrawer)}
+                value={formatVND(currentShift.expectedCashInDrawer ?? 0)}
                 badge={{ text: 'Sổ cái', variant: 'success' }}
                 subtext={
                   currentShift.actualCountedCash != null
@@ -472,7 +473,7 @@ export default function AdminCashPage() {
               <KpiCard
                 title="Doanh Thu VietQR & Thẻ"
                 value={formatVND(currentShift.qrAndCardSales)}
-                subtext={`Tổng doanh thu ca: ${formatVND(currentShift.totalRevenue)} (${currentShift.totalOrdersSettled} đơn)`}
+                subtext={`Tổng doanh thu ca: ${formatVND(currentShift.totalRevenue ?? 0)} (${currentShift.totalOrdersSettled} đơn)`}
               />
             </div>
 
@@ -572,6 +573,46 @@ export default function AdminCashPage() {
                 </table>
               </div>
             </div>
+            {/* Bảng kê mệnh giá & Nhật ký mở két thủ công (No-Sale Audit) */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="bg-white border border-ops-border rounded-xl p-5 space-y-3">
+                <h2 className="text-sm font-bold text-ops-ink">Bảng Kê Mệnh Giá Tiền Mặt</h2>
+                <div>
+                  <p className="text-[11px] font-semibold uppercase text-ops-muted mb-1.5">Đầu ca (Opening Float)</p>
+                  <DenominationSummaryBadges denominations={currentShift.openingDenominations} />
+                </div>
+                <div className="border-t border-ops-border pt-3">
+                  <p className="text-[11px] font-semibold uppercase text-ops-muted mb-1.5">Cuối ca (Closing Count)</p>
+                  <DenominationSummaryBadges denominations={currentShift.closingDenominations} />
+                </div>
+              </div>
+
+              <div className="bg-white border border-ops-border rounded-xl p-5 space-y-3">
+                <h2 className="text-sm font-bold text-ops-ink">
+                  Nhật Ký Mở Két Thủ Công / No-Sale ({currentShift.drawerEvents?.length ?? 0})
+                </h2>
+                {!currentShift.drawerEvents || currentShift.drawerEvents.length === 0 ? (
+                  <p className="text-xs text-ops-muted">Chưa có thao tác mở két không gắn hóa đơn trong ca này.</p>
+                ) : (
+                  <ul className="divide-y divide-ops-border text-xs">
+                    {currentShift.drawerEvents.map((ev) => (
+                      <li key={ev.id} className="py-2 flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-semibold text-ops-ink">{ev.reason}</p>
+                          <p className="text-[11px] text-ops-muted">
+                            {ev.actorName}
+                            {ev.approverName ? ` · Duyệt: ${ev.approverName}` : ''}
+                          </p>
+                        </div>
+                        <span className="font-mono text-[11px] text-ops-muted shrink-0">
+                          {formatTimeVn(ev.createdAt)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
           </>
         )
       ) : (
@@ -603,7 +644,7 @@ export default function AdminCashPage() {
                       {formatTimeVn(s.startTime)} → {formatTimeVn(s.endTime)}
                     </td>
                     <td className="py-3 px-3 font-semibold text-ops-ink">{s.cashierName}</td>
-                    <td className="py-3 px-3 text-right font-mono">{formatVND(s.expectedCashInDrawer)}</td>
+                    <td className="py-3 px-3 text-right font-mono">{formatVND(s.expectedCashInDrawer ?? 0)}</td>
                     <td className="py-3 px-3 text-right font-mono">
                       {s.actualCountedCash != null ? formatVND(s.actualCountedCash) : '—'}
                     </td>
@@ -850,7 +891,7 @@ export default function AdminCashPage() {
               <div className="p-3 rounded-lg bg-ops-bg border border-ops-border text-xs space-y-1">
                 <div className="flex justify-between">
                   <span className="text-ops-muted">Tiền mặt sổ cái dự kiến:</span>
-                  <strong className="font-mono text-ops-ink">{formatVND(currentShift.expectedCashInDrawer)}</strong>
+                  <strong className="font-mono text-ops-ink">{formatVND(currentShift.expectedCashInDrawer ?? 0)}</strong>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-ops-muted">Chênh lệch tạm tính:</span>

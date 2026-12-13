@@ -16,9 +16,11 @@ import {
   X,
 } from 'lucide-react';
 import { CashierTable, DiscountRule, PaymentMethodType } from '@/types';
+import { useRouter } from 'next/navigation';
 import {
   PRESET_DISCOUNTS,
   computeTableDepositSummary,
+  usePosStore,
 } from '@/stores/usePosStore';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { getDiscountCeiling } from '@/lib/rbac';
@@ -102,7 +104,12 @@ export function SettlementSheet({
   const [vietQrLoading, setVietQrLoading] = React.useState(false);
   const [vietQrError, setVietQrError] = React.useState<string | null>(null);
 
+  const router = useRouter();
   const staffUser = useAuthStore((s) => s.staffUser);
+  const backendShift = usePosStore((s) => s.backendShift);
+  const shiftInitialized = usePosStore((s) => s.shiftInitialized);
+  const isCashBlockedByShiftGuard =
+    method === 'CASH' && shiftInitialized && backendShift?.status !== 'OPEN';
   const discountCeiling = getDiscountCeiling(staffUser?.role ?? 'CASHIER');
 
   const {
@@ -697,6 +704,34 @@ export function SettlementSheet({
             </div>
 
             <div className="mt-5 space-y-3">
+              {/* Cảnh báo Shift Guard khi chưa mở ca thu ngân mà chọn Tiền mặt */}
+              {isCashBlockedByShiftGuard && (
+                <div className="flex flex-col gap-2 rounded-xl border border-danger-200 bg-kds-overdue-bg p-3 text-xs text-danger-700">
+                  <p className="font-bold">
+                    Chưa mở ca thu ngân — thanh toán tiền mặt đang bị khóa để chống thất thoát két.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        router.push('/pos/shift');
+                      }}
+                      className="cursor-pointer rounded-lg bg-danger-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-danger-700"
+                    >
+                      Mở ca ngay
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMethod('VIETQR')}
+                      className="cursor-pointer rounded-lg border border-danger-300 bg-white px-3 py-1.5 text-xs font-bold text-danger-700 hover:bg-danger-50"
+                    >
+                      Chuyển sang VietQR
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Dòng In hóa đơn gọn */}
               <div className="flex items-center justify-between rounded-lg border border-sand-200 bg-white px-3 py-2 text-xs">
                 <label className="flex cursor-pointer items-center gap-2 font-semibold text-ink">
@@ -720,8 +755,12 @@ export function SettlementSheet({
 
               <button
                 type="button"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isCashBlockedByShiftGuard}
                 onClick={async () => {
+                  if (isCashBlockedByShiftGuard) {
+                    toast.warning('Chưa mở ca thu ngân — vui lòng mở ca trước khi thu tiền mặt.');
+                    return;
+                  }
                   if (needsManagerApproval && !isApprovalValid) {
                     toast.warning('Vui lòng nhập mã PIN Quản lý để duyệt chiết khấu vượt hạn mức.');
                     return;

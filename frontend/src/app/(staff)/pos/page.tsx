@@ -22,13 +22,15 @@ export default function PosCashierPage() {
     selectTable,
     syncRealtimeClockSeed,
     initializeWebSocket,
+    fetchCurrentShift,
     toggleCashDrawer,
   } = usePosStore();
 
   React.useEffect(() => {
     syncRealtimeClockSeed();
     initializeWebSocket();
-  }, [syncRealtimeClockSeed, initializeWebSocket]);
+    void fetchCurrentShift();
+  }, [syncRealtimeClockSeed, initializeWebSocket, fetchCurrentShift]);
 
   return (
     <div className="min-h-screen bg-ops-bg font-sans text-ink">
