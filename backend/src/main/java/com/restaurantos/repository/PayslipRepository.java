@@ -10,4 +10,5 @@ import java.util.UUID;
 public interface PayslipRepository extends JpaRepository<PayslipEntity, UUID> {
     List<PayslipEntity> findByStaffIdOrderByMonthDesc(UUID staffId);
     List<PayslipEntity> findByStaffIdAndMonthOrderByMonthDesc(UUID staffId, String month);
+    List<PayslipEntity> findByMonthOrderByStaffNameAsc(String month);
 }
