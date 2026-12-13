@@ -946,9 +946,10 @@ describe('AiChatWidget & AI Client Tests', () => {
       expect(ok).toBe(false);
       expect(consoleSpy).toHaveBeenCalledTimes(1);
 
-      // Verify widget transitions to submitted (disabling both buttons) regardless of network outcome
-      expect(widgetSource).toContain("status: 'submitted'");
+      // Verify widget transitions to error on network failure (allowing retry) and submitted on success
+      expect(widgetSource).toContain("status: ok ? 'submitted' : 'error'");
       expect(widgetSource).toContain('disabled={isFeedbackLocked}');
+      expect(widgetSource).toContain('Chưa thể gửi phản hồi lúc này, thử lại sau');
       expect(widgetSource).toContain('Đã ghi nhận phản hồi');
     });
 

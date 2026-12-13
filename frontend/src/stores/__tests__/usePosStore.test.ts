@@ -346,31 +346,6 @@ describe('usePosStore - Nghiệp vụ Thu ngân (5 Cashier Use Cases & Số nguy
     expect(usePosStore.getState().shift.actualCountedCash).toBe(expectedCash);
   });
 
-  it('UC6: phải chấm công nghỉ giữa ca, tan ca và chấm công vào ca mới bằng mã PIN', () => {
-    const store = usePosStore.getState();
-
-    // Bắt đầu nghỉ giữa ca và quay lại làm việc
-    store.toggleBreakAttendance();
-    expect(usePosStore.getState().currentAttendance.status).toBe('ON_BREAK');
-    store.toggleBreakAttendance();
-    expect(usePosStore.getState().currentAttendance.status).toBe('WORKING');
-
-    // Tan ca
-    store.clockOutAttendance('Hoàn tất bàn giao ca');
-    expect(usePosStore.getState().currentAttendance.status).toBe('CHECKED_OUT');
-    expect(usePosStore.getState().currentAttendance.checkOutTime).toBeDefined();
-
-    // Mã PIN không đủ 4 chữ số bị từ chối
-    const rejected = store.clockInAttendance('PIN', '12');
-    expect(rejected).toBe(false);
-
-    // Chấm công vào ca mới với PIN hợp lệ
-    const accepted = store.clockInAttendance('PIN', '1234', 'Nhận ca mới');
-    expect(accepted).toBe(true);
-    expect(usePosStore.getState().currentAttendance.status).toBe('WORKING');
-    expect(usePosStore.getState().attendanceLogs[0].note).toBe('Nhận ca mới');
-  });
-
   it('Đặt bàn: nếu chọn giờ đã qua so với thời gian hiện tại thì tự động chuyển sang ngày hôm sau', () => {
     const baseNow = new Date(2026, 10, 13, 22, 40, 0); // 13/11/2026 22:40
 

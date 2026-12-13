@@ -92,6 +92,12 @@ export const waiterApi = {
     });
   },
 
+  prioritizeOrderItem(itemId: string): Promise<unknown> {
+    return fetchApi<unknown>(`/admin/dashboard/kds-sla/items/${itemId}/prioritize`, {
+      method: 'PATCH',
+    });
+  },
+
   fetchDishes(): Promise<BackendDishDto[]> {
     return fetchApi<BackendDishDto[]>('/dishes');
   },
