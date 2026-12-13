@@ -10,6 +10,7 @@ export default function PosShiftPage() {
     shiftHistory,
     preCloseCheck,
     shiftLoading,
+    shiftInitialized,
     shiftError,
     syncRealtimeClockSeed,
     initializeWebSocket,
@@ -43,6 +44,7 @@ export default function PosShiftPage() {
         history={shiftHistory}
         preCloseCheck={preCloseCheck}
         loading={shiftLoading}
+        initialized={shiftInitialized}
         error={shiftError}
         onRefresh={() => {
           void fetchCurrentShift();

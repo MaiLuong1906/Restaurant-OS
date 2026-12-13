@@ -389,10 +389,13 @@ export function CashierHomeView({
         nextShift: shift.nextShift,
         statusBadge: (
           <span
-            className={`rounded-lg px-2.5 py-1 text-xs font-bold ${shift.status === 'OPEN'
-              ? 'bg-sage-100 text-sage-700'
-              : 'bg-sand-200 text-brown-700'
-              }`}
+            className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
+              isShiftOpen
+                ? 'bg-sage-100 text-sage-700'
+                : backendShift?.status === 'PENDING_APPROVAL'
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-sand-200 text-brown-700'
+            }`}
           >
             {isShiftOpen
               ? 'Đang mở ca'

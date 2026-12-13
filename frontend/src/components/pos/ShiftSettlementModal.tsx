@@ -7,6 +7,7 @@ import {
   EyeOff,
   History,
   KeyRound,
+  Loader2,
   Lock,
   LockOpen,
   Plus,
@@ -34,7 +35,7 @@ import {
   ReceiptImageUploader,
   ReceiptPreviewButton,
 } from '@/components/pos/ReceiptImageUploader';
-import { formatVND } from '@/lib/utils';
+import { formatVND, generateIdempotencyKey } from '@/lib/utils';
 
 interface ShiftActionResult {
   ok: boolean;
@@ -48,6 +49,7 @@ interface ShiftSettlementViewProps {
   history: CashShiftDto[];
   preCloseCheck: PreCloseCheckDto | null;
   loading?: boolean;
+  initialized?: boolean;
   error?: string | null;
   onRefresh: () => void;
   onRefreshPreCloseCheck: () => void;
@@ -55,12 +57,14 @@ interface ShiftSettlementViewProps {
     openingCash: number;
     openingDenominations?: DenominationMap;
     notes?: string;
+    idempotencyKey?: string;
   }) => Promise<ShiftActionResult>;
   onRecordPayout: (params: {
     amount: number;
     note: string;
     spenderName?: string;
     managerApprovalToken?: string;
+    idempotencyKey?: string;
   }) => Promise<ShiftActionResult>;
   onReconcilePayout: (
     payoutId: string,
@@ -69,11 +73,13 @@ interface ShiftSettlementViewProps {
   onRecordDrawerEvent: (params: {
     reason: string;
     eventType?: string;
+    idempotencyKey?: string;
   }) => Promise<ShiftActionResult>;
   onSettleShift: (params: {
     actualCountedCash: number;
     closingDenominations?: DenominationMap;
     discrepancyReason?: string;
+    idempotencyKey?: string;
   }) => Promise<ShiftActionResult>;
 }
 
@@ -94,7 +100,8 @@ export function ShiftSettlementView({
   shift,
   history,
   preCloseCheck,
-  loading: _loading = false,
+  loading = false,
+  initialized = true,
   error = null,
   onRefresh: _onRefresh,
   onRefreshPreCloseCheck,
@@ -112,6 +119,9 @@ export function ShiftSettlementView({
   const [openingCashStr, setOpeningCashStr] = React.useState<string>('2000000');
   const [openingNotes, setOpeningNotes] = React.useState<string>('');
   const [openError, setOpenError] = React.useState<string | null>(null);
+  const [openIdempotencyKey, setOpenIdempotencyKey] = React.useState<string>(() =>
+    generateIdempotencyKey()
+  );
 
   // --- Phiếu chi nội bộ (Petty Cash + PIN Quản lý khi > 500k) ---
   const [payoutOpen, setPayoutOpen] = React.useState<boolean>(false);
@@ -119,6 +129,9 @@ export function ShiftSettlementView({
   const [payoutSpender, setPayoutSpender] = React.useState<string>('');
   const [payoutNote, setPayoutNote] = React.useState<string>('');
   const [payoutError, setPayoutError] = React.useState<string | null>(null);
+  const [payoutIdempotencyKey, setPayoutIdempotencyKey] = React.useState<string>(() =>
+    generateIdempotencyKey()
+  );
   const [payoutPinRequired, setPayoutPinRequired] = React.useState<boolean>(false);
   const [managerPinInput, setManagerPinInput] = React.useState<string>('');
   const [pinVerifying, setPinVerifying] = React.useState<boolean>(false);
@@ -132,11 +145,15 @@ export function ShiftSettlementView({
   const [actualSpentStr, setActualSpentStr] = React.useState<string>('');
   const [receiptUrlStr, setReceiptUrlStr] = React.useState<string>('');
   const [receiptUploading, setReceiptUploading] = React.useState<boolean>(false);
+  const [reconcileError, setReconcileError] = React.useState<string | null>(null);
 
   // --- Mở két thủ công (No-Sale Drawer Audit) ---
   const [drawerModalOpen, setDrawerModalOpen] = React.useState<boolean>(false);
   const [drawerReason, setDrawerReason] = React.useState<string>('');
   const [drawerError, setDrawerError] = React.useState<string | null>(null);
+  const [drawerIdempotencyKey, setDrawerIdempotencyKey] = React.useState<string>(() =>
+    generateIdempotencyKey()
+  );
 
   // --- Chốt ca Blind Count + Mệnh giá ---
   const [closingDenoms, setClosingDenoms] = React.useState<DenominationMap>({});
@@ -144,6 +161,9 @@ export function ShiftSettlementView({
   const [discrepancyRequiredMsg, setDiscrepancyRequiredMsg] = React.useState<string | null>(null);
   const [reason, setReason] = React.useState<string>('');
   const [settleError, setSettleError] = React.useState<string | null>(null);
+  const [settleIdempotencyKey, setSettleIdempotencyKey] = React.useState<string>(() =>
+    generateIdempotencyKey()
+  );
 
   const isBlindMode = Boolean(shift?.status === 'OPEN' && shift?.blindMode);
 
@@ -180,12 +200,14 @@ export function ShiftSettlementView({
         openingCash: parsedOpeningCash,
         openingDenominations: Object.keys(openingDenoms).length > 0 ? openingDenoms : undefined,
         notes: openingNotes.trim() || undefined,
+        idempotencyKey: openIdempotencyKey,
       });
       if (!res.ok) {
         setOpenError(res.message || 'Không thể mở ca thu ngân.');
       } else {
         setOpeningDenoms({});
         setOpeningNotes('');
+        setOpenIdempotencyKey(generateIdempotencyKey());
       }
     } finally {
       setSubmitting(false);
@@ -242,6 +264,7 @@ export function ShiftSettlementView({
         note: payoutNote.trim(),
         spenderName: payoutSpender.trim() || undefined,
         managerApprovalToken: payoutApproval?.token,
+        idempotencyKey: payoutIdempotencyKey,
       });
       if (!res.ok) {
         if (res.code === 'PETTY_CASH_APPROVAL_REQUIRED') {
@@ -255,6 +278,7 @@ export function ShiftSettlementView({
         setPayoutPinRequired(false);
         setPayoutApproval(null);
         setPayoutOpen(false);
+        setPayoutIdempotencyKey(generateIdempotencyKey());
         onRefreshPreCloseCheck();
       }
     } finally {
@@ -266,6 +290,7 @@ export function ShiftSettlementView({
     e.preventDefault();
     if (!reconcileTarget) return;
     const actual = Math.max(0, Math.round(Number(actualSpentStr.replace(/[^0-9]/g, '')) || 0));
+    setReconcileError(null);
     setSubmitting(true);
     try {
       const res = await onReconcilePayout(reconcileTarget.id, {
@@ -275,7 +300,10 @@ export function ShiftSettlementView({
       });
       if (res.ok) {
         setReconcileTarget(null);
+        setReconcileError(null);
         onRefreshPreCloseCheck();
+      } else {
+        setReconcileError(res.message || 'Không thể hoàn ứng phiếu chi. Vui lòng thử lại.');
       }
     } finally {
       setSubmitting(false);
@@ -294,12 +322,14 @@ export function ShiftSettlementView({
       const res = await onRecordDrawerEvent({
         reason: drawerReason.trim(),
         eventType: 'NO_SALE_OPEN',
+        idempotencyKey: drawerIdempotencyKey,
       });
       if (!res.ok) {
         setDrawerError(res.message || 'Không thể ghi nhận nhật ký mở két.');
       } else {
         setDrawerReason('');
         setDrawerModalOpen(false);
+        setDrawerIdempotencyKey(generateIdempotencyKey());
       }
     } finally {
       setSubmitting(false);
@@ -325,6 +355,7 @@ export function ShiftSettlementView({
         actualCountedCash: parsedCountedCash,
         closingDenominations: Object.keys(closingDenoms).length > 0 ? closingDenoms : undefined,
         discrepancyReason: reason.trim() || undefined,
+        idempotencyKey: settleIdempotencyKey,
       });
       if (!res.ok) {
         if (res.code === 'DISCREPANCY_REASON_REQUIRED') {
@@ -332,12 +363,14 @@ export function ShiftSettlementView({
             res.message ||
               'Phát hiện chênh lệch tiền mặt so với sổ cái — bắt buộc nhập lý do giải trình.'
           );
+          setSettleIdempotencyKey(generateIdempotencyKey());
           setSettleError(null);
         } else {
           setSettleError(res.message || 'Không thể chốt ca thu ngân.');
         }
       } else {
         setDiscrepancyRequiredMsg(null);
+        setSettleIdempotencyKey(generateIdempotencyKey());
       }
     } finally {
       setSubmitting(false);
@@ -463,6 +496,11 @@ export function ShiftSettlementView({
             </tbody>
           </table>
         </div>
+      ) : (!initialized || loading) && !shift ? (
+        <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-sand-200 bg-white p-12 text-center shadow-warm">
+          <Loader2 className="h-7 w-7 animate-spin text-primary-500" />
+          <p className="text-sm font-semibold text-muted">Đang tải thông tin ca thu ngân...</p>
+        </div>
       ) : !shift || shift.status === 'CLOSED' ? (
         /* MÀN HÌNH MỞ CA MỚI (chưa có ca OPEN / PENDING_APPROVAL hoặc ca trước đã CLOSED) */
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -486,6 +524,7 @@ export function ShiftSettlementView({
               onChange={(next, total) => {
                 setOpeningDenoms(next);
                 setOpeningCashStr(String(total));
+                setOpenIdempotencyKey(generateIdempotencyKey());
               }}
               title="Kiểm đếm mệnh giá đầu ca"
             />
@@ -498,6 +537,7 @@ export function ShiftSettlementView({
                   value={openingCashStr}
                   onChange={(e) => {
                     setOpeningCashStr(e.target.value);
+                    setOpenIdempotencyKey(generateIdempotencyKey());
                     if (Object.keys(openingDenoms).length > 0) setOpeningDenoms({});
                   }}
                   placeholder="VD: 2000000"
@@ -610,7 +650,11 @@ export function ShiftSettlementView({
                 <div className="flex flex-wrap items-center gap-2 print:hidden">
                   <button
                     type="button"
-                    onClick={() => setDrawerModalOpen(true)}
+                    onClick={() => {
+                      setDrawerError(null);
+                      setDrawerIdempotencyKey(generateIdempotencyKey());
+                      setDrawerModalOpen(true);
+                    }}
                     className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-sand-300 bg-sand-100 px-3 text-xs font-bold text-ink hover:bg-sand-200"
                   >
                     <LockOpen className="h-4 w-4 text-primary-500" />
@@ -619,7 +663,10 @@ export function ShiftSettlementView({
                   <button
                     type="button"
                     onClick={() => {
-                      setPayoutOpen((v) => !v);
+                      setPayoutOpen((v) => {
+                        if (!v) setPayoutIdempotencyKey(generateIdempotencyKey());
+                        return !v;
+                      });
                       setPayoutError(null);
                     }}
                     className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-primary-200 bg-primary-50 px-3 text-xs font-bold text-primary-700 hover:bg-primary-100"
@@ -655,6 +702,7 @@ export function ShiftSettlementView({
                       value={payoutAmountStr}
                       onChange={(e) => {
                         setPayoutAmountStr(e.target.value);
+                        setPayoutIdempotencyKey(generateIdempotencyKey());
                         setPayoutApproval(null);
                       }}
                       placeholder="VD: 150000"
@@ -825,6 +873,7 @@ export function ShiftSettlementView({
                             <button
                               type="button"
                               onClick={() => {
+                                setReconcileError(null);
                                 setReconcileTarget(pn);
                                 setActualSpentStr(String(pn.amount));
                                 setReceiptUrlStr(pn.receiptImageUrl ?? '');
@@ -888,6 +937,7 @@ export function ShiftSettlementView({
                   onChange={(next, total) => {
                     setClosingDenoms(next);
                     setCountedStr(String(total));
+                    setSettleIdempotencyKey(generateIdempotencyKey());
                   }}
                   title="Kiểm đếm mệnh giá cuối ca"
                 />
@@ -1135,6 +1185,12 @@ export function ShiftSettlementView({
                 onUploadingChange={setReceiptUploading}
                 disabled={submitting}
               />
+              {reconcileError && (
+                <div className="flex items-center gap-2 rounded-lg border border-danger-200 bg-kds-overdue-bg p-2.5 text-xs font-semibold text-danger-600">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>{reconcileError}</span>
+                </div>
+              )}
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
