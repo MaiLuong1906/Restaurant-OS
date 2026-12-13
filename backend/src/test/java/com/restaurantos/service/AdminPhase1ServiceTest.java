@@ -16,9 +16,12 @@ import com.restaurantos.entity.PaymentEntity;
 import com.restaurantos.entity.RoleEntity;
 import com.restaurantos.entity.TableEntity;
 import com.restaurantos.entity.UserEntity;
+import com.restaurantos.exception.BusinessException;
 import com.restaurantos.repository.AdminAuditLogRepository;
 import com.restaurantos.repository.BillRepository;
+import com.restaurantos.repository.CashDrawerEventRepository;
 import com.restaurantos.repository.CashShiftPayoutRepository;
+import com.restaurantos.security.JwtTokenProvider;
 import com.restaurantos.repository.CashShiftRepository;
 import com.restaurantos.repository.InventoryItemRepository;
 import com.restaurantos.repository.KitchenWastageRepository;
@@ -77,6 +80,8 @@ class AdminPhase1ServiceTest {
     @Mock private LeaveRequestRepository leaveRequestRepository;
     @Mock private InventoryItemRepository inventoryItemRepository;
     @Mock private AuthService authService;
+    @Mock private CashDrawerEventRepository drawerEventRepository;
+    @Mock private JwtTokenProvider jwtTokenProvider;
 
     private UserEntity mockUser(UUID id, String roleCode, String name) {
         RoleEntity role = RoleEntity.builder().id(UUID.randomUUID()).code(roleCode).name(roleCode).build();
@@ -91,8 +96,9 @@ class AdminPhase1ServiceTest {
 
     private PosShiftService newPosShiftService() {
         return new PosShiftService(
-                cashShiftRepository, payoutRepository, billRepository, paymentRepository,
-                userRepository, auditLogRepository, messagingTemplateProvider);
+                cashShiftRepository, payoutRepository, drawerEventRepository, billRepository, paymentRepository,
+                tableRepository, userRepository, auditLogRepository, jwtTokenProvider,
+                new ObjectMapper(), messagingTemplateProvider);
     }
 
     private AdminBillService newAdminBillService() {
@@ -559,7 +565,9 @@ class AdminPhase1ServiceTest {
                 new PosShiftDtos.SettleShiftRequest(shiftId, 900_000L, "   ", "settle-1"),
                 "settle-1",
                 managerId
-        )).isInstanceOf(ResponseStatusException.class);
+        )).isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo("DISCREPANCY_REASON_REQUIRED");
     }
 
     @Test

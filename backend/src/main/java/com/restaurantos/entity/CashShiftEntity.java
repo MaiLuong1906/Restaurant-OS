@@ -8,6 +8,8 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -89,6 +91,16 @@ public class CashShiftEntity {
 
     @Column(name = "settle_idempotency_key", unique = true, length = 100)
     private String settleIdempotencyKey;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "opening_denominations", columnDefinition = "jsonb", nullable = false)
+    @Builder.Default
+    private String openingDenominations = "{}";
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "closing_denominations", columnDefinition = "jsonb", nullable = false)
+    @Builder.Default
+    private String closingDenominations = "{}";
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
