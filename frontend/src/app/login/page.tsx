@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { authService } from '@/lib/auth-service';
 import { ApiError } from '@/lib/api-client';
 import { useAuthStore } from '@/stores/useAuthStore';
@@ -20,6 +20,7 @@ import {
 import { normalizeLoginIdentifier, resolveSafeRedirect } from './login-helpers';
 
 function StaffLoginContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const fromParam = searchParams.get('from');
 
@@ -48,11 +49,11 @@ function StaffLoginContent() {
     if (!hasHydrated || authState !== 'FORM') return;
     if (isStaffAuthenticated && staffUser) {
       const destination = resolveSafeRedirect(fromParam, staffUser.role, permissions);
-      window.location.assign(destination);
+      router.replace(destination);
     }
-  }, [hasHydrated, isStaffAuthenticated, staffUser, permissions, authState, fromParam]);
+  }, [hasHydrated, isStaffAuthenticated, staffUser, permissions, authState, fromParam, router]);
 
-  // Auto redirect sau khi đăng nhập thành công (full navigation để đồng bộ cookie với middleware)
+  // Auto redirect sau khi đăng nhập thành công (client-side replace giữ nguyên Zustand state, tránh flash /login)
   React.useEffect(() => {
     if (authState !== 'SUCCESS') return;
     const timer = setTimeout(() => {
@@ -61,10 +62,10 @@ function StaffLoginContent() {
         loggedInUser?.role || staffUser?.role,
         useAuthStore.getState().permissions,
       );
-      window.location.assign(destination);
-    }, 500);
+      router.replace(destination);
+    }, 350);
     return () => clearTimeout(timer);
-  }, [authState, fromParam, loggedInUser, staffUser]);
+  }, [authState, fromParam, loggedInUser, staffUser, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
