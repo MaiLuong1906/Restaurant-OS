@@ -48,22 +48,30 @@ export function PosPaymentAlertsBell({
   }, [open]);
 
   // Hợp nhất thông báo realtime STOMP với các bàn đang chờ thanh toán (status = LOCKED / BILLING)
+  // Tự động ẩn các thông báo mà bàn tương ứng đã thanh toán xong / chuyển sang IDLE hoặc CLEANING
   const combinedItems = React.useMemo(() => {
+    const tableById = new Map(tables.map((t) => [t.id, t]));
     const seenTableIds = new Set<string>();
-    const list = paymentAlerts.map((a) => {
-      seenTableIds.add(a.tableId);
-      return {
-        id: a.id,
-        tableId: a.tableId,
-        tableNumber: a.tableNumber,
-        orderCode: a.orderCode,
-        paymentMethod: a.paymentMethod,
-        finalAmount: a.finalAmount,
-        timestamp: a.timestamp,
-        read: a.read,
-        isRealtime: true,
-      };
-    });
+    const list = paymentAlerts
+      .filter((a) => {
+        const tbl = tableById.get(a.tableId);
+        if (!tbl) return true;
+        return tbl.status !== 'IDLE' && tbl.status !== 'CLEANING';
+      })
+      .map((a) => {
+        seenTableIds.add(a.tableId);
+        return {
+          id: a.id,
+          tableId: a.tableId,
+          tableNumber: a.tableNumber,
+          orderCode: a.orderCode,
+          paymentMethod: a.paymentMethod,
+          finalAmount: a.finalAmount,
+          timestamp: a.timestamp,
+          read: a.read,
+          isRealtime: true,
+        };
+      });
 
     for (const t of tables) {
       if (t.status === 'LOCKED' && !seenTableIds.has(t.id)) {

@@ -190,16 +190,17 @@ function MenuCustomerContent() {
 
   useTableSessionGuard(mounted);
 
-  // Chặn tuyệt đối truy cập /order khi chưa có phiên bàn hợp lệ (tableToken === null)
-  // để tránh thêm món vào giỏ cục bộ ảo không đồng bộ STOMP với chủ bàn
+  // Chặn tuyệt đối truy cập & thao tác đặt món trên /order khi chưa có phiên bàn hợp lệ
   const hasValidTableSession = Boolean(tableId && tableToken && (isTableHost || pinVerified));
 
   useEffect(() => {
-    if (!mounted) return;
-    if (tableId && tableToken && !pinVerified) return;
-    if (!hasValidTableSession) {
-      router.replace('/menu');
+    if (!mounted || hasValidTableSession) return;
+    if (tableId && tableToken && !pinVerified) {
+      // Đưa về màn hình QR để xác thực lại mã PIN 4 số
+      router.replace(`/qr/${tableId}?token=${encodeURIComponent(tableToken)}`);
+      return;
     }
+    router.replace('/menu');
   }, [mounted, tableId, tableToken, pinVerified, hasValidTableSession, router]);
 
   const displayTable = mounted ? (tableNumber || 'Bàn chưa chọn') : 'Bàn...';
@@ -248,6 +249,7 @@ function MenuCustomerContent() {
 
   const handleQuickAdd = (dish: CustomerDish, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (!hasValidTableSession) return;
     triggerHaptic(15);
     // Nếu món có nhóm tùy chọn bắt buộc chọn -> mở modal chi tiết để khách chọn
     if (dish.optionGroups && dish.optionGroups.some((g) => g.isRequired && g.items.length > 0)) {
@@ -263,6 +265,7 @@ function MenuCustomerContent() {
     e: React.MouseEvent
   ) => {
     e.stopPropagation();
+    if (!hasValidTableSession) return;
     triggerHaptic(10);
     updateQuantity(dishId, delta);
   };

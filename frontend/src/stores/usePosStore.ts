@@ -2097,7 +2097,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
       const latestShift = get().shift;
       const mergedMemberIdSet = new Set((table.mergedMemberTables ?? []).map((m) => m.tableId));
 
-      set({
+      set((state) => ({
         tables: latestTables.map((t) =>
           t.id === tableId || mergedMemberIdSet.has(t.id)
             ? {
@@ -2119,6 +2119,9 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
               }
             : t
         ),
+        paymentAlerts: state.paymentAlerts.filter(
+          (a) => a.tableId !== tableId && !mergedMemberIdSet.has(a.tableId)
+        ),
         shift: {
           ...latestShift,
           cashSales: isCash ? latestShift.cashSales + payable : latestShift.cashSales,
@@ -2129,7 +2132,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         lastActionToast: `Quyết toán thành công ${table.label} (${payable.toLocaleString(
           'vi-VN'
         )} ₫). Bàn đã chuyển sang Cần dọn.`,
-      });
+      }));
       void get().fetchCurrentShift();
       return true;
     } catch (err) {
@@ -2167,16 +2170,17 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
     const prevTableSnapshot = { ...table };
     const isUuidTable = UUID_V4_REGEX.test(tableId);
 
-    set({
+    set((state) => ({
       tables: tables.map((t) =>
         t.id === tableId
           ? { ...t, status: 'IDLE', staff: '', guests: 0, seatedMin: 0, items: [] }
           : t
       ),
+      paymentAlerts: state.paymentAlerts.filter((a) => a.tableId !== tableId),
       lastActionToast: isUuidTable
         ? `Đang xác nhận dọn xong ${table.label} với máy chủ...`
         : `${table.label} đã dọn xong và sẵn sàng đón khách mới.`,
-    });
+    }));
 
     if (isUuidTable) {
       fetchApi(`/tables/${tableId}/status`, {
