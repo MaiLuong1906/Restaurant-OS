@@ -27,6 +27,7 @@ import io.jsonwebtoken.JwtException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -75,6 +76,12 @@ public class BillingService {
     private final VietQrProperties vietQrProperties;
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
     private final ObjectProvider<TableSessionService> tableSessionServiceProvider;
+
+    @Autowired(required = false)
+    private AdminPromotionService adminPromotionService;
+
+    @Autowired(required = false)
+    private com.restaurantos.repository.DishRepository dishRepository;
 
     /**
      * POST /api/v1/customer/orders/{orderId}/request-payment
@@ -292,6 +299,41 @@ public class BillingService {
         // 3. Công thức tiền tệ nguyên VND khớp tuyệt đối chk_bills_math_balance (V3)
         long subtotal = computeSubtotalFromItems(order, orderItems);
         long discountAmount = (request != null && request.discountAmount() != null) ? request.discountAmount() : 0L;
+        String discountReason = request != null ? trimToNull(request.discountReason()) : null;
+        boolean promotionApplied = false;
+
+        // Tích hợp trực tiếp chiến dịch Khuyến mãi / Happy Hour (UC_OWN_08) vào giao dịch thanh toán POS
+        if (request != null && request.promotionId() != null) {
+            if (adminPromotionService == null) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Dịch vụ khuyến mãi hiện chưa sẵn sàng.");
+            }
+            List<String> orderCategories = List.of();
+            if (dishRepository != null && orderItems != null && !orderItems.isEmpty()) {
+                Set<UUID> dishIds = orderItems.stream()
+                        .filter(i -> !"REJECTED".equalsIgnoreCase(i.getStatus()) && i.getDishId() != null)
+                        .map(OrderItemEntity::getDishId)
+                        .collect(java.util.stream.Collectors.toSet());
+                if (!dishIds.isEmpty()) {
+                    orderCategories = dishRepository.findAllById(dishIds).stream()
+                            .map(com.restaurantos.entity.DishEntity::getCategory)
+                            .filter(c -> c != null && !c.isBlank())
+                            .distinct()
+                            .toList();
+                }
+            }
+            var promoRes = adminPromotionService.consumePromotion(
+                    request.promotionId(),
+                    subtotal,
+                    orderCategories,
+                    order.getId(),
+                    "SETTLE-PROMO-" + normalizedKey
+            );
+            discountAmount = promoRes.discountAmountVnd() != null ? promoRes.discountAmountVnd() : 0L;
+            discountReason = "Khuyến mãi " + promoRes.promotionCode()
+                    + (promoRes.promotionName() != null ? " - " + promoRes.promotionName() : "");
+            promotionApplied = true;
+        }
+
         if (discountAmount < 0 || discountAmount > subtotal) {
             throw BusinessException.badRequest(
                     "INVALID_DISCOUNT_AMOUNT",
@@ -300,8 +342,9 @@ public class BillingService {
         }
 
         // M3: Kiểm tra trần giảm giá theo Role (OWNER 100% / MANAGER 20% / CASHIER 5%) & bắt buộc PIN duyệt khi vượt trần
+        // (Chiết khấu từ chiến dịch khuyến mãi do Chủ quán kích hoạt sẵn được miễn duyệt PIN thủ công)
         UUID approvedDiscountBy = null;
-        if (discountAmount > 0 && subtotal > 0) {
+        if (!promotionApplied && discountAmount > 0 && subtotal > 0) {
             int discountPercent = (int) Math.ceil((discountAmount * 100.0) / subtotal);
             UserRole effectiveRole = cashierRole != null ? cashierRole : UserRole.CASHIER;
             int roleCeiling = effectiveRole.getDefaultDiscountCeiling();
@@ -369,7 +412,7 @@ public class BillingService {
                     .billCode(billCode)
                     .subtotal(subtotal)
                     .discountAmount(discountAmount)
-                    .discountReason(request != null ? trimToNull(request.discountReason()) : null)
+                    .discountReason(discountReason)
                     .taxAmount(taxAmount)
                     .serviceCharge(serviceCharge)
                     .finalAmount(finalAmount)

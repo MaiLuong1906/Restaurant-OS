@@ -12,6 +12,7 @@ import {
   Boxes,
   ClipboardList,
   ClipboardCheck,
+  Tag,
   Calendar,
   DollarSign,
   ShieldCheck,
@@ -57,6 +58,7 @@ const NAV_GROUPS: NavGroup[] = [
     groupTitle: '2.0 Thực đơn & Kho BOM',
     items: [
       { label: 'Master Menu & BOM', href: '/menu-bom', icon: UtensilsCrossed },
+      { label: 'Khuyến mãi & Happy Hour', href: '/promotions', icon: Tag },
       { label: 'Tồn kho & Nhập PO', href: '/inventory', icon: Boxes },
       { label: 'Đơn mua hàng (PO)', href: '/inventory/purchase-orders', icon: ClipboardList },
       { label: 'Kiểm kê & Trả hàng NCC', href: '/inventory/audits', icon: ClipboardCheck },
