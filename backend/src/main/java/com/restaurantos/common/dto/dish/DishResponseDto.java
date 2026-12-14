@@ -48,9 +48,12 @@ public record DishResponseDto(
         java.util.List<ComboItemResponse> comboItems,
 
         @Schema(description = "Danh sách các nhóm tùy chọn (Kích cỡ, Độ cay, Topping)")
-        java.util.List<DishOptionGroupDto> optionGroups
+        java.util.List<DishOptionGroupDto> optionGroups,
+
+        @Schema(description = "Số suất còn lại có thể phục vụ (từ phần ăn mặc định, null nếu không giới hạn)", example = "10")
+        Integer availablePortions
 ) {
-    // Secondary constructor giữ tương thích ngược với code cũ và unit tests
+    // Secondary constructors giữ tương thích ngược với code cũ và unit tests
     public DishResponseDto(
             UUID id,
             String name,
@@ -66,13 +69,41 @@ public record DishResponseDto(
             Instant updatedAt,
             java.util.List<ComboItemResponse> comboItems
     ) {
-        this(id, name, description, price, category, categoryId, imageUrl, isAvailable, isCombo, soldOutReason, createdAt, updatedAt, comboItems, java.util.Collections.emptyList());
+        this(id, name, description, price, category, categoryId, imageUrl, isAvailable, isCombo, soldOutReason, createdAt, updatedAt, comboItems, java.util.Collections.emptyList(), null);
+    }
+
+    public DishResponseDto(
+            UUID id,
+            String name,
+            String description,
+            Long price,
+            String category,
+            UUID categoryId,
+            String imageUrl,
+            Boolean isAvailable,
+            Boolean isCombo,
+            String soldOutReason,
+            Instant createdAt,
+            Instant updatedAt,
+            java.util.List<ComboItemResponse> comboItems,
+            java.util.List<DishOptionGroupDto> optionGroups
+    ) {
+        this(id, name, description, price, category, categoryId, imageUrl, isAvailable, isCombo, soldOutReason, createdAt, updatedAt, comboItems, optionGroups, null);
     }
 
     public static DishResponseDto fromEntity(
             DishEntity entity,
             java.util.List<ComboItemResponse> comboItems,
             java.util.List<DishOptionGroupDto> optionGroups
+    ) {
+        return fromEntity(entity, comboItems, optionGroups, null);
+    }
+
+    public static DishResponseDto fromEntity(
+            DishEntity entity,
+            java.util.List<ComboItemResponse> comboItems,
+            java.util.List<DishOptionGroupDto> optionGroups,
+            Integer availablePortions
     ) {
         if (entity == null) {
             return null;
@@ -91,7 +122,8 @@ public record DishResponseDto(
                 entity.getCreatedAt(),
                 entity.getUpdatedAt(),
                 comboItems != null ? comboItems : java.util.Collections.emptyList(),
-                optionGroups != null ? optionGroups : java.util.Collections.emptyList()
+                optionGroups != null ? optionGroups : java.util.Collections.emptyList(),
+                availablePortions
         );
     }
 }

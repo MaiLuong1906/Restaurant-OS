@@ -27,6 +27,7 @@ export interface CustomerDishDto {
   isAvailable: boolean;
   isCombo?: boolean;
   soldOutReason?: string | null;
+  availablePortions?: number | null;
   createdAt?: string;
   updatedAt?: string;
   comboItems?: ComboItemDto[];
@@ -382,6 +383,8 @@ export function mapDtoToCustomerDish(dto: CustomerDishDto): CustomerDish {
     subCategory: subCat,
     imageUrl: dto.imageUrl && dto.imageUrl.trim() ? dto.imageUrl : FALLBACK_DISH_IMAGE,
     isAvailable: dto.isAvailable !== false,
+    soldOutReason: dto.soldOutReason ?? null,
+    availablePortions: typeof dto.availablePortions === 'number' ? dto.availablePortions : null,
     badge,
     badgeVariant,
     optionGroups: dto.optionGroups ?? [],

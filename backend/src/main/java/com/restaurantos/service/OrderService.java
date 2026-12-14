@@ -10,9 +10,9 @@ import com.restaurantos.enums.TableStatus;
 import com.restaurantos.exception.BusinessException;
 import com.restaurantos.repository.*;
 import com.restaurantos.security.CustomerTableAuthService;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -22,19 +22,23 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class OrderService {
 
@@ -48,6 +52,57 @@ public class OrderService {
     private final CustomerTableAuthService customerTableAuthService;
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
     private final ObjectProvider<TableCartService> tableCartServiceProvider;
+    private final DishRecipeRepository dishRecipeRepository;
+    private final InventoryItemRepository inventoryItemRepository;
+
+    public OrderService(
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            TableRepository tableRepository,
+            DishRepository dishRepository,
+            DishPortionRepository dishPortionRepository,
+            CustomerTableAuthService customerTableAuthService,
+            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider,
+            ObjectProvider<TableCartService> tableCartServiceProvider
+    ) {
+        this(
+                orderRepository,
+                orderItemRepository,
+                tableRepository,
+                dishRepository,
+                dishPortionRepository,
+                customerTableAuthService,
+                messagingTemplateProvider,
+                tableCartServiceProvider,
+                null,
+                null
+        );
+    }
+
+    @Autowired
+    public OrderService(
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            TableRepository tableRepository,
+            DishRepository dishRepository,
+            DishPortionRepository dishPortionRepository,
+            CustomerTableAuthService customerTableAuthService,
+            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider,
+            ObjectProvider<TableCartService> tableCartServiceProvider,
+            DishRecipeRepository dishRecipeRepository,
+            InventoryItemRepository inventoryItemRepository
+    ) {
+        this.orderRepository = orderRepository;
+        this.orderItemRepository = orderItemRepository;
+        this.tableRepository = tableRepository;
+        this.dishRepository = dishRepository;
+        this.dishPortionRepository = dishPortionRepository;
+        this.customerTableAuthService = customerTableAuthService;
+        this.messagingTemplateProvider = messagingTemplateProvider;
+        this.tableCartServiceProvider = tableCartServiceProvider;
+        this.dishRecipeRepository = dishRecipeRepository;
+        this.inventoryItemRepository = inventoryItemRepository;
+    }
 
     /**
      * Tạo đơn hàng mới. Idempotent nếu FE truyền idempotencyKey.
@@ -122,10 +177,14 @@ public class OrderService {
             throw new IllegalArgumentException("Đơn hàng phải có ít nhất 1 món.");
         }
 
-        // 4. Build order items & tính tổng tiền (gom toàn bộ món hết hàng / chưa có portion để báo chính xác từng món)
+        // 4. Build order items & tính tổng tiền (gom toàn bộ món hết hàng / không đủ suất / thiếu nguyên liệu BOM)
         long totalAmount = 0L;
         List<OrderItemEntity> itemEntities = new ArrayList<>();
         List<Map<String, String>> unavailableItems = new ArrayList<>();
+        Map<UUID, DishEntity> dishCache = new HashMap<>();
+        Map<UUID, DishPortionEntity> portionCache = new HashMap<>();
+        Map<UUID, Integer> requestedQtyByPortion = new LinkedHashMap<>();
+        Map<UUID, DishEntity> dishByPortionId = new HashMap<>();
         Instant now = Instant.now();
 
         for (OrderDtos.OrderItemRequest itemReq : req.items()) {
@@ -134,8 +193,8 @@ public class OrderService {
             }
 
             UUID dishUuid = parseUuid(itemReq.dishId(), "dishId");
-            DishEntity dish = dishRepository.findById(dishUuid)
-                    .orElseThrow(() -> new IllegalArgumentException("Món không tồn tại: " + itemReq.dishId()));
+            DishEntity dish = dishCache.computeIfAbsent(dishUuid, id -> dishRepository.findById(id)
+                    .orElseThrow(() -> new IllegalArgumentException("Món không tồn tại: " + itemReq.dishId())));
 
             if (Boolean.FALSE.equals(dish.getIsAvailable())) {
                 unavailableItems.add(Map.of(
@@ -150,6 +209,7 @@ public class OrderService {
             }
 
             // Determine portion and unit price
+            DishPortionEntity resolvedPortion;
             UUID portionId;
             Long unitPrice;
             String portionName;
@@ -168,6 +228,7 @@ public class OrderService {
                     ));
                     continue;
                 }
+                resolvedPortion = specifiedPortion;
                 portionId = specifiedPortion.getId();
                 unitPrice = specifiedPortion.getPrice();
                 portionName = specifiedPortion.getPortionName();
@@ -188,10 +249,15 @@ public class OrderService {
                     continue;
                 }
 
-                portionId = anyPortion.get().getId();
-                portionName = anyPortion.get().getPortionName();
-                unitPrice = anyPortion.get().getPrice();
+                resolvedPortion = anyPortion.get();
+                portionId = resolvedPortion.getId();
+                portionName = resolvedPortion.getPortionName();
+                unitPrice = resolvedPortion.getPrice();
             }
+
+            portionCache.put(portionId, resolvedPortion);
+            dishByPortionId.put(portionId, dish);
+            requestedQtyByPortion.merge(portionId, itemReq.quantity(), Integer::sum);
 
             // 3. Nếu là món Combo, ưu tiên giá Combo (dish.price) cho đơn hàng hiện tại (không sửa menu)
             if (Boolean.TRUE.equals(dish.getIsCombo())) {
@@ -228,6 +294,96 @@ public class OrderService {
                     .build());
         }
 
+        // 4.1 Kiểm tra giới hạn số suất còn lại (available_portions) cho từng phần ăn trong đơn
+        for (Map.Entry<UUID, Integer> entry : requestedQtyByPortion.entrySet()) {
+            DishPortionEntity portion = portionCache.get(entry.getKey());
+            DishEntity dish = dishByPortionId.get(entry.getKey());
+            if (portion != null && portion.getAvailablePortions() != null
+                    && entry.getValue() > portion.getAvailablePortions()) {
+                int avail = Math.max(0, portion.getAvailablePortions());
+                unavailableItems.add(Map.of(
+                        "dishId", dish.getId().toString(),
+                        "dishName", dish.getName(),
+                        "code", "INSUFFICIENT_PORTIONS",
+                        "reason", avail == 0
+                                ? "Đã hết suất phục vụ"
+                                : "Chỉ còn " + avail + " suất phục vụ (bạn đang đặt " + entry.getValue() + ")"
+                ));
+            }
+        }
+
+        // 4.2 Kiểm tra đủ tồn kho nguyên liệu BOM cho các món nấu tươi trước khi xác nhận đơn (tránh nhận đơn ảo / trừ kho âm)
+        if (dishRecipeRepository != null && inventoryItemRepository != null && !itemEntities.isEmpty()) {
+            Map<UUID, Integer> rawDishQty = new LinkedHashMap<>();
+            for (OrderItemEntity item : itemEntities) {
+                DishEntity dish = dishCache.get(item.getDishId());
+                if (dish != null && !Boolean.TRUE.equals(dish.getIsBatchCooked())) {
+                    rawDishQty.merge(dish.getId(), item.getQuantity(), Integer::sum);
+                }
+            }
+            if (!rawDishQty.isEmpty()) {
+                List<DishRecipeEntity> recipes = dishRecipeRepository.findByDishIdIn(rawDishQty.keySet());
+                if (recipes != null && !recipes.isEmpty()) {
+                    Map<UUID, BigDecimal> requiredByInvId = new LinkedHashMap<>();
+                    Map<UUID, Set<UUID>> dishesUsingInvId = new HashMap<>();
+                    for (DishRecipeEntity recipe : recipes) {
+                        if (recipe.getInventoryItemId() == null) {
+                            continue;
+                        }
+                        int qty = rawDishQty.getOrDefault(recipe.getDishId(), 0);
+                        if (qty <= 0) {
+                            continue;
+                        }
+                        BigDecimal perServing = DishBomService.calculateEffectiveQuantity(
+                                recipe.getQuantityRequired(), recipe.getWastageRate());
+                        BigDecimal needed = perServing.multiply(BigDecimal.valueOf(qty))
+                                .setScale(3, RoundingMode.HALF_UP);
+                        if (needed.compareTo(BigDecimal.ZERO) > 0) {
+                            requiredByInvId.merge(recipe.getInventoryItemId(), needed, BigDecimal::add);
+                            dishesUsingInvId
+                                    .computeIfAbsent(recipe.getInventoryItemId(), k -> new java.util.LinkedHashSet<>())
+                                    .add(recipe.getDishId());
+                        }
+                    }
+                    if (!requiredByInvId.isEmpty()) {
+                        Map<UUID, InventoryItemEntity> invById = inventoryItemRepository
+                                .findAllById(requiredByInvId.keySet())
+                                .stream()
+                                .collect(Collectors.toMap(InventoryItemEntity::getId, inv -> inv, (a, b) -> a));
+                        Set<UUID> flaggedDishIds = unavailableItems.stream()
+                                .map(m -> m.get("dishId"))
+                                .filter(Objects::nonNull)
+                                .map(UUID::fromString)
+                                .collect(Collectors.toSet());
+                        for (Map.Entry<UUID, BigDecimal> reqEntry : requiredByInvId.entrySet()) {
+                            InventoryItemEntity inv = invById.get(reqEntry.getKey());
+                            if (inv == null) {
+                                continue;
+                            }
+                            BigDecimal currentStock = inv.getCurrentStock() != null
+                                    ? inv.getCurrentStock()
+                                    : BigDecimal.ZERO;
+                            if (currentStock.compareTo(reqEntry.getValue()) < 0) {
+                                for (UUID affectedDishId : dishesUsingInvId.getOrDefault(inv.getId(), Set.of())) {
+                                    if (flaggedDishIds.add(affectedDishId)) {
+                                        DishEntity affectedDish = dishCache.get(affectedDishId);
+                                        if (affectedDish != null) {
+                                            unavailableItems.add(Map.of(
+                                                    "dishId", affectedDish.getId().toString(),
+                                                    "dishName", affectedDish.getName(),
+                                                    "code", "INSUFFICIENT_STOCK",
+                                                    "reason", "Không đủ nguyên liệu (" + inv.getName() + ")"
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (!unavailableItems.isEmpty()) {
             List<String> dishNames = unavailableItems.stream()
                     .map(m -> m.get("dishName"))
@@ -236,10 +392,24 @@ public class OrderService {
             String joinedNames = String.join(", ", dishNames);
             boolean hasSoldOut = unavailableItems.stream()
                     .anyMatch(m -> "DISH_SOLD_OUT".equals(m.get("code")));
-            String code = hasSoldOut ? "DISH_SOLD_OUT" : unavailableItems.get(0).get("code");
+            boolean hasInsufficientPortions = unavailableItems.stream()
+                    .anyMatch(m -> "INSUFFICIENT_PORTIONS".equals(m.get("code")));
+            boolean hasInsufficientStock = unavailableItems.stream()
+                    .anyMatch(m -> "INSUFFICIENT_STOCK".equals(m.get("code")));
+            String code = hasSoldOut
+                    ? "DISH_SOLD_OUT"
+                    : hasInsufficientPortions
+                        ? "INSUFFICIENT_PORTIONS"
+                        : hasInsufficientStock
+                            ? "INSUFFICIENT_STOCK"
+                            : unavailableItems.get(0).get("code");
             String message = hasSoldOut
                     ? "Món tạm hết: " + joinedNames
-                    : "Món chưa sẵn sàng phục vụ (" + joinedNames + "). Vui lòng xóa món này hoặc liên hệ nhân viên.";
+                    : hasInsufficientPortions
+                        ? "Không đủ suất phục vụ: " + joinedNames + ". Vui lòng giảm số lượng."
+                        : hasInsufficientStock
+                            ? "Không đủ nguyên liệu chế biến cho: " + joinedNames + ". Vui lòng giảm số lượng hoặc chọn món khác."
+                            : "Món chưa sẵn sàng phục vụ (" + joinedNames + "). Vui lòng xóa món này hoặc liên hệ nhân viên.";
             throw BusinessException.badRequest(
                     code,
                     message,

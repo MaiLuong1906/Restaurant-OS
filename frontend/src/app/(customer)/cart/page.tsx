@@ -249,7 +249,9 @@ export default function CustomerCartPage() {
       if (
         errorCode === 'DISH_SOLD_OUT' ||
         errorCode === 'DISH_NO_PORTION' ||
-        errorCode === 'INVALID_PORTION'
+        errorCode === 'INVALID_PORTION' ||
+        errorCode === 'INSUFFICIENT_PORTIONS' ||
+        errorCode === 'INSUFFICIENT_STOCK'
       ) {
         const nextUnavailable: Record<string, { dishName: string; reason: string }> = {};
         const detailItems = apiErr.details?.unavailableItems;
@@ -271,9 +273,11 @@ export default function CustomerCartPage() {
 
         setErrorType('sold_out');
         setErrorMessage(
-          affectedNames.length > 0
-            ? `Các món sau hiện bếp không thể tiếp nhận: ${affectedNames.join(', ')}.`
-            : rawMessage || 'Có món ăn trong giỏ tạm hết hàng.'
+          errorCode === 'INSUFFICIENT_PORTIONS' || errorCode === 'INSUFFICIENT_STOCK'
+            ? rawMessage || `Không đủ số lượng/nguyên liệu cho: ${affectedNames.join(', ')}. Vui lòng giảm số lượng.`
+            : affectedNames.length > 0
+              ? `Các món sau hiện bếp không thể tiếp nhận: ${affectedNames.join(', ')}.`
+              : rawMessage || 'Có món ăn trong giỏ tạm hết hàng.'
         );
       } else if (
         errorCode === 'TABLE_LOCKED' ||

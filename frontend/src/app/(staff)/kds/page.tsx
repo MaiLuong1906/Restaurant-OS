@@ -264,7 +264,14 @@ export default function KitchenDisplayScreen() {
       client.onConnect = (frame) => {
         if (prevOnConnect) prevOnConnect(frame);
         subscribeOrders();
+        // Rule 03: Bắt buộc gọi REST sync ngay khi STOMP kết nối lại để không bỏ sót đơn lúc mất mạng
+        fetchTickets(true);
       };
+
+      const handleOnline = () => {
+        fetchTickets(true);
+      };
+      window.addEventListener('online', handleOnline);
 
       if (client.connected) {
         subscribeOrders();
@@ -275,6 +282,17 @@ export default function KitchenDisplayScreen() {
       intervalId = setInterval(() => {
         fetchTickets(true);
       }, 10000);
+
+      return () => {
+        window.removeEventListener('online', handleOnline);
+        window.removeEventListener('beforeunload', handleBeforeUnload);
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+        if (intervalId) clearInterval(intervalId);
+        if (client) {
+          client.onConnect = prevOnConnect ?? (() => {});
+        }
+        stompSub?.unsubscribe();
+      };
     }
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);

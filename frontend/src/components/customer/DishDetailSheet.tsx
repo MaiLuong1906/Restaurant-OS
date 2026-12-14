@@ -316,13 +316,30 @@ export function DishDetailSheet({
           </div>
 
           {!isAvailable && (
-            <div className="rounded-xl bg-amber-50 border border-amber-200/80 p-3 text-xs text-amber-900 flex items-center gap-2.5">
-              <Info className="h-4 w-4 shrink-0 text-amber-700" />
-              <span>
-                Món ăn này hiện đang tạm hết phục vụ tại bếp. Quý khách vui lòng tham khảo các món ăn khác trong thực đơn.
-              </span>
+            <div className="rounded-xl bg-amber-50 border border-amber-200/80 p-3 text-xs text-amber-900 flex items-start gap-2.5">
+              <Info className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" />
+              <div className="space-y-0.5">
+                <p className="font-semibold">Món ăn này hiện đang tạm hết phục vụ tại bếp.</p>
+                {dish.soldOutReason ? (
+                  <p className="text-amber-800">Lý do: {dish.soldOutReason}</p>
+                ) : (
+                  <p className="text-amber-800">Quý khách vui lòng tham khảo các món ăn khác trong thực đơn.</p>
+                )}
+              </div>
             </div>
           )}
+
+          {isAvailable &&
+            typeof dish.availablePortions === 'number' &&
+            dish.availablePortions > 0 &&
+            dish.availablePortions <= 5 && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200/80 px-3 py-2 text-xs text-amber-900 flex items-center gap-2">
+                <Info className="h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  Sắp hết món — bếp chỉ còn <strong className="font-bold">{dish.availablePortions} suất</strong> phục vụ.
+                </span>
+              </div>
+            )}
 
           {/* DYNAMIC OPTION GROUPS (Từ Backend & Master BOM) */}
           {hasDynamicOptions && dish.optionGroups && dish.optionGroups.map((group) => {
@@ -595,9 +612,20 @@ export function DishDetailSheet({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setQuantity((q) => q + 1)}
+                  disabled={
+                    typeof dish.availablePortions === 'number' &&
+                    dish.availablePortions > 0 &&
+                    quantity >= dish.availablePortions
+                  }
+                  onClick={() =>
+                    setQuantity((q) =>
+                      typeof dish.availablePortions === 'number' && dish.availablePortions > 0
+                        ? Math.min(dish.availablePortions, q + 1)
+                        : q + 1
+                    )
+                  }
                   aria-label="Tăng số lượng"
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#fff8f6] text-[#1e1b1a] shadow-xs active:scale-90 transition-transform cursor-pointer"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#fff8f6] text-[#1e1b1a] shadow-xs active:scale-90 transition-transform cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Plus className="h-4 w-4" />
                 </button>
