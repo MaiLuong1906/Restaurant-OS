@@ -244,6 +244,7 @@ export default function SchedulePage() {
   return (
     <div className="min-h-screen bg-[#F6F4F0] text-[#141210] pb-24">
       <div className="max-w-xl mx-auto px-4 py-4 space-y-4">
+        <h1 className="sr-only">{view === 'B6' ? 'Lịch ca' : view === 'B7' ? 'Đăng ký ca' : 'Đổi ca'}</h1>
         {/* Thanh chuyển nhanh 3 phân hệ B6 / B7 / B8 */}
         <div
           role="tablist"

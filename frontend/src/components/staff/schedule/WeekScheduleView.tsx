@@ -36,20 +36,6 @@ export function WeekScheduleView({
 }: WeekScheduleViewProps) {
   return (
     <div className="space-y-4">
-      {/* Header B6 */}
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-bold text-[#2B2118]">Lịch ca</h1>
-        </div>
-        <button
-          type="button"
-          onClick={() => onOpenSwap()}
-          className="px-4 py-2 bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold rounded-lg shadow-sm min-h-[48px] flex items-center justify-center transition-colors"
-        >
-          Đổi ca
-        </button>
-      </div>
-
       {/* Card tóm tắt tuần */}
       <div className="bg-white rounded-lg border border-[#E9E4DC] p-4 shadow-xs space-y-2 text-sm">
         <div className="flex justify-between items-center py-1">
