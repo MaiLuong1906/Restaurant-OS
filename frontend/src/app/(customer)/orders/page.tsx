@@ -22,7 +22,6 @@ import {
   Check,
   ChefHat,
   Utensils,
-  Sparkles,
   Clock,
   Flame,
   CheckCircle2,
@@ -518,7 +517,7 @@ export default function CustomerOrdersTrackingPage() {
                           : 'bg-[#efe6e4] text-[#56423c]'
                       }`}
                     >
-                      <Sparkles className="h-3.5 w-3.5" />
+                      <Utensils className="h-3.5 w-3.5" />
                     </div>
                     <span className="mt-1.5 text-[11px] text-[#56423c]">
                       Dùng bữa
@@ -610,7 +609,7 @@ export default function CustomerOrdersTrackingPage() {
                               </div>
                             ) : item.status === 'READY' ? (
                               <div className="flex items-center gap-1 rounded-full bg-[#00873a]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#006b2c]">
-                                <Sparkles className="h-3.5 w-3.5" />
+                                <CheckCircle2 className="h-3.5 w-3.5" />
                                 <span>Sẵn sàng lên món</span>
                               </div>
                             ) : item.status === 'REJECTED' ? (

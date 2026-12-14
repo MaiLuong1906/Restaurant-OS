@@ -36,14 +36,14 @@ describe('useCartStore - Quản lý giỏ hàng & Tính tiền nguyên VND', () 
     expect(useCartStore.getState().getTotalAmount()).toBe(150000);
   });
 
-  it('phải tính đúng tổng tiền món theo giá portion và không tính gộp extraPrice tách rời', () => {
+  it('phải tính đúng tổng tiền món bao gồm phụ thu extraPrice của option/topping', () => {
     const store = useCartStore.getState();
     store.addItem(MOCK_DISH, [
       { name: 'Topping', selected: 'Thịt bò thêm', extraPrice: 20000 },
     ]);
 
-    // Tổng tiền giỏ hàng tính theo giá món (portion), phụ thu hiển thị dạng ghi chú
-    expect(useCartStore.getState().getTotalAmount()).toBe(75000);
+    // 75.000 (giá món) + 20.000 (phụ thu topping) = 95.000 VND
+    expect(useCartStore.getState().getTotalAmount()).toBe(95000);
   });
 
   it('phải giữ nguyên idempotencyKey khi retry sau lỗi và chỉ sinh mới khi giỏ thay đổi', () => {

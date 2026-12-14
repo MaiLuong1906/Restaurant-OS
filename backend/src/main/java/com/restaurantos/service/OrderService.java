@@ -1,5 +1,7 @@
 package com.restaurantos.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restaurantos.common.enums.DishCategory;
 import com.restaurantos.dto.OrderDtos;
 import com.restaurantos.dto.TableOrderRealtimeEvent;
@@ -35,6 +37,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Slf4j
 public class OrderService {
+
+    private static final ObjectMapper OPTIONS_MAPPER = new ObjectMapper();
 
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
@@ -196,6 +200,10 @@ public class OrderService {
                 }
                 portionName = "Combo";
             }
+
+            // 4. Cộng phụ thu Option/Topping (Server-authoritative: đọc trực tiếp extraPrice từ JSONB dishes.options)
+            long optionsExtraPrice = computeOptionsExtraPrice(dish.getOptions(), itemReq.selectedOptionIds());
+            unitPrice = unitPrice + optionsExtraPrice;
 
             totalAmount += unitPrice * itemReq.quantity();
 
@@ -696,5 +704,44 @@ public class OrderService {
                 order.getCreatedAt(),
                 itemResponses
         );
+    }
+
+    private long computeOptionsExtraPrice(String optionsJson, List<String> selectedOptionIds) {
+        if (optionsJson == null || optionsJson.isBlank() || selectedOptionIds == null || selectedOptionIds.isEmpty()) {
+            return 0L;
+        }
+        try {
+            JsonNode root = OPTIONS_MAPPER.readTree(optionsJson);
+            if (!root.isArray()) {
+                return 0L;
+            }
+            java.util.Set<String> wanted = new java.util.HashSet<>();
+            for (String rawId : selectedOptionIds) {
+                if (rawId != null && !rawId.isBlank()) {
+                    wanted.add(rawId.trim());
+                }
+            }
+            if (wanted.isEmpty()) {
+                return 0L;
+            }
+            long extra = 0L;
+            for (JsonNode group : root) {
+                JsonNode items = group.path("items");
+                if (!items.isArray()) continue;
+                for (JsonNode item : items) {
+                    String id = item.path("id").asText("");
+                    if (id.isEmpty() || !wanted.contains(id)) continue;
+                    if (item.has("isAvailable") && !item.path("isAvailable").asBoolean(true)) continue;
+                    long price = item.path("extraPrice").asLong(0L);
+                    if (price > 0L) {
+                        extra += price;
+                    }
+                }
+            }
+            return extra;
+        } catch (Exception ex) {
+            log.warn("Không thể phân tích JSONB options để tính phụ thu: {}", ex.getMessage());
+            return 0L;
+        }
     }
 }

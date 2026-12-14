@@ -86,6 +86,11 @@ export function TicketDetailDrawer({
         .filter((a): a is string => Boolean(a && a.length > 0))
     )
   );
+  // Nếu mọi món đều mang cùng 1 cảnh báo dị ứng chung của bàn (đã hiển thị ở banner đỏ trên đầu) thì không lặp lại dưới từng món
+  const isUniformTableAllergy =
+    allergies.length === 1 &&
+    ticket.items.length > 0 &&
+    ticket.items.every((i) => i.allergy?.trim() === allergies[0]);
 
   const entryTime = new Date(ticket.createdAt).toLocaleTimeString('vi-VN', {
     hour: '2-digit',
@@ -243,7 +248,7 @@ export function TicketDetailDrawer({
                       {item.notes && (
                         <p className="text-xs text-ops-muted mt-0.5">&bull; {item.notes}</p>
                       )}
-                      {item.allergy && (
+                      {item.allergy && !isUniformTableAllergy && (
                         <span className="inline-block mt-1 text-[11px] font-bold text-danger-700 bg-danger-50 px-2 py-0.5 rounded border border-danger-200">
                           Dị ứng: {item.allergy}
                         </span>

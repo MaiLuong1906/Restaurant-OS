@@ -91,7 +91,7 @@ export function DishFormModal({
   const [errors, setErrors] = React.useState<Partial<Record<keyof FormState | 'combo' | 'image' | 'options', string>>>({});
   const [isDragging, setIsDragging] = React.useState(false);
   const [isUploadingImage, setIsUploadingImage] = React.useState(false);
-  const [storageType, setStorageType] = React.useState<'supabase' | 'base64' | null>(() => {
+  const [, setStorageType] = React.useState<'supabase' | 'base64' | null>(() => {
     if (!dish?.imageUrl) return null;
     return dish.imageUrl.startsWith('data:') ? 'base64' : 'supabase';
   });
@@ -422,16 +422,6 @@ export function DishFormModal({
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <p className="text-xs font-bold text-stone-900 truncate">Ảnh món ăn đã chọn</p>
-                  {storageType === 'supabase' && (
-                    <span className="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded font-mono font-bold">
-                      ☁️ Supabase CDN
-                    </span>
-                  )}
-                  {storageType === 'base64' && (
-                    <span className="text-xs bg-stone-100 text-stone-600 border border-stone-200 px-2 py-0.5 rounded font-mono font-bold">
-                      📦 Base64
-                    </span>
-                  )}
                 </div>
                 <p className="text-xs text-stone-500 mt-0.5">Định dạng PNG, JPG, WEBP</p>
                 <div className="flex items-center gap-2 mt-2">

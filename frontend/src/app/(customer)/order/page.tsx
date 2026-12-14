@@ -10,7 +10,7 @@ import {
   triggerHaptic,
 } from '@/lib/customer-menu-data';
 import { customerMenuService } from '@/services/customerMenuService';
-import { formatVND } from '@/lib/utils';
+import { formatVND, matchesVietnameseSearch } from '@/lib/utils';
 import { CustomerHeader } from '@/components/customer/CustomerHeader';
 import {
   CustomerBottomNav,
@@ -190,6 +190,19 @@ function MenuCustomerContent() {
 
   useTableSessionGuard(mounted);
 
+  // Chặn tuyệt đối truy cập & thao tác đặt món trên /order khi chưa có phiên bàn hợp lệ
+  const hasValidTableSession = Boolean(tableId && tableToken && (isTableHost || pinVerified));
+
+  useEffect(() => {
+    if (!mounted || hasValidTableSession) return;
+    if (tableId && tableToken && !pinVerified) {
+      // Đưa về màn hình QR để xác thực lại mã PIN 4 số
+      router.replace(`/qr/${tableId}?token=${encodeURIComponent(tableToken)}`);
+      return;
+    }
+    router.replace('/menu');
+  }, [mounted, tableId, tableToken, pinVerified, hasValidTableSession, router]);
+
   const displayTable = mounted ? (tableNumber || 'Bàn chưa chọn') : 'Bàn...';
   const cartCount = mounted ? getTotalItemCount() : 0;
   const cartTotal = mounted ? getTotalAmount() : 0;
@@ -204,22 +217,21 @@ function MenuCustomerContent() {
     }
   };
 
-  // Filter dishes for Menu view
+  // Filter dishes for Menu view (hỗ trợ tiếng Việt không dấu)
   const menuDishes = dishes.filter((dish) => {
     if (activeCategory !== 'ALL' && dish.subCategory !== activeCategory) {
       return false;
     }
     if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
       return (
-        dish.name.toLowerCase().includes(q) ||
-        (dish.description && dish.description.toLowerCase().includes(q))
+        matchesVietnameseSearch(dish.name, searchQuery) ||
+        matchesVietnameseSearch(dish.description, searchQuery)
       );
     }
     return true;
   });
 
-  // Filter dishes for Search & Discovery view
+  // Filter dishes for Search & Discovery view (hỗ trợ tiếng Việt không dấu)
   const searchResults = dishes.filter((dish) => {
     if (activeMood === 'VEG' && !dish.isVegetarian) return false;
     if (activeMood === 'SPICY' && !dish.isSpicy) return false;
@@ -227,10 +239,9 @@ function MenuCustomerContent() {
     if (activeMood === 'REFRESH' && !dish.isRefreshing) return false;
 
     if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
       return (
-        dish.name.toLowerCase().includes(q) ||
-        (dish.description && dish.description.toLowerCase().includes(q))
+        matchesVietnameseSearch(dish.name, searchQuery) ||
+        matchesVietnameseSearch(dish.description, searchQuery)
       );
     }
     return true;
@@ -238,6 +249,7 @@ function MenuCustomerContent() {
 
   const handleQuickAdd = (dish: CustomerDish, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (!hasValidTableSession) return;
     triggerHaptic(15);
     // Nếu món có nhóm tùy chọn bắt buộc chọn -> mở modal chi tiết để khách chọn
     if (dish.optionGroups && dish.optionGroups.some((g) => g.isRequired && g.items.length > 0)) {
@@ -253,6 +265,7 @@ function MenuCustomerContent() {
     e: React.MouseEvent
   ) => {
     e.stopPropagation();
+    if (!hasValidTableSession) return;
     triggerHaptic(10);
     updateQuantity(dishId, delta);
   };
@@ -925,17 +938,17 @@ function MenuCustomerContent() {
                   {cartCount}
                 </span>
               </div>
-              <div className="flex flex-col">
-                <div className="flex items-center gap-1.5">
+              <div className="flex flex-col min-w-0">
+                <div className="flex items-center gap-1.5 whitespace-nowrap">
                   <span className="text-xs font-semibold text-[#f8efed]">
-                    {cartCount} món đã chọn
+                    {cartCount} món
                   </span>
-                  <span className="h-1 w-1 rounded-full bg-[#89726a]" />
-                  <span className="text-[11px] font-bold text-[#7ffc97]">
+                  <span className="h-1 w-1 rounded-full bg-[#89726a] shrink-0" />
+                  <span className="text-[11px] font-bold text-[#7ffc97] truncate">
                     {displayTable}
                   </span>
                 </div>
-                <span className="ops-nums font-display text-sm font-bold text-[#ffdbcf]">
+                <span className="ops-nums font-display text-sm font-bold text-[#ffdbcf] whitespace-nowrap">
                   {formatVND(cartTotal)}
                 </span>
               </div>

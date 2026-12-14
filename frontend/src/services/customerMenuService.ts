@@ -46,6 +46,7 @@ export interface CreateCustomerOrderItemRequest {
   quantity: number;
   notes?: string | null;
   allergyNote?: string | null;
+  selectedOptionIds?: string[] | null;
 }
 
 export interface CreateCustomerOrderRequest {

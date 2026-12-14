@@ -106,7 +106,16 @@ public class BomStockDeductionService {
         UUID performedBy = getCurrentUserId();
         Instant now = Instant.now();
 
-        // Bước 1: Khóa dish_portions theo thứ tự UUID cố định & trừ suất đã sơ chế (có idempotency guard trên dish_portion_ledger)
+        // Nạp trước thông tin món (1 truy vấn) để phân luồng Kho 3 Tầng:
+        // - Món nấu mẻ sẵn (is_batch_cooked = TRUE): ưu tiên trừ available_portions (Tầng C) trước, thiếu mới trừ BOM thô.
+        // - Món nấu tươi theo đơn (is_batch_cooked = FALSE): trừ thẳng nguyên liệu thô theo công thức BOM (dish_recipes).
+        Set<UUID> allEligibleDishIds = eligibleItems.stream()
+                .map(OrderItemEntity::getDishId)
+                .collect(Collectors.toSet());
+        Map<UUID, DishEntity> dishById = dishRepository.findAllById(allEligibleDishIds).stream()
+                .collect(Collectors.toMap(DishEntity::getId, d -> d, (a, b) -> a));
+
+        // Bước 1: Khóa dish_portions theo thứ tự UUID cố định & trừ suất đã sơ chế (chỉ áp dụng cho món nấu mẻ sẵn)
         Map<UUID, Integer> rawServingsByItemId = new LinkedHashMap<>();
         Map<UUID, DishPortionEntity> lockedPortions = new HashMap<>();
         Set<UUID> dirtyPortionIds = new HashSet<>();
@@ -114,37 +123,41 @@ public class BomStockDeductionService {
 
         for (OrderItemEntity item : eligibleItems) {
             int requestedQty = item.getQuantity();
-            DishPortionEntity portion = resolveAndLockPortion(item, lockedPortions);
+            DishEntity dish = dishById.get(item.getDishId());
+            boolean isBatchCooked = dish != null && Boolean.TRUE.equals(dish.getIsBatchCooked());
             int remainingRaw = requestedQty;
 
-            if (portion != null) {
-                // Idempotency guard sau khi đã giữ PESSIMISTIC_WRITE lock trên dòng dish_portions
-                boolean alreadyDeductedFromPrep = dishPortionLedgerRepository
-                        .existsByPortionIdAndReferenceIdAndReason(
-                                portion.getId(), item.getId(), PORTION_LEDGER_REASON_SALE_ORDER);
-                if (alreadyDeductedFromPrep) {
-                    continue;
-                }
+            if (isBatchCooked) {
+                DishPortionEntity portion = resolveAndLockPortion(item, lockedPortions);
+                if (portion != null) {
+                    // Idempotency guard sau khi đã giữ PESSIMISTIC_WRITE lock trên dòng dish_portions
+                    boolean alreadyDeductedFromPrep = dishPortionLedgerRepository
+                            .existsByPortionIdAndReferenceIdAndReason(
+                                    portion.getId(), item.getId(), PORTION_LEDGER_REASON_SALE_ORDER);
+                    if (alreadyDeductedFromPrep) {
+                        continue;
+                    }
 
-                if (portion.getAvailablePortions() != null && portion.getAvailablePortions() > 0) {
-                    int avail = portion.getAvailablePortions();
-                    int fromPrep = Math.min(avail, requestedQty);
-                    int newAvail = avail - fromPrep;
-                    portion.setAvailablePortions(newAvail);
-                    dirtyPortionIds.add(portion.getId());
-                    portionLedgerEntries.add(DishPortionLedgerEntity.builder()
-                            .id(UUID.randomUUID())
-                            .portionId(portion.getId())
-                            .changeQty(-fromPrep)
-                            .balanceAfter(newAvail)
-                            .reason(PORTION_LEDGER_REASON_SALE_ORDER)
-                            .referenceId(item.getId())
-                            .performedBy(performedBy)
-                            .createdAt(now)
-                            .build());
-                    remainingRaw = requestedQty - fromPrep;
-                    log.debug("Trừ {} suất đã sơ chế (portion {}) cho orderItem {}, còn lại {} suất trừ nguyên liệu thô",
-                            fromPrep, portion.getId(), item.getId(), remainingRaw);
+                    if (portion.getAvailablePortions() != null && portion.getAvailablePortions() > 0) {
+                        int avail = portion.getAvailablePortions();
+                        int fromPrep = Math.min(avail, requestedQty);
+                        int newAvail = avail - fromPrep;
+                        portion.setAvailablePortions(newAvail);
+                        dirtyPortionIds.add(portion.getId());
+                        portionLedgerEntries.add(DishPortionLedgerEntity.builder()
+                                .id(UUID.randomUUID())
+                                .portionId(portion.getId())
+                                .changeQty(-fromPrep)
+                                .balanceAfter(newAvail)
+                                .reason(PORTION_LEDGER_REASON_SALE_ORDER)
+                                .referenceId(item.getId())
+                                .performedBy(performedBy)
+                                .createdAt(now)
+                                .build());
+                        remainingRaw = requestedQty - fromPrep;
+                        log.debug("Trừ {} suất đã sơ chế (portion {}) cho orderItem {}, còn lại {} suất trừ nguyên liệu thô",
+                                fromPrep, portion.getId(), item.getId(), remainingRaw);
+                    }
                 }
             }
 

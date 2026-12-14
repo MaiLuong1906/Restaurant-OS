@@ -123,7 +123,6 @@ class BomStockDeductionServiceTest {
                 .costPerUnit(200_000L)
                 .build();
 
-        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.empty());
         when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of(recipe));
         when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
         when(inventoryTransactionRepository.findByIdempotencyKey(
@@ -177,6 +176,12 @@ class BomStockDeductionServiceTest {
                 .quantity(2)
                 .build();
 
+        DishEntity batchDish = DishEntity.builder()
+                .id(dishId)
+                .name("Cơm Tấm")
+                .isBatchCooked(true)
+                .build();
+        when(dishRepository.findAllById(Set.of(dishId))).thenReturn(List.of(batchDish));
         when(dishPortionRepository.findByIdForUpdate(portionId)).thenReturn(Optional.of(portion));
         when(dishPortionLedgerRepository.existsByPortionIdAndReferenceIdAndReason(
                 portionId, orderItemId, BomStockDeductionService.PORTION_LEDGER_REASON_SALE_ORDER))
@@ -214,6 +219,12 @@ class BomStockDeductionServiceTest {
                 .quantity(2)
                 .build();
 
+        DishEntity batchDish = DishEntity.builder()
+                .id(dishId)
+                .name("Cơm Tấm")
+                .isBatchCooked(true)
+                .build();
+        when(dishRepository.findAllById(Set.of(dishId))).thenReturn(List.of(batchDish));
         when(dishPortionRepository.findByIdForUpdate(portionId)).thenReturn(Optional.of(portion));
         when(dishPortionLedgerRepository.existsByPortionIdAndReferenceIdAndReason(
                 portionId, orderItemId, BomStockDeductionService.PORTION_LEDGER_REASON_SALE_ORDER))
@@ -269,6 +280,12 @@ class BomStockDeductionServiceTest {
                 .costPerUnit(200_000L)
                 .build();
 
+        DishEntity batchDish = DishEntity.builder()
+                .id(dishId)
+                .name("Phở Bò")
+                .isBatchCooked(true)
+                .build();
+        when(dishRepository.findAllById(Set.of(dishId))).thenReturn(List.of(batchDish));
         when(dishPortionRepository.findByIdForUpdate(portionId)).thenReturn(Optional.of(portion));
         when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of(recipe));
         when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
@@ -313,7 +330,6 @@ class BomStockDeductionServiceTest {
                 .costPerUnit(200_000L)
                 .build();
 
-        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.empty());
         when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of(recipe));
         when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
         when(inventoryTransactionRepository.findByIdempotencyKey(
@@ -387,7 +403,6 @@ class BomStockDeductionServiceTest {
                 .costPerUnit(350_000L)
                 .build();
 
-        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.empty());
         when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of(recipe));
         when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
         when(inventoryTransactionRepository.findByIdempotencyKey(any())).thenReturn(Optional.empty());
@@ -437,7 +452,6 @@ class BomStockDeductionServiceTest {
                 .costPerUnit(350_000L)
                 .build();
 
-        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.empty());
         when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of(recipe));
         when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
         when(inventoryTransactionRepository.findByIdempotencyKey(any())).thenReturn(Optional.empty());
@@ -489,7 +503,6 @@ class BomStockDeductionServiceTest {
                 .costPerUnit(30_000L)
                 .build();
 
-        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.empty());
         when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of(recipe));
         when(inventoryItemRepository.findByIdForUpdate(invId)).thenReturn(Optional.of(inv));
         when(inventoryTransactionRepository.findByIdempotencyKey(any())).thenReturn(Optional.empty());
@@ -515,7 +528,6 @@ class BomStockDeductionServiceTest {
                 .quantity(2)
                 .build();
 
-        when(dishPortionRepository.findDefaultByDishIdForUpdate(dishId)).thenReturn(Optional.empty());
         when(dishRecipeRepository.findByDishIdIn(Set.of(dishId))).thenReturn(List.of());
 
         service.deductForOrderItems(List.of(orderItem));

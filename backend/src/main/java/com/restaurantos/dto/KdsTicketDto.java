@@ -11,6 +11,18 @@ public record KdsTicketDto(
         String status,
         Instant slaDeadline,
         Instant createdAt,
-        List<KdsItemDto> items
+        List<KdsItemDto> items,
+        String customerNotes
 ) {
+    public KdsTicketDto(
+            UUID id,
+            String tableNo,
+            UUID tableId,
+            String status,
+            Instant slaDeadline,
+            Instant createdAt,
+            List<KdsItemDto> items
+    ) {
+        this(id, tableNo, tableId, status, slaDeadline, createdAt, items, null);
+    }
 }

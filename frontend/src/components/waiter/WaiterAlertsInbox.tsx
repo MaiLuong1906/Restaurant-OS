@@ -5,6 +5,8 @@ import {
   Bell,
   Check,
   CheckCheck,
+  CheckCircle2,
+  ChefHat,
   CreditCard,
   AlertTriangle,
   ShieldAlert,
@@ -83,6 +85,9 @@ function stripLeadingEmoji(text: string): string {
  */
 export function WaiterAlertsInbox() {
   const realtimeAlerts = useWaiterStore((s) => s.realtimeAlerts);
+  const tables = useWaiterStore((s) => s.tables);
+  const confirmItemServed = useWaiterStore((s) => s.confirmItemServed);
+  const servingItemIds = useWaiterStore((s) => s.servingItemIds);
   const markAllRealtimeAlertsRead = useWaiterStore(
     (s) => s.markAllRealtimeAlertsRead
   );
@@ -110,7 +115,22 @@ export function WaiterAlertsInbox() {
   }, [open]);
 
   const alerts = mounted ? realtimeAlerts : [];
+  // Tự động đồng bộ danh sách món READY từ bếp — biến mất ngay khi Waiter xác nhận lên món (SERVED)
+  const readyDishes = React.useMemo(() => {
+    if (!mounted) return [];
+    return Object.values(tables).flatMap((table) =>
+      table.confirmedItems
+        .filter((item) => item.status === 'ready')
+        .map((item) => ({
+          ...item,
+          tableName: table.name,
+          tableGeneralNote: table.generalNote,
+        }))
+    );
+  }, [mounted, tables]);
+
   const unreadCount = alerts.filter((a) => !a.read).length;
+  const totalBadgeCount = unreadCount + readyDishes.length;
 
   const handleToggle = () => {
     setOpen((prev) => !prev);
@@ -123,28 +143,28 @@ export function WaiterAlertsInbox() {
         type="button"
         onClick={handleToggle}
         aria-label={
-          unreadCount > 0
-            ? `Mở hòm thư thông báo (${unreadCount} chưa đọc)`
+          totalBadgeCount > 0
+            ? `Mở hòm thư thông báo (${totalBadgeCount} chờ xử lý)`
             : 'Mở hòm thư thông báo'
         }
         aria-expanded={open}
         aria-haspopup="dialog"
         className={cn(
           'fixed top-3 right-3 md:top-4 md:right-5 z-50 flex h-11 w-11 items-center justify-center rounded-full border bg-white shadow-md transition-all cursor-pointer active:scale-95',
-          unreadCount > 0
+          totalBadgeCount > 0
             ? 'border-[#8C1D2C]/40 text-[#8C1D2C] hover:bg-[#8C1D2C]/5'
             : 'border-[#E9E4DC] text-[#2B2118] hover:bg-neutral-50'
         )}
-        title="Hòm thư thông báo & Yêu cầu khách"
+        title="Hòm thư thông báo & Món sẵn sàng lên bàn"
       >
         <Bell className="h-5 w-5" />
-        {unreadCount > 0 ? (
+        {totalBadgeCount > 0 ? (
           <>
             <span
               className="absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#8C1D2C] px-1 text-[11px] font-bold text-white shadow-xs"
               aria-hidden="true"
             >
-              {unreadCount > 9 ? '9+' : unreadCount}
+              {totalBadgeCount > 9 ? '9+' : totalBadgeCount}
             </span>
             <span
               className="absolute -top-1 -right-1 h-5 w-5 rounded-full bg-[#8C1D2C]/50 animate-ping pointer-events-none"
@@ -182,8 +202,8 @@ export function WaiterAlertsInbox() {
                     Hòm thư thông báo
                   </h2>
                   <p className="text-[11px] text-[#7A6A58]">
-                    {alerts.length > 0
-                      ? `${alerts.length} thông báo${unreadCount > 0 ? ` • ${unreadCount} chưa đọc` : ''}`
+                    {readyDishes.length > 0 || alerts.length > 0
+                      ? `${readyDishes.length} món chờ lên bàn • ${alerts.length} thông báo`
                       : 'Tự động lưu 20 yêu cầu gần nhất'}
                   </p>
                 </div>
@@ -223,8 +243,64 @@ export function WaiterAlertsInbox() {
             ) : null}
 
             {/* List */}
-            <div className="flex-1 overflow-y-auto p-3 space-y-2.5 bg-[#F6F4F0]/50">
-              {alerts.length === 0 ? (
+            <div className="flex-1 overflow-y-auto p-3 space-y-3 bg-[#F6F4F0]/50">
+              {/* Khu vực 1: Món bếp vừa làm xong (READY) — tự biến mất khi xác nhận lên món */}
+              {readyDishes.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-emerald-800">
+                      <ChefHat className="h-3.5 w-3.5 text-emerald-700" />
+                      <span>Món sẵn sàng lên bàn ({readyDishes.length})</span>
+                    </span>
+                  </div>
+                  {readyDishes.map((dish) => (
+                    <div
+                      key={dish.id}
+                      className="rounded-xl border border-emerald-200 bg-white p-3 shadow-xs space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="inline-block rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                            {dish.tableName}
+                          </span>
+                          <p className="mt-1 text-xs font-bold text-[#141210]">
+                            {dish.qty}× {dish.name}
+                          </p>
+                          {dish.allergyNote ? (
+                            <p className="mt-1 text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5">
+                              Dị ứng: {dish.allergyNote}
+                            </p>
+                          ) : null}
+                          {dish.note ? (
+                            <p className="mt-1 text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                              Ghi chú: {dish.note}
+                            </p>
+                          ) : null}
+                          {dish.tableGeneralNote ? (
+                            <p className="mt-1 text-[10px] font-semibold text-amber-900 bg-amber-50/70 border border-amber-200/80 rounded px-1.5 py-0.5">
+                              Lưu ý bàn: {dish.tableGeneralNote}
+                            </p>
+                          ) : null}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={Boolean(servingItemIds[dish.id])}
+                        onClick={() => void confirmItemServed(dish.tableId, dish.id)}
+                        className="w-full min-h-9 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>
+                          {servingItemIds[dish.id] ? 'Đang cập nhật...' : 'Xác nhận lên món'}
+                        </span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Khu vực 2: Yêu cầu hỗ trợ / Thông báo khác */}
+              {alerts.length === 0 && readyDishes.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-16 px-4 text-center">
                   <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#E9E4DC]/60 text-[#7A6A58]">
                     <Bell className="h-5 w-5" />

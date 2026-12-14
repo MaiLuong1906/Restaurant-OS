@@ -52,6 +52,7 @@ export default function WaitLayout({ children }: { children: React.ReactNode }) 
     let isActive = true;
     let alertSub: { unsubscribe: () => void } | null = null;
     let posTablesSub: { unsubscribe: () => void } | null = null;
+    let kdsOrdersSub: { unsubscribe: () => void } | null = null;
     const tableOrderSubs = tableOrderSubsRef.current;
 
     // Kéo dữ liệu mới nhất ngay khi vào /wait/*
@@ -102,6 +103,12 @@ export default function WaitLayout({ children }: { children: React.ReactNode }) 
         if (!isActive) return;
         scheduleSync();
       });
+
+      kdsOrdersSub?.unsubscribe();
+      kdsOrdersSub = client.subscribe('/topic/kds/orders', () => {
+        if (!isActive) return;
+        scheduleSync();
+      });
     };
 
     client.onWebSocketClose = () => {
@@ -122,6 +129,8 @@ export default function WaitLayout({ children }: { children: React.ReactNode }) 
       alertSub = null;
       posTablesSub?.unsubscribe();
       posTablesSub = null;
+      kdsOrdersSub?.unsubscribe();
+      kdsOrdersSub = null;
       tableOrderSubs.forEach((sub) => sub.unsubscribe());
       tableOrderSubs.clear();
       stompClientRef.current = null;
@@ -146,7 +155,16 @@ export default function WaitLayout({ children }: { children: React.ReactNode }) 
 
     currentIds.forEach((id) => {
       if (!subs.has(id)) {
-        const sub = client.subscribe(`/topic/table/${id}/orders`, () => {
+        const sub = client.subscribe(`/topic/table/${id}/orders`, (message) => {
+          try {
+            const evt = JSON.parse(message.body) as { status?: string; type?: string };
+            if (evt.status?.toUpperCase() === 'READY') {
+              const tableName = useWaiterStore.getState().tables[id]?.name || 'Bàn';
+              showToast(`Bếp vừa xong món cho ${tableName} — Sẵn sàng lên món!`);
+            }
+          } catch {
+            // Ignore malformed frame
+          }
           scheduleSync();
         });
         subs.set(id, sub);

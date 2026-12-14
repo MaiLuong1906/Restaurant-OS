@@ -9,7 +9,7 @@ import {
   LockOpen,
   Printer,
   RefreshCw,
-  Sparkles,
+  CheckCircle2,
   Tag,
   UserCheck,
 } from 'lucide-react';
@@ -22,6 +22,7 @@ import {
 import { useQuickActionIntentStore } from '@/stores/useQuickActionIntentStore';
 import { CashierTableArea, CashierTableStatus } from '@/types';
 import { SplitMergeModal } from '@/components/pos/SplitMergeModal';
+import { PosPaymentAlertsBell } from '@/components/pos/PosPaymentAlertsBell';
 import { SettlementSheet } from '@/components/pos/SettlementSheet';
 import { formatVND } from '@/lib/utils';
 import { useRouter } from 'next/navigation';
@@ -91,6 +92,7 @@ export default function PosFloorPage() {
     printReceiptEscPos,
     processCounterSettlement,
     markTableCleanDone,
+    openTableForGuests,
     setToast,
   } = usePosStore();
 
@@ -181,7 +183,13 @@ export default function PosFloorPage() {
             <h1 className="text-2xl font-extrabold text-ink">
               Quầy Thu Ngân &amp; Điều Phối Bàn
             </h1>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <PosPaymentAlertsBell
+                onOpenTableBill={(tableId) => {
+                  selectTable(tableId);
+                  setSettlementOpen(true);
+                }}
+              />
               <button
                 type="button"
                 onClick={() => {
@@ -524,19 +532,48 @@ export default function PosFloorPage() {
                 </div>
               ) : null}
 
-              {/* Nếu bàn cần dọn */}
-              {selectedTable.status === 'CLEANING' ? (
-                <div className="rounded-xl border border-sand-200 bg-cream p-4 text-center">
-                  <p className="text-sm font-bold text-ink">
-                    Bàn vừa thanh toán xong — đang chờ nhân viên dọn bàn
-                  </p>
+              {/* Nếu bàn đang trống -> Nút mở bàn gọn gàng */}
+              {selectedTable.status === 'IDLE' ? (
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-sand-200 bg-cream px-4 py-3">
+                  <span className="text-xs font-bold text-ink">Bàn đang trống</span>
+                  <button
+                    type="button"
+                    onClick={() => openTableForGuests(selectedTable.id)}
+                    className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-ops-brand hover:bg-ops-brand-dark px-4 text-xs font-bold text-white shadow-xs transition-colors"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>Mở bàn</span>
+                  </button>
+                </div>
+              ) : null}
+
+              {/* Nếu bàn đang phục vụ nhưng chưa có món -> Nút trả về Trống gọn gàng */}
+              {selectedTable.status === 'OCCUPIED' &&
+              selectedTable.items.length === 0 &&
+              !selectedTable.mergedIntoTableId ? (
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-sand-200 bg-cream/70 px-4 py-3">
+                  <span className="text-xs font-bold text-ink">Chưa có món gọi</span>
                   <button
                     type="button"
                     onClick={() => markTableCleanDone(selectedTable.id)}
-                    className="mt-3 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl bg-sage-700 px-5 text-xs font-bold text-white"
+                    className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-sand-300 bg-white hover:bg-sand-100 px-4 text-xs font-bold text-ink transition-colors"
                   >
-                    <Sparkles className="h-4 w-4" />
-                    <span>Xác nhận Đã dọn xong &rarr; Mở bàn trống</span>
+                    <span>Trả về Bàn trống</span>
+                  </button>
+                </div>
+              ) : null}
+
+              {/* Nếu bàn cần dọn */}
+              {selectedTable.status === 'CLEANING' ? (
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-sand-200 bg-cream px-4 py-3">
+                  <span className="text-xs font-bold text-ink">Chờ dọn bàn</span>
+                  <button
+                    type="button"
+                    onClick={() => markTableCleanDone(selectedTable.id)}
+                    className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-sage-700 hover:bg-sage-800 px-4 text-xs font-bold text-white transition-colors"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>Đã dọn xong</span>
                   </button>
                 </div>
               ) : null}
