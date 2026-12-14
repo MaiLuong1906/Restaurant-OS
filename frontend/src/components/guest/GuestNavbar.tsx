@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { SocialIconRow } from './GuestFooter';
 
 export interface GuestNavbarProps {
@@ -10,11 +10,16 @@ export interface GuestNavbarProps {
   solidBackdrop?: boolean;
   /** Callback mở modal đặt bàn khi đang ở Homepage */
   onBookTable?: () => void;
+  /** Nhãn nút Đặt bàn */
+  bookingLabel?: string;
 }
 
-export function GuestNavbar({ solidBackdrop = false, onBookTable }: GuestNavbarProps) {
-  const pathname = usePathname();
-  const router = useRouter();
+export function GuestNavbar({
+  solidBackdrop = false,
+  onBookTable,
+  bookingLabel = 'Đặt bàn',
+}: GuestNavbarProps) {
+  const pathname = usePathname() ?? '';
   const isHome = pathname === '/';
   const isMenu = pathname === '/menu' || pathname.startsWith('/menu/');
 
@@ -66,9 +71,7 @@ export function GuestNavbar({ solidBackdrop = false, onBookTable }: GuestNavbarP
     }
     if (isHome && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('phoco:open-booking'));
-      return;
     }
-    router.push('/#contact');
   };
 
   const navLinks = [
@@ -128,24 +131,42 @@ export function GuestNavbar({ solidBackdrop = false, onBookTable }: GuestNavbarP
             >
               Đăng nhập
             </Link>
-            <button
-              type="button"
-              onClick={handleBooking}
-              className="btn-book inline-flex items-center justify-center min-h-[48px] px-5 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-[opacity,background-color,transform] active:scale-[0.98] shadow-xs cursor-pointer"
-            >
-              Đặt bàn
-            </button>
+            {onBookTable ? (
+              <button
+                type="button"
+                onClick={handleBooking}
+                className="btn-book inline-flex items-center justify-center min-h-[48px] px-5 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-[opacity,background-color,transform] active:scale-[0.98] shadow-xs cursor-pointer"
+              >
+                {bookingLabel}
+              </button>
+            ) : (
+              <Link
+                href="/#contact"
+                className="btn-book inline-flex items-center justify-center min-h-[48px] px-5 py-2.5 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-sm font-semibold transition-[opacity,background-color,transform] active:scale-[0.98] shadow-xs"
+              >
+                {bookingLabel}
+              </Link>
+            )}
           </div>
 
           {/* Mobile Actions */}
           <div className="flex md:hidden items-center gap-2">
-            <button
-              type="button"
-              onClick={handleBooking}
-              className="btn-book inline-flex items-center justify-center min-h-[48px] px-4 py-2 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-xs font-semibold transition-[opacity,background-color,transform] active:scale-[0.98] cursor-pointer"
-            >
-              Đặt bàn
-            </button>
+            {onBookTable ? (
+              <button
+                type="button"
+                onClick={handleBooking}
+                className="btn-book inline-flex items-center justify-center min-h-[48px] px-4 py-2 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-xs font-semibold transition-[opacity,background-color,transform] active:scale-[0.98] cursor-pointer"
+              >
+                {bookingLabel}
+              </button>
+            ) : (
+              <Link
+                href="/#contact"
+                className="btn-book inline-flex items-center justify-center min-h-[48px] px-4 py-2 rounded-lg bg-[#8C1D2C] hover:bg-[#6F1623] text-white text-xs font-semibold transition-[opacity,background-color,transform] active:scale-[0.98]"
+              >
+                {bookingLabel}
+              </Link>
+            )}
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
