@@ -54,6 +54,10 @@ export function middleware(request: NextRequest) {
   const isKds = request.cookies.get('ros_kds')?.value === '1';
 
   if (!canAccessRoute(pathname, role, isKds)) {
+    // Đã đăng nhập nhưng không đủ quyền -> cho đi tiếp để RoleGuard hiển thị màn hình 403 (không chớp qua /login)
+    if (role || isKds) {
+      return NextResponse.next();
+    }
     const target = pathname.startsWith('/kds') ? '/kds/login' : '/login';
     const loginUrl = new URL(target, request.url);
     loginUrl.searchParams.set('from', pathname);

@@ -319,7 +319,7 @@ export const useAuthStore = create<AuthState>()(
         isKdsAuthenticated: state.isKdsAuthenticated,
       }),
       onRehydrateStorage: () => (state) => {
-        if (!state) return;
+        if (!state || typeof window === 'undefined') return;
         const staffExpired = state.isStaffAuthenticated && isIsoExpired(state.staffExpiresAt);
         const kdsExpired = state.isKdsAuthenticated && isIsoExpired(state.kdsSession?.expiresAt);
         if (staffExpired) {

@@ -2,21 +2,26 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { PHO_CO_DISHES, FALLBACK_DISH_IMAGE, CustomerDish } from '@/lib/customer-menu-data';
+import { FALLBACK_DISH_IMAGE, type CustomerDish } from '@/lib/customer-menu-data';
+import { customerMenuService } from '@/services/customerMenuService';
 import { RevealSection } from './RevealSection';
 import { TiltCard } from './TiltCard';
 
-const LOCAL_DISH_IMAGES: Record<string, string> = {
-  'dish-goi-ngo-sen': '/images/dishes/d2.jpg',
-  'dish-nem-ran': '/images/dishes/d1.jpg',
-  'dish-pho-cuon': '/images/dishes/d3.jpg',
-  'dish-bun-cha': '/images/dishes/d4.jpg',
-};
+function hasRealImage(dish: CustomerDish): boolean {
+  const url = dish.imageUrl?.trim() ?? '';
+  return url.length > 0 && !url.startsWith('data:image/svg+xml');
+}
 
 function DishCard({ dish }: { dish: CustomerDish }) {
-  const initialImg = LOCAL_DISH_IMAGES[dish.id] || '/images/dishes/d1.jpg';
-  const [imgSrc, setImgSrc] = React.useState<string>(initialImg);
+  const [imgSrc, setImgSrc] = React.useState<string>(
+    hasRealImage(dish) ? dish.imageUrl! : FALLBACK_DISH_IMAGE,
+  );
   const [hasFallback, setHasFallback] = React.useState(false);
+
+  React.useEffect(() => {
+    setImgSrc(hasRealImage(dish) ? dish.imageUrl! : FALLBACK_DISH_IMAGE);
+    setHasFallback(false);
+  }, [dish]);
 
   const handleImageError = () => {
     if (!hasFallback) {
@@ -49,7 +54,7 @@ function DishCard({ dish }: { dish: CustomerDish }) {
         <div>
           <h3 className="text-base font-bold text-white line-clamp-1">{dish.name}</h3>
           <p className="mt-1 text-xs text-[#f6efe6]/78 line-clamp-2 leading-relaxed">
-            {dish.description}
+            {dish.description || 'Hương vị truyền thống chế biến tươi mỗi ngày tại Nhà hàng Phố Cổ.'}
           </p>
         </div>
 
@@ -67,11 +72,44 @@ function DishCard({ dish }: { dish: CustomerDish }) {
 }
 
 export function FeaturedDishes() {
-  const featuredIds = ['dish-goi-ngo-sen', 'dish-nem-ran', 'dish-pho-cuon', 'dish-bun-cha'];
-  const dishes = PHO_CO_DISHES.filter((d) => featuredIds.includes(d.id));
+  const [dishes, setDishes] = React.useState<CustomerDish[]>([]);
+  const [loading, setLoading] = React.useState<boolean>(true);
+
+  React.useEffect(() => {
+    let active = true;
+    const loadFeatured = async () => {
+      setLoading(true);
+      try {
+        const data = await customerMenuService.getPublicDishes({ isAvailable: true });
+        if (!active) return;
+
+        // Ưu tiên món có ảnh thật & có badge (Bán chạy / Gợi ý / Đặc biệt), lấy tối đa 4 món
+        const available = data.filter((d) => d.isAvailable !== false);
+        const sorted = [...available].sort((a, b) => {
+          const scoreA = (hasRealImage(a) ? 2 : 0) + (a.badge ? 1 : 0);
+          const scoreB = (hasRealImage(b) ? 2 : 0) + (b.badge ? 1 : 0);
+          return scoreB - scoreA;
+        });
+        setDishes(sorted.slice(0, 4));
+      } catch {
+        if (active) setDishes([]);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    void loadFeatured();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
-    <section id="featured" data-bg-section="featured" className="section-exit relative overflow-hidden py-16 bg-transparent text-[#F5F2EA]">
+    <section
+      id="featured"
+      data-bg-section="featured"
+      className="section-exit relative overflow-hidden py-16 bg-transparent text-[#F5F2EA]"
+    >
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="text-center max-w-2xl mx-auto mb-10 title-scrim">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#8C1D2C] text-xs font-semibold text-[#F5F2EA] mb-3">
@@ -86,13 +124,32 @@ export function FeaturedDishes() {
         </div>
 
         {/* Grid: 1 col on mobile 390px, 2 on tablet, 4 on desktop 1440px */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {dishes.map((dish, idx) => (
-            <RevealSection key={dish.id} delayMs={idx * 110}>
-              <DishCard dish={dish} />
-            </RevealSection>
-          ))}
-        </div>
+        {loading ? (
+          <div
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6"
+            aria-busy="true"
+            aria-label="Đang tải món nổi bật"
+          >
+            {[1, 2, 3, 4].map((idx) => (
+              <div
+                key={idx}
+                className="glass-panel overflow-hidden h-[320px] animate-pulse bg-white/5"
+              />
+            ))}
+          </div>
+        ) : dishes.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            {dishes.map((dish, idx) => (
+              <RevealSection key={dish.id} delayMs={idx * 110}>
+                <DishCard dish={dish} />
+              </RevealSection>
+            ))}
+          </div>
+        ) : (
+          <div className="text-center py-8 text-sm text-[#f6efe6]/75">
+            Thực đơn đang được cập nhật. Vui lòng xem toàn bộ thực đơn bên dưới.
+          </div>
+        )}
 
         {/* Section Footer CTA */}
         <div className="mt-10 text-center">

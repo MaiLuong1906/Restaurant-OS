@@ -7,6 +7,7 @@ import { ShieldAlert, Lock, Loader2 } from 'lucide-react';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { authService } from '@/lib/auth-service';
 import { canAccessRoute, type PermissionCode } from '@/lib/rbac';
+import { homeHrefForRole } from '@/app/login/login-helpers';
 
 interface RoleGuardProps {
   requiredPermissions?: readonly PermissionCode[];
@@ -42,17 +43,18 @@ export function RoleGuard({
 
   React.useEffect(() => {
     setMounted(true);
-    if (useAuthStore.persist.hasHydrated()) {
-      setHasHydrated(true);
+    if (useAuthStore.getState().hasHydrated) {
       return;
     }
     const unsub = useAuthStore.persist.onFinishHydration(() => {
       setHasHydrated(true);
     });
+    // Chủ động rehydrate lại từ browser storage nếu store chưa thực sự hydrate trên client
+    void useAuthStore.persist.rehydrate();
     return unsub;
   }, [setHasHydrated]);
 
-  const hasHydrated = hasHydratedStore || (mounted && useAuthStore.persist.hasHydrated());
+  const hasHydrated = mounted && hasHydratedStore;
 
   const strictGuard = process.env.NEXT_PUBLIC_ENABLE_ROUTE_GUARD === 'true';
   const kdsValid = allowKdsSession && isKdsSessionValid();
@@ -77,7 +79,7 @@ export function RoleGuard({
     }
   }, [hasHydrated, isLoggedIn, strictGuard, loginHref, pathname, router]);
 
-  if (!hasHydrated && strictGuard) {
+  if (!hasHydrated) {
     return (
       <div className="min-h-[60vh] flex items-center justify-center p-6">
         <div className="flex items-center gap-2 text-sm text-ops-muted">
@@ -139,10 +141,10 @@ export function RoleGuard({
             </p>
           </div>
           <Link
-            href="/login"
-            className="inline-flex items-center justify-center px-5 py-2.5 border border-ops-border text-ops-ink text-xs font-bold uppercase tracking-wider rounded-lg hover:bg-ops-bg transition-colors"
+            href={staffUser ? homeHrefForRole(staffUser.role) : kdsValid ? '/kds' : '/login'}
+            className="inline-flex items-center justify-center px-5 py-2.5 bg-ops-brand text-white text-xs font-bold uppercase tracking-wider rounded-lg hover:bg-ops-brand-dark transition-colors"
           >
-            Quay lại
+            Quay về Trang chủ
           </Link>
         </div>
       </div>

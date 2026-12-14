@@ -83,6 +83,7 @@ const NAV_GROUPS: NavGroup[] = [
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const hasHydrated = useAuthStore((s) => s.hasHydrated);
   const staffUser = useAuthStore((s) => s.staffUser);
   const permissions = useAuthStore((s) => s.permissions);
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
@@ -115,16 +116,16 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     }
   }, [staffUser]);
 
-  // Lọc động thanh menu Sidebar theo quyền RBAC khi đã đăng nhập
+  // Lọc động thanh menu Sidebar theo quyền RBAC — không render menu đầy đủ trước khi hydrate để tránh Manager thấy menu Owner
   const visibleNavGroups = React.useMemo(() => {
-    if (!staffUser) return NAV_GROUPS;
+    if (!hasHydrated || !staffUser) return [];
     return NAV_GROUPS.map((group) => ({
       ...group,
       items: group.items.filter((item) =>
         canAccessRoute(item.href, staffUser.role, false, permissions),
       ),
     })).filter((group) => group.items.length > 0);
-  }, [staffUser, permissions]);
+  }, [hasHydrated, staffUser, permissions]);
   const [pinModalOpen, setPinModalOpen] = React.useState(false);
   const [pinPurpose, setPinPurpose] = React.useState('Xác thực quyền quản trị');
   const [pinInput, setPinInput] = React.useState('');
@@ -256,41 +257,53 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
           {/* Navigation Tree */}
           <nav className="p-4 space-y-5 flex-1" id="sidebar-nav">
-            {visibleNavGroups.map((group) => (
-              <div key={group.groupTitle} className="space-y-1">
-                <div className="px-3 py-1 flex items-center justify-between">
-                  <span className="font-mono text-xs uppercase tracking-wider text-stone-700 font-bold">
-                    {group.groupTitle}
-                  </span>
-                  {group.badge && (
-                    <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-stone-200 text-stone-800 font-bold">
-                      {group.badge}
-                    </span>
-                  )}
-                </div>
-                <div className="space-y-0.5">
-                  {group.items.map((item) => {
-                    const Icon = item.icon;
-                    const isActive = pathname === item.href;
-                    return (
-                      <Link
-                        key={item.href}
-                        href={item.href}
-                        className={cn(
-                          'flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors',
-                          isActive
-                            ? 'bg-ops-brand-light text-ops-brand border-l-4 border-ops-brand shadow-2xs font-bold'
-                            : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950 font-medium',
-                        )}
-                      >
-                        <Icon className={cn('h-4 w-4 shrink-0', isActive ? 'text-ops-brand' : 'text-stone-500')} />
-                        <span>{item.label}</span>
-                      </Link>
-                    );
-                  })}
-                </div>
+            {!hasHydrated ? (
+              <div className="space-y-4 animate-pulse px-2 pt-2" aria-label="Đang tải menu điều hướng">
+                {[1, 2, 3].map((idx) => (
+                  <div key={idx} className="space-y-2">
+                    <div className="h-3 w-28 rounded bg-stone-200" />
+                    <div className="h-9 w-full rounded-lg bg-stone-100" />
+                    <div className="h-9 w-full rounded-lg bg-stone-100" />
+                  </div>
+                ))}
               </div>
-            ))}
+            ) : (
+              visibleNavGroups.map((group) => (
+                <div key={group.groupTitle} className="space-y-1">
+                  <div className="px-3 py-1 flex items-center justify-between">
+                    <span className="font-mono text-xs uppercase tracking-wider text-stone-700 font-bold">
+                      {group.groupTitle}
+                    </span>
+                    {group.badge && (
+                      <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-stone-200 text-stone-800 font-bold">
+                        {group.badge}
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-0.5">
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = pathname === item.href;
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          className={cn(
+                            'flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors',
+                            isActive
+                              ? 'bg-ops-brand-light text-ops-brand border-l-4 border-ops-brand shadow-2xs font-bold'
+                              : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950 font-medium',
+                          )}
+                        >
+                          <Icon className={cn('h-4 w-4 shrink-0', isActive ? 'text-ops-brand' : 'text-stone-500')} />
+                          <span>{item.label}</span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))
+            )}
           </nav>
         </div>
       </aside>

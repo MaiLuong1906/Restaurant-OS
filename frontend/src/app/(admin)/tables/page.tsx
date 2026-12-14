@@ -108,7 +108,8 @@ export default function AdminTablesPage() {
     notes: '',
   });
 
-  // Toast & Stable Idempotency Keys (giữ nguyên key qua các lần retry cùng thao tác)  const syncDebounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Toast & Stable Idempotency Keys (giữ nguyên key qua các lần retry cùng thao tác)
+  const syncDebounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingOpKeysRef = React.useRef<Map<string, string>>(new Map());
 
   const getOrCreateStableKey = React.useCallback((signature: string): string => {
@@ -122,6 +123,15 @@ export default function AdminTablesPage() {
   const clearStableKey = React.useCallback((signature: string) => {
     pendingOpKeysRef.current.delete(signature);
   }, []);
+
+  const [confirmDialog, setConfirmDialog] = React.useState<{
+    open: boolean;
+    title: string;
+    message: string;
+    confirmLabel: string;
+    tone: 'warning' | 'danger';
+    onConfirm: () => Promise<void>;
+  } | null>(null);
 
   const showToast = React.useCallback((msg: string, tone: 'info' | 'error' = 'info') => {
     globalToast.show(msg, { variant: tone === 'error' ? 'error' : 'success' });
@@ -149,6 +159,7 @@ export default function AdminTablesPage() {
         setQrTableId(null);
         setMergeModalOpen(false);
         setBookingModalOpen(false);
+        setConfirmDialog(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -352,40 +363,52 @@ export default function AdminTablesPage() {
   };
 
   const handleDeleteTable = async (table: AdminTableDto) => {
-    const confirmed = window.confirm(
-      `Bạn có chắc muốn xóa ${table.tableNumber}? Thao tác này không thể hoàn tác.`
-    );
-    if (!confirmed) return;
-
-    setIsSubmitting(true);
-    try {
-      await adminFloorPlanService.deleteTable(table.id);
-      setSelectedTableId(null);
-      await syncFloorPlan(true);
-      showToast(`Đã xóa bàn ${table.tableNumber}`);
-    } catch (err) {
-      showToast(getErrorMessage(err, 'Không thể xóa bàn'), 'error');
-    } finally {
-      setIsSubmitting(false);
-    }
+    setConfirmDialog({
+      open: true,
+      title: `Xóa ${table.tableNumber}?`,
+      message: `Bạn có chắc muốn xóa ${table.tableNumber}? Thao tác này không thể hoàn tác.`,
+      confirmLabel: 'Xóa Bàn',
+      tone: 'danger',
+      onConfirm: async () => {
+        setIsSubmitting(true);
+        try {
+          await adminFloorPlanService.deleteTable(table.id);
+          setSelectedTableId(null);
+          setConfirmDialog(null);
+          await syncFloorPlan(true);
+          showToast(`Đã xóa bàn ${table.tableNumber}`);
+        } catch (err) {
+          showToast(getErrorMessage(err, 'Không thể xóa bàn'), 'error');
+        } finally {
+          setIsSubmitting(false);
+        }
+      },
+    });
   };
 
   const handleRegenerateQr = async (tableId: string) => {
-    const confirmed = window.confirm(
-      'Làm mới mã QR sẽ vô hiệu hóa mã QR cũ đã in cho bàn này. Bạn có chắc muốn tiếp tục?'
-    );
-    if (!confirmed) return;
-
-    setIsSubmitting(true);
-    try {
-      await adminFloorPlanService.regenerateQrToken(tableId);
-      await syncFloorPlan(true);
-      showToast('Đã tạo mã QR mới cho bàn thành công');
-    } catch (err) {
-      showToast(getErrorMessage(err, 'Không thể làm mới mã QR'), 'error');
-    } finally {
-      setIsSubmitting(false);
-    }
+    const targetTable = tables.find((t) => t.id === tableId);
+    setConfirmDialog({
+      open: true,
+      title: `Làm mới mã QR${targetTable ? ` — ${targetTable.tableNumber}` : ''}?`,
+      message:
+        'Làm mới mã QR sẽ vô hiệu hóa ngay mã QR cũ đã in cho bàn này. Khách cần quét mã mới để gọi món. Bạn có chắc muốn tiếp tục?',
+      confirmLabel: 'Làm Mới QR',
+      tone: 'warning',
+      onConfirm: async () => {
+        setIsSubmitting(true);
+        try {
+          await adminFloorPlanService.regenerateQrToken(tableId);
+          setConfirmDialog(null);
+          await syncFloorPlan(true);
+          showToast('Đã tạo mã QR mới cho bàn thành công');
+        } catch (err) {
+          showToast(getErrorMessage(err, 'Không thể làm mới mã QR'), 'error');
+        } finally {
+          setIsSubmitting(false);
+        }
+      },
+    });
   };
 
   const handleConfirmMerge = async () => {
@@ -554,11 +577,10 @@ export default function AdminTablesPage() {
             <button
               type="button"
               onClick={() => setActiveZoneId('ALL')}
-              className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                activeZoneId === 'ALL'
+              className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${activeZoneId === 'ALL'
                   ? 'bg-stone-900 text-white shadow-2xs'
                   : 'text-stone-600 hover:text-stone-900'
-              }`}
+                }`}
             >
               <span>Tất cả</span>
               <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-white/15 font-mono">
@@ -573,11 +595,10 @@ export default function AdminTablesPage() {
                   key={z.id}
                   type="button"
                   onClick={() => setActiveZoneId(z.id)}
-                  className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                    isActive
+                  className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${isActive
                       ? 'bg-stone-100 text-stone-900 border border-stone-300 shadow-2xs'
                       : 'text-stone-600 hover:text-stone-900'
-                  }`}
+                    }`}
                 >
                   <span>{z.name}</span>
                   <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-white font-mono text-stone-700 border border-stone-200">
@@ -618,16 +639,14 @@ export default function AdminTablesPage() {
                 key={item.key}
                 type="button"
                 onClick={() => setStatusFilter(active ? 'ALL' : item.key)}
-                className={`flex flex-col p-2.5 rounded-lg border text-left cursor-pointer transition-all ${
-                  active
+                className={`flex flex-col p-2.5 rounded-lg border text-left cursor-pointer transition-all ${active
                     ? 'bg-stone-900 text-white border-stone-900'
                     : 'bg-white border-stone-200 hover:bg-stone-50 text-stone-900'
-                }`}
+                  }`}
               >
                 <span
-                  className={`font-mono text-[11px] uppercase font-bold tracking-wider ${
-                    active ? 'text-stone-300' : 'text-stone-600'
-                  }`}
+                  className={`font-mono text-[11px] uppercase font-bold tracking-wider ${active ? 'text-stone-300' : 'text-stone-600'
+                    }`}
                 >
                   {item.label}
                 </span>
@@ -666,9 +685,8 @@ export default function AdminTablesPage() {
                 <div
                   key={t.id}
                   onClick={() => setSelectedTableId(t.id)}
-                  className={`bg-white rounded-xl border border-stone-200 p-4 flex flex-col justify-between shadow-2xs hover:shadow-md hover:border-ops-brand transition-all cursor-pointer group ${
-                    overdue ? 'border-l-4 border-l-rose-600 bg-rose-50/20' : meta.borderClass
-                  }`}
+                  className={`bg-white rounded-xl border border-stone-200 p-4 flex flex-col justify-between shadow-2xs hover:shadow-md hover:border-ops-brand transition-all cursor-pointer group ${overdue ? 'border-l-4 border-l-rose-600 bg-rose-50/20' : meta.borderClass
+                    }`}
                 >
                   <div className="flex items-start justify-between gap-2 pb-2 border-b border-stone-100">
                     <div className="min-w-0">
@@ -689,9 +707,8 @@ export default function AdminTablesPage() {
 
                     {elapsed > 0 && (
                       <span
-                        className={`font-mono text-xs font-bold flex items-center gap-1 shrink-0 ${
-                          overdue ? 'text-rose-700' : 'text-stone-600'
-                        }`}
+                        className={`font-mono text-xs font-bold flex items-center gap-1 shrink-0 ${overdue ? 'text-rose-700' : 'text-stone-600'
+                          }`}
                       >
                         <Clock className="w-3.5 h-3.5" />
                         {elapsed}p
@@ -702,9 +719,8 @@ export default function AdminTablesPage() {
                   <div className="flex items-center justify-between py-3 gap-2">
                     <div className="flex items-center gap-1.5">
                       <span
-                        className={`w-2.5 h-2.5 rounded-full ${
-                          overdue ? 'bg-rose-600' : meta.dotClass
-                        }`}
+                        className={`w-2.5 h-2.5 rounded-full ${overdue ? 'bg-rose-600' : meta.dotClass
+                          }`}
                       />
                       <span className="text-xs font-bold text-stone-900">
                         {overdue ? `${meta.shortLabel} (Quá 90p)` : meta.label}
@@ -1022,6 +1038,71 @@ export default function AdminTablesPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Custom Confirm Modal — Thay thế window.confirm mặc định của trình duyệt */}
+      {confirmDialog?.open && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="confirm-dialog-title"
+          aria-describedby="confirm-dialog-desc"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-stone-900/55 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-ops-border bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${confirmDialog.tone === 'danger'
+                      ? 'bg-rose-50 border-rose-200 text-rose-700'
+                      : 'bg-amber-50 border-amber-200 text-amber-700'
+                    }`}
+                >
+                  <AlertCircle className="h-5 w-5" />
+                </div>
+                <div className="space-y-1">
+                  <h3 id="confirm-dialog-title" className="text-base font-bold text-ops-ink">
+                    {confirmDialog.title}
+                  </h3>
+                  <p id="confirm-dialog-desc" className="text-xs leading-relaxed text-ops-muted">
+                    {confirmDialog.message}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => setConfirmDialog(null)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-ops-border text-ops-muted hover:bg-ops-bg cursor-pointer disabled:opacity-50"
+                aria-label="Đóng hộp thoại xác nhận"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-ops-border">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => setConfirmDialog(null)}
+                className="px-4 py-2 rounded-lg border border-ops-border bg-white hover:bg-ops-bg text-xs font-bold text-stone-700 cursor-pointer disabled:opacity-50"
+              >
+                Hủy Bỏ
+              </button>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => void confirmDialog.onConfirm()}
+                className={`px-4 py-2 rounded-lg text-xs font-bold text-white shadow-xs cursor-pointer disabled:opacity-50 transition-colors ${confirmDialog.tone === 'danger'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-amber-600 hover:bg-amber-700'
+                  }`}
+              >
+                {isSubmitting ? 'Đang xử lý...' : confirmDialog.confirmLabel}
+              </button>
+            </div>
           </div>
         </div>
       )}
