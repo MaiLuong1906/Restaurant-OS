@@ -43,10 +43,15 @@ public final class OrderDtos {
             int quantity,            // >= 1
             String notes,            // nullable – ghi chú riêng cho món
             String allergyNote,      // nullable
-            String portionId         // nullable – kích cỡ phần ăn (nếu có)
+            String portionId,        // nullable – kích cỡ phần ăn (nếu có)
+            List<String> selectedOptionIds // nullable – danh sách ID option/topping đã chọn để BE tính phụ thu VND
     ) {
         public OrderItemRequest(String dishId, int quantity, String notes, String allergyNote) {
-            this(dishId, quantity, notes, allergyNote, null);
+            this(dishId, quantity, notes, allergyNote, null, null);
+        }
+
+        public OrderItemRequest(String dishId, int quantity, String notes, String allergyNote, String portionId) {
+            this(dishId, quantity, notes, allergyNote, portionId, null);
         }
     }
 

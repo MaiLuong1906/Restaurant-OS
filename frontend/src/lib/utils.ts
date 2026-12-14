@@ -197,3 +197,34 @@ export function getRealtimeShiftMeta(now: Date = new Date()): {
   };
 }
 
+/**
+ * Chuẩn hóa chuỗi tiếng Việt không dấu, chữ thường để hỗ trợ tìm kiếm linh hoạt (VD: "pho" -> khớp "Phở Bò").
+ */
+export function normalizeVietnamese(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .trim();
+}
+
+export function matchesVietnameseSearch(
+  target: string | null | undefined,
+  query: string
+): boolean {
+  const trimmed = query.trim();
+  if (!trimmed) return true;
+  if (!target) return false;
+
+  // Nếu người dùng gõ CÓ DẤU rõ ràng (VD: "phở") -> giữ dấu khi so khớp để không dính nhầm "phộng", "phô mai"
+  const queryHasDiacritics =
+    /[\u0300-\u036f]/.test(trimmed.normalize('NFD')) || /[đĐ]/.test(trimmed);
+  if (queryHasDiacritics) {
+    return target.toLowerCase().includes(trimmed.toLowerCase());
+  }
+
+  // Nếu người dùng gõ KHÔNG DẤU (VD: "pho") -> so khớp không dấu linh hoạt
+  return normalizeVietnamese(target).includes(normalizeVietnamese(trimmed));
+}
+

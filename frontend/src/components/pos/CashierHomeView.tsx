@@ -30,6 +30,7 @@ import {
 import { StaffHomeShell } from '@/components/staff/StaffHomeShell';
 import { QuickActions } from '@/components/staff/QuickActions';
 import { SalaryLeaveGridSection } from '@/components/staff/StaffHomeSections';
+import { PosPaymentAlertsBell } from '@/components/pos/PosPaymentAlertsBell';
 
 interface CashierHomeViewProps {
   tables: CashierTable[];
@@ -116,6 +117,7 @@ export function CashierHomeView({
 
   const headerAction = (
     <div className="flex flex-wrap items-center gap-2">
+      <PosPaymentAlertsBell align="right" onOpenTableBill={(tableId) => onEnterPos(tableId)} />
       <button
         type="button"
         onClick={onOpenNewReservation}

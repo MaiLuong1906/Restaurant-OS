@@ -432,7 +432,8 @@ public class KdsService {
                 status,
                 slaDeadline,
                 order.getCreatedAt(),
-                items
+                items,
+                order.getCustomerNotes()
         );
     }
 

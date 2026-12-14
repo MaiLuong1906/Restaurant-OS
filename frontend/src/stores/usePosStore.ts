@@ -401,8 +401,20 @@ interface ShiftActionResult {
   shift?: CashShiftDto;
 }
 
+export interface PosPaymentAlert {
+  id: string;
+  tableId: string;
+  tableNumber: string;
+  orderCode?: string | null;
+  paymentMethod: string;
+  finalAmount: number;
+  timestamp: string;
+  read: boolean;
+}
+
 interface PosStoreState {
   tables: CashierTable[];
+  paymentAlerts: PosPaymentAlert[];
   reservations: TableReservation[];
   shift: ShiftSettlementRecord;
   backendShift: CashShiftDto | null;
@@ -481,6 +493,9 @@ interface PosStoreState {
     managerApprovalToken?: string;
   }) => Promise<boolean>;
   markTableCleanDone: (tableId: string) => void;
+  openTableForGuests: (tableId: string) => void;
+  dismissPaymentAlert: (alertId: string) => void;
+  markAllPaymentAlertsRead: () => void;
 
   // UC5: Settle Cash & Balance Shift & Internal Payout Note (Real Backend Integration)
   fetchCurrentShift: () => Promise<CashShiftDto | null>;
@@ -526,6 +541,7 @@ const initialAttendanceSeed = createInitialAttendance(initialShiftSeed, SSR_FALL
 
 export const usePosStore = create<PosStoreState>((set, get) => ({
   tables: INITIAL_TABLES,
+  paymentAlerts: [],
   reservations: [],
   shift: initialShiftSeed,
   backendShift: null,
@@ -1037,6 +1053,45 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
           try {
             const event = JSON.parse(message.body);
             const eventType = String(event.type ?? event.eventType ?? '').toUpperCase();
+            const rawEventType = String(event.eventType ?? '').toUpperCase();
+
+            // Thông báo realtime khi khách hàng gửi yêu cầu thanh toán (Tiền mặt / VietQR)
+            if (rawEventType === 'CUSTOMER_REQUEST_PAYMENT' || eventType === 'CUSTOMER_REQUEST_PAYMENT') {
+              const tableId = String(event.tableId ?? '');
+              const tableNumber = String(event.tableNumber ?? 'Bàn');
+              const paymentMethod = String(event.paymentMethod ?? 'CASH').toUpperCase();
+              const finalAmount = Number(event.finalAmount ?? 0);
+              const orderCode = event.orderCode ? String(event.orderCode) : null;
+              const timestamp = String(event.timestamp ?? new Date().toISOString());
+              const methodLabel =
+                paymentMethod === 'CASH'
+                  ? 'Tiền mặt'
+                  : paymentMethod === 'POS_CARD'
+                  ? 'Thẻ POS'
+                  : 'VietQR';
+
+              const nextAlert: PosPaymentAlert = {
+                id: `${tableId}-${orderCode || 'req'}-${Date.now()}`,
+                tableId,
+                tableNumber,
+                orderCode,
+                paymentMethod,
+                finalAmount,
+                timestamp,
+                read: false,
+              };
+
+              set((state) => ({
+                paymentAlerts: [
+                  nextAlert,
+                  ...state.paymentAlerts.filter((a) => a.tableId !== tableId),
+                ].slice(0, 20),
+                lastActionToast: `${tableNumber} yêu cầu thanh toán (${methodLabel}) — ${finalAmount.toLocaleString('vi-VN')} ₫`,
+                lastSyncedAt: Date.now(),
+              }));
+              void get().syncWithBackend();
+              return;
+            }
 
             if (eventType === 'TABLE_UPDATED' && event.table) {
               set((state) => ({
@@ -2139,6 +2194,60 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
           set((state) => ({
             tables: state.tables.map((t) => (t.id === tableId ? prevTableSnapshot : t)),
             lastActionToast: `Không thể xác nhận dọn bàn ${table.label}: ${reason}. Vui lòng thử lại.`,
+          }));
+        });
+    }
+  },
+
+  dismissPaymentAlert: (alertId) => {
+    set((state) => ({
+      paymentAlerts: state.paymentAlerts.filter((a) => a.id !== alertId),
+    }));
+  },
+
+  markAllPaymentAlertsRead: () => {
+    set((state) => ({
+      paymentAlerts: state.paymentAlerts.map((a) => ({ ...a, read: true })),
+    }));
+  },
+
+  openTableForGuests: (tableId) => {
+    const idempotencyKey = generateIdempotencyKey();
+    const { tables } = get();
+    const table = tables.find((t) => t.id === tableId);
+    if (!table) return;
+
+    const prevTableSnapshot = { ...table };
+    const isUuidTable = UUID_V4_REGEX.test(tableId);
+
+    set({
+      tables: tables.map((t) =>
+        t.id === tableId
+          ? { ...t, status: 'OCCUPIED', guests: Math.max(t.guests, 1), seatedMin: 0 }
+          : t
+      ),
+      lastActionToast: isUuidTable
+        ? `Đang mở ${table.label} đón khách...`
+        : `Đã mở ${table.label} sang trạng thái Đang phục vụ.`,
+    });
+
+    if (isUuidTable) {
+      fetchApi(`/tables/${tableId}/status`, {
+        method: 'PATCH',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({ status: 'SERVING' }),
+      })
+        .then(() => {
+          set({
+            lastActionToast: `Đã mở ${table.label} — khách có thể quét QR gọi món ngay.`,
+          });
+          void get().syncWithBackend();
+        })
+        .catch((err) => {
+          const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi mở bàn';
+          set((state) => ({
+            tables: state.tables.map((t) => (t.id === tableId ? prevTableSnapshot : t)),
+            lastActionToast: `Không thể mở ${table.label}: ${reason}.`,
           }));
         });
     }

@@ -259,7 +259,7 @@ function TableQrEntryContent() {
             <div className="pt-2 w-full flex flex-col gap-2">
               <button
                 type="button"
-                onClick={() => router.push('/order')}
+                onClick={() => router.replace('/menu')}
                 className="w-full min-h-[44px] py-2.5 px-4 rounded-full bg-[#9a401c] text-white font-bold text-xs shadow-md flex items-center justify-center gap-2 active:scale-95 transition-transform"
               >
                 <span>Xem Thực Đơn Chung</span>
@@ -383,7 +383,9 @@ function TableQrEntryContent() {
           }}
           onCancel={() => {
             setRequiresPinModal(false);
-            router.push('/order');
+            setTable('', '', null, null);
+            setTableSession({ isHost: false, sessionPin: null, pinVerified: false });
+            router.replace('/menu');
           }}
         />
       )}

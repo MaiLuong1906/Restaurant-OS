@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { useCartStore, getCartLineId } from '@/stores/useCartStore';
+import { useCartStore, getCartLineId, getCartItemUnitPrice } from '@/stores/useCartStore';
 import { useTableSessionGuard } from '@/lib/useTableSessionGuard';
 import { formatVND } from '@/lib/utils';
 import { customerMenuService } from '@/services/customerMenuService';
@@ -532,7 +532,7 @@ export default function CustomerCartPage() {
                 item.dish.id,
                 item.selectedModifiers
               );
-              const unitPrice = item.dish.price;
+              const unitPrice = getCartItemUnitPrice(item);
               const lineTotal = unitPrice * item.quantity;
               const isEditingThisNote = editingNoteLineId === lineId;
               const unavailableInfo = unavailableDishes[item.dish.id];
