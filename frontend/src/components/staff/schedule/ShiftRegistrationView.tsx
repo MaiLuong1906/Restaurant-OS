@@ -54,9 +54,6 @@ export function ShiftRegistrationView({
 
       {!successReg && !cancelled && (
         <div className="space-y-4">
-          <div>
-            <h1 className="text-xl font-bold text-[#2B2118]">Đăng ký ca</h1>
-          </div>
 
           {error && (
             <div className="p-3 bg-red-50 border border-red-200 text-[#D14B3A] text-xs rounded-lg flex items-center gap-2">
