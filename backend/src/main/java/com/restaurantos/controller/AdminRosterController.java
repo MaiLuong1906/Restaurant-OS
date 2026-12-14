@@ -58,16 +58,22 @@ public class AdminRosterController {
 
     @PostMapping("/publish")
     @PreAuthorize("hasAuthority('HR:ROSTER_SHIFT:CREATE_APPROVE')")
-    @Operation(summary = "Ban hành lịch phân ca tuần tới toàn bộ nhân sự")
+    @Operation(summary = "Ban hành lịch phân ca tuần tới toàn bộ nhân sự (chỉ ca từ hôm nay trở đi)")
     public ResponseEntity<ApiResponse<Map<String, Object>>> publishRoster(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate weekStart,
             @AuthenticationPrincipal UserEntity currentUser
     ) {
-        int publishedCount = adminRosterService.publishWeeklyRoster(
+        AdminRosterDtos.PublishRosterResult result = adminRosterService.publishWeeklyRoster(
                 weekStart, currentUser != null ? currentUser.getId() : null);
+        String msg = "Đã ban hành lịch phân ca tuần (" + result.publishedShifts() + " ca)"
+                + (result.coverageWarnings().isEmpty() ? "" : " — lưu ý " + result.coverageWarnings().size() + " cảnh báo phủ ca");
         return ResponseEntity.ok(ApiResponse.success(
-                Map.of("publishedShifts", publishedCount),
-                "Đã ban hành lịch phân ca tuần (" + publishedCount + " ca)"));
+                Map.of(
+                        "publishedShifts", result.publishedShifts(),
+                        "skippedPastShifts", result.skippedPastShifts(),
+                        "coverageWarnings", result.coverageWarnings()
+                ),
+                msg));
     }
 
     @PatchMapping("/shift-swaps/{id}/approve")

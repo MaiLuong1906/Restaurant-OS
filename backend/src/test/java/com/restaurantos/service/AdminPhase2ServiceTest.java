@@ -4,8 +4,10 @@ import com.restaurantos.common.dto.auth.VerifyManagerPinResponse;
 import com.restaurantos.dto.admin.AdminInventoryControlDtos;
 import com.restaurantos.dto.admin.AdminPayrollDtos;
 import com.restaurantos.dto.admin.AdminRosterDtos;
+import com.restaurantos.entity.AdminAuditLogEntity;
 import com.restaurantos.entity.InventoryItemEntity;
 import com.restaurantos.entity.PayslipEntity;
+import com.restaurantos.entity.PoReturnNoteEntity;
 import com.restaurantos.entity.PurchaseOrderEntity;
 import com.restaurantos.entity.PurchaseOrderItemEntity;
 import com.restaurantos.entity.RawInventoryAuditEntity;
@@ -34,6 +36,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.web.server.ResponseStatusException;
@@ -327,5 +330,168 @@ class AdminPhase2ServiceTest {
         ))).isInstanceOf(ResponseStatusException.class)
                 .extracting(e -> ((ResponseStatusException) e).getStatusCode())
                 .isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void createRawAudit_writesAuditLogAndReplaysOnConcurrentIdempotencyRace() {
+        UUID itemId = UUID.randomUUID();
+        UUID auditorId = UUID.randomUUID();
+        InventoryItemEntity item = InventoryItemEntity.builder()
+                .id(itemId).name("Bơ lạt").unit("kg")
+                .currentStock(new BigDecimal("10.000")).minimumThreshold(new BigDecimal("1.000"))
+                .costPerUnit(200_000L).createdAt(Instant.now()).updatedAt(Instant.now()).build();
+
+        RawInventoryAuditEntity winner = RawInventoryAuditEntity.builder()
+                .id(UUID.randomUUID()).auditCode("AUD-RACE01").inventoryItemId(itemId)
+                .theoreticalQuantity(new BigDecimal("10.000")).actualQuantity(new BigDecimal("9.900"))
+                .varianceQuantity(new BigDecimal("-0.100")).variancePercent(new BigDecimal("1.00"))
+                .costImpactVnd(-20_000L).status("COMPLETED").auditedBy(auditorId).approvedBy(auditorId)
+                .idempotencyKey("race-key-1").createdAt(Instant.now()).build();
+
+        // Lần 1 kiểm tra chưa có -> insert gặp race unique violation -> SELECT lại trả replay
+        when(rawAuditRepository.findByIdempotencyKey("race-key-1"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(winner));
+        when(inventoryItemRepository.findByIdForUpdate(itemId)).thenReturn(Optional.of(item));
+        when(rawAuditRepository.save(any())).thenThrow(new DataIntegrityViolationException("duplicate idempotency_key"));
+        when(inventoryItemRepository.findAllById(any())).thenReturn(List.of(item));
+        when(userRepository.findAllById(any())).thenReturn(List.of());
+
+        AdminInventoryControlDtos.RawAuditResponse replayed = newInventoryService().createRawAudit(
+                new AdminInventoryControlDtos.CreateRawAuditRequest(itemId, new BigDecimal("9.900"), null, "race-key-1"),
+                "race-key-1", auditorId);
+
+        assertThat(replayed.auditCode()).isEqualTo("AUD-RACE01");
+        verify(inventoryItemRepository, never()).save(any());
+        verify(auditLogRepository, never()).save(any());
+    }
+
+    @Test
+    void createPoReturnNote_replaysWithoutMutatingStockOnConcurrentIdempotencyRace() {
+        UUID poId = UUID.randomUUID();
+        UUID supplierId = UUID.randomUUID();
+        UUID itemId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+
+        PurchaseOrderEntity po = PurchaseOrderEntity.builder()
+                .id(poId).poCode("PO-RACE").supplierId(supplierId).status("RECEIVED")
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build();
+        PurchaseOrderItemEntity poItem = PurchaseOrderItemEntity.builder()
+                .id(UUID.randomUUID()).poId(poId).inventoryItemId(itemId)
+                .quantityOrdered(new BigDecimal("10.000")).quantityReceived(new BigDecimal("10.000"))
+                .unitCost(300_000L).qualityStatus("ACCEPTED").build();
+        InventoryItemEntity item = InventoryItemEntity.builder()
+                .id(itemId).name("Tôm sú").unit("kg")
+                .currentStock(new BigDecimal("5.000")).costPerUnit(300_000L)
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build();
+        PoReturnNoteEntity winner = PoReturnNoteEntity.builder()
+                .id(UUID.randomUUID()).returnCode("RTN-RACE01").purchaseOrderId(poId).supplierId(supplierId)
+                .inventoryItemId(itemId).returnedQuantity(new BigDecimal("1.000")).unitCostVnd(300_000L)
+                .debtOffsetVnd(300_000L).reason("Hàng dập").createdBy(actorId)
+                .idempotencyKey("rtn-race").createdAt(Instant.now()).build();
+
+        when(poReturnNoteRepository.findByIdempotencyKey("rtn-race"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(winner));
+        when(purchaseOrderRepository.findById(poId)).thenReturn(Optional.of(po));
+        when(purchaseOrderItemRepository.findByPoId(poId)).thenReturn(List.of(poItem));
+        when(poReturnNoteRepository.findByPurchaseOrderIdOrderByCreatedAtDesc(poId)).thenReturn(List.of());
+        when(inventoryItemRepository.findByIdForUpdate(itemId)).thenReturn(Optional.of(item));
+        when(poReturnNoteRepository.save(any())).thenThrow(new DataIntegrityViolationException("duplicate key"));
+        when(purchaseOrderRepository.findAllById(any())).thenReturn(List.of(po));
+        when(supplierRepository.findAllById(any())).thenReturn(List.of());
+        when(inventoryItemRepository.findAllById(any())).thenReturn(List.of(item));
+        when(userRepository.findAllById(any())).thenReturn(List.of());
+
+        AdminInventoryControlDtos.PoReturnNoteResponse replayed = newInventoryService().createPoReturnNote(
+                new AdminInventoryControlDtos.CreatePoReturnNoteRequest(
+                        poId, itemId, new BigDecimal("1.000"), 300_000L, "Hàng dập", null, "rtn-race"),
+                "rtn-race", actorId);
+
+        assertThat(replayed.returnCode()).isEqualTo("RTN-RACE01");
+        assertThat(item.getCurrentStock()).isEqualByComparingTo("5.000");
+        verify(inventoryItemRepository, never()).save(any());
+        verify(supplierRepository, never()).save(any());
+    }
+
+    @Test
+    void payrollBhxhCap_andInvalidMonthValidation() {
+        // Dưới trần: 10tr * 8% = 800k
+        assertThat(AdminPayrollService.calculateBhxhVnd(10_000_000L)).isEqualTo(800_000L);
+        // Vượt trần 46.8tr: tính tối đa trên 46.8tr * 8% = 3.744.000 VND
+        assertThat(AdminPayrollService.calculateBhxhVnd(80_000_000L)).isEqualTo(3_744_000L);
+
+        // Tháng sai định dạng 2026-13 -> 400 BAD_REQUEST
+        assertThatThrownBy(() -> newPayrollService().getPayrollByMonth("2026-13"))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void rosterApproveShiftSwap_sameDateSwapsShiftDetailsAndDifferentDateChecksConflict() {
+        UUID userA = UUID.randomUUID();
+        UUID userB = UUID.randomUUID();
+        LocalDate futureDay = LocalDate.now().plusDays(3);
+
+        WorkShiftEntity shiftA = WorkShiftEntity.builder()
+                .id(UUID.randomUUID()).userId(userA).shiftDate(futureDay)
+                .shiftType("MORNING").startTime(LocalTime.of(8, 0)).endTime(LocalTime.of(14, 0))
+                .roleInShift("WAITER").status("SCHEDULED").build();
+        WorkShiftEntity shiftB = WorkShiftEntity.builder()
+                .id(UUID.randomUUID()).userId(userB).shiftDate(futureDay)
+                .shiftType("NIGHT").startTime(LocalTime.of(17, 0)).endTime(LocalTime.of(23, 0))
+                .roleInShift("CASHIER").status("SCHEDULED").build();
+
+        UUID swapId = UUID.randomUUID();
+        ShiftSwapEntity swap = ShiftSwapEntity.builder()
+                .id(swapId).requesterId(userA).requesterShiftId(shiftA.getId())
+                .targetUserId(userB).targetShiftId(shiftB.getId())
+                .status("PENDING_MANAGER").reason("Đổi ca sáng sang tối").createdAt(Instant.now()).build();
+
+        when(shiftSwapRepository.findById(swapId)).thenReturn(Optional.of(swap));
+        when(workShiftRepository.findById(shiftA.getId())).thenReturn(Optional.of(shiftA));
+        when(workShiftRepository.findById(shiftB.getId())).thenReturn(Optional.of(shiftB));
+        when(shiftSwapRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(userRepository.findAllById(any())).thenReturn(List.of());
+
+        AdminRosterDtos.ShiftSwapAdminDto approved = newRosterService().approveShiftSwap(swapId, UUID.randomUUID());
+
+        assertThat(approved.status()).isEqualTo("APPROVED");
+        // Giữ nguyên userId để không vi phạm UNIQUE(user_id, shift_date), nhưng hoán đổi loại ca & giờ làm
+        assertThat(shiftA.getUserId()).isEqualTo(userA);
+        assertThat(shiftA.getShiftType()).isEqualTo("NIGHT");
+        assertThat(shiftB.getUserId()).isEqualTo(userB);
+        assertThat(shiftB.getShiftType()).isEqualTo("MORNING");
+    }
+
+    @Test
+    void rosterPublishWeeklyRoster_skipsPastShiftsAndReportsCoverageWarnings() {
+        LocalDate today = LocalDate.now();
+        LocalDate monday = today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
+        LocalDate pastDay = today.minusDays(1);
+        LocalDate futureDay = today.plusDays(1);
+
+        WorkShiftEntity pastShift = WorkShiftEntity.builder()
+                .id(UUID.randomUUID()).userId(UUID.randomUUID()).shiftDate(pastDay)
+                .shiftType("MORNING").roleInShift("WAITER").status("SCHEDULED").isPublished(false).build();
+        WorkShiftEntity futureShift = WorkShiftEntity.builder()
+                .id(UUID.randomUUID()).userId(UUID.randomUUID()).shiftDate(futureDay)
+                .shiftType("NIGHT").roleInShift("WAITER").status("SCHEDULED").isPublished(false).build();
+
+        when(workShiftRepository.findByShiftDateBetweenOrderByShiftDateAscStartTimeAsc(any(), any()))
+                .thenReturn(List.of(pastShift, futureShift));
+
+        AdminRosterDtos.PublishRosterResult result = newRosterService().publishWeeklyRoster(monday, UUID.randomUUID());
+
+        assertThat(result.publishedShifts()).isEqualTo(1);
+        assertThat(result.skippedPastShifts()).isEqualTo(1);
+        assertThat(pastShift.getIsPublished()).isFalse();
+        assertThat(futureShift.getIsPublished()).isTrue();
+        assertThat(result.coverageWarnings()).isNotEmpty();
+
+        ArgumentCaptor<AdminAuditLogEntity> auditCaptor = ArgumentCaptor.forClass(AdminAuditLogEntity.class);
+        verify(auditLogRepository).save(auditCaptor.capture());
+        assertThat(auditCaptor.getValue().getActionType()).isEqualTo("ROSTER_PUBLISHED");
     }
 }

@@ -22,6 +22,7 @@ import com.restaurantos.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
@@ -124,22 +125,33 @@ public class AdminInventoryControlService {
         Instant now = Instant.now();
         String auditCode = "AUD-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
 
-        RawInventoryAuditEntity saved = rawAuditRepository.save(RawInventoryAuditEntity.builder()
-                .id(UUID.randomUUID())
-                .auditCode(auditCode)
-                .inventoryItemId(item.getId())
-                .theoreticalQuantity(theoretical)
-                .actualQuantity(actual)
-                .varianceQuantity(variance)
-                .variancePercent(variancePct)
-                .costImpactVnd(costImpact)
-                .discrepancyReport(report.isEmpty() ? null : report)
-                .status(abnormal ? "FLAGGED" : "COMPLETED")
-                .auditedBy(auditorId)
-                .approvedBy(abnormal ? null : auditorId)
-                .idempotencyKey(key)
-                .createdAt(now)
-                .build());
+        RawInventoryAuditEntity saved;
+        try {
+            saved = rawAuditRepository.save(RawInventoryAuditEntity.builder()
+                    .id(UUID.randomUUID())
+                    .auditCode(auditCode)
+                    .inventoryItemId(item.getId())
+                    .theoreticalQuantity(theoretical)
+                    .actualQuantity(actual)
+                    .varianceQuantity(variance)
+                    .variancePercent(variancePct)
+                    .costImpactVnd(costImpact)
+                    .discrepancyReport(report.isEmpty() ? null : report)
+                    .status(abnormal ? "FLAGGED" : "COMPLETED")
+                    .auditedBy(auditorId)
+                    .approvedBy(abnormal ? null : auditorId)
+                    .idempotencyKey(key)
+                    .createdAt(now)
+                    .build());
+        } catch (DataIntegrityViolationException ex) {
+            if (key != null) {
+                Optional<RawInventoryAuditEntity> replay = rawAuditRepository.findByIdempotencyKey(key);
+                if (replay.isPresent()) {
+                    return mapRawAudits(List.of(replay.get())).get(0);
+                }
+            }
+            throw ex;
+        }
 
         // Chỉ tự động điều chỉnh số dư sổ cái nếu trong ngưỡng chuẩn <= 2%;
         // các phiên FLAGGED > 2% chờ phê duyệt từ người khác (approveRawAudit) mới cập nhật tồn kho.
@@ -147,6 +159,19 @@ public class AdminInventoryControlService {
             applyAuditStockAdjustment(item, saved, actual, variance, costPerUnit, auditorId,
                     key != null ? "TXN-" + key : null, report, now);
         }
+
+        auditLogRepository.save(AdminAuditLogEntity.builder()
+                .id(UUID.randomUUID())
+                .actionType("INVENTORY_AUDITED")
+                .targetType("RAW_INVENTORY_AUDIT")
+                .targetId(saved.getId())
+                .actorId(auditorId)
+                .approverId(abnormal ? null : auditorId)
+                .reason("Kiểm kê nguyên liệu " + saved.getAuditCode()
+                        + " (lệch " + saved.getVariancePercent() + "%, trạng thái " + saved.getStatus() + ")"
+                        + (report.isEmpty() ? "" : ": " + report))
+                .createdAt(now)
+                .build());
 
         return mapRawAudits(List.of(saved)).get(0);
     }
@@ -280,14 +305,50 @@ public class AdminInventoryControlService {
         Instant now = Instant.now();
         String code = "RTN-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
 
-        // Nếu hàng đã nhập kho (RECEIVED/PARTIAL) -> xuất kho trả NCC & ghi sổ cái inventory_transactions
-        if ("RECEIVED".equals(poStatus) || "PARTIAL".equals(poStatus)) {
-            BigDecimal currentStock = item.getCurrentStock() != null ? item.getCurrentStock() : BigDecimal.ZERO;
-            if (currentStock.compareTo(request.returnedQuantity()) < 0) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "Tồn kho hiện tại (" + currentStock + ") không đủ để xuất trả NCC (" + request.returnedQuantity() + ").");
+        boolean needsStockDeduction = "RECEIVED".equals(poStatus) || "PARTIAL".equals(poStatus);
+        BigDecimal currentStock = item.getCurrentStock() != null ? item.getCurrentStock() : BigDecimal.ZERO;
+        if (needsStockDeduction && currentStock.compareTo(request.returnedQuantity()) < 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Tồn kho hiện tại (" + currentStock + ") không đủ để xuất trả NCC (" + request.returnedQuantity() + ").");
+        }
+
+        long debtOffsetVnd = request.returnedQuantity()
+                .multiply(BigDecimal.valueOf(request.unitCostVnd()))
+                .setScale(0, RoundingMode.HALF_UP)
+                .longValue();
+
+        // Lưu biên bản (kèm unique idempotencyKey) TRƯỚC khi trừ kho/công nợ để chống double-deduct khi race
+        PoReturnNoteEntity saved;
+        try {
+            saved = poReturnNoteRepository.save(PoReturnNoteEntity.builder()
+                    .id(UUID.randomUUID())
+                    .returnCode(code)
+                    .purchaseOrderId(po.getId())
+                    .supplierId(po.getSupplierId())
+                    .inventoryItemId(item.getId())
+                    .returnedQuantity(request.returnedQuantity())
+                    .unitCostVnd(request.unitCostVnd())
+                    .debtOffsetVnd(debtOffsetVnd)
+                    .reason(request.reason().trim())
+                    .evidenceImageUrl(request.evidenceImageUrl() != null && !request.evidenceImageUrl().isBlank()
+                            ? request.evidenceImageUrl().trim() : null)
+                    .createdBy(actorId)
+                    .idempotencyKey(key)
+                    .createdAt(now)
+                    .build());
+        } catch (DataIntegrityViolationException ex) {
+            if (key != null) {
+                Optional<PoReturnNoteEntity> replay = poReturnNoteRepository.findByIdempotencyKey(key);
+                if (replay.isPresent()) {
+                    return mapReturnNotes(List.of(replay.get())).get(0);
+                }
             }
+            throw ex;
+        }
+
+        // Nếu hàng đã nhập kho (RECEIVED/PARTIAL) -> xuất kho trả NCC & ghi sổ cái inventory_transactions
+        if (needsStockDeduction) {
             BigDecimal newStock = currentStock.subtract(request.returnedQuantity()).setScale(3, RoundingMode.HALF_UP);
             item.setCurrentStock(newStock);
             item.setUpdatedAt(now);
@@ -309,28 +370,6 @@ public class AdminInventoryControlService {
 
             broadcastStockUpdateAfterCommit("PO_RETURNED", item.getId(), newStock, now);
         }
-
-        long debtOffsetVnd = request.returnedQuantity()
-                .multiply(BigDecimal.valueOf(request.unitCostVnd()))
-                .setScale(0, RoundingMode.HALF_UP)
-                .longValue();
-
-        PoReturnNoteEntity saved = poReturnNoteRepository.save(PoReturnNoteEntity.builder()
-                .id(UUID.randomUUID())
-                .returnCode(code)
-                .purchaseOrderId(po.getId())
-                .supplierId(po.getSupplierId())
-                .inventoryItemId(item.getId())
-                .returnedQuantity(request.returnedQuantity())
-                .unitCostVnd(request.unitCostVnd())
-                .debtOffsetVnd(debtOffsetVnd)
-                .reason(request.reason().trim())
-                .evidenceImageUrl(request.evidenceImageUrl() != null && !request.evidenceImageUrl().isBlank()
-                        ? request.evidenceImageUrl().trim() : null)
-                .createdBy(actorId)
-                .idempotencyKey(key)
-                .createdAt(now)
-                .build());
 
         // Ghi nhận lũy kế cấn trừ công nợ trực tiếp trên hồ sơ Nhà cung cấp
         if (po.getSupplierId() != null) {
