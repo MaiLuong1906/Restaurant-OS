@@ -365,7 +365,7 @@ export interface CashierTable {
   mergedMemberTables?: MergedTableSnapshot[];
 }
 
-export type ReservationStatus = 'CONFIRMED' | 'CHECKED_IN' | 'CANCELLED';
+export type ReservationStatus = 'PENDING' | 'CONFIRMED' | 'CHECKED_IN' | 'NO_SHOW' | 'CANCELLED';
 
 export interface TableReservation {
   id: string;

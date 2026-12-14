@@ -187,7 +187,11 @@ function mapBackendReservationToFrontend(res: BackendReservationResponse): Table
   const mappedStatus: TableReservation['status'] =
     res.status === 'SEATED'
       ? 'CHECKED_IN'
-      : res.status === 'CANCELLED' || res.status === 'NO_SHOW'
+      : res.status === 'PENDING'
+      ? 'PENDING'
+      : res.status === 'NO_SHOW'
+      ? 'NO_SHOW'
+      : res.status === 'CANCELLED'
       ? 'CANCELLED'
       : 'CONFIRMED';
 
@@ -960,7 +964,10 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
               label: rawRes.tableNumber,
               seats: rawRes.tableCapacity ?? 4,
               area: mapZoneNameToArea(rawRes.zoneName),
-              status: mappedRes.status === 'CONFIRMED' ? 'RESERVED' : 'OCCUPIED',
+              status:
+                mappedRes.status === 'CONFIRMED' || mappedRes.status === 'PENDING'
+                  ? 'RESERVED'
+                  : 'OCCUPIED',
               guests: mappedRes.partySize,
               seatedMin: mappedRes.status === 'CHECKED_IN' ? 1 : 0,
               staff: 'Lễ tân / Thu ngân',
@@ -986,7 +993,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
               area: rawRes.zoneName ? mapZoneNameToArea(rawRes.zoneName) : t.area,
             };
 
-            if (mappedRes.status === 'CONFIRMED') {
+            if (mappedRes.status === 'CONFIRMED' || mappedRes.status === 'PENDING') {
               return {
                 ...updatedTable,
                 status: 'RESERVED',

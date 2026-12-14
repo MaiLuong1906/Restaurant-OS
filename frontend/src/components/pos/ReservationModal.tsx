@@ -18,6 +18,7 @@ import {
   CashierTable,
   CashierTableArea,
   PaymentMethodType,
+  ReservationStatus,
   TableReservation,
 } from '@/types';
 import {
@@ -78,6 +79,7 @@ export function ReservationView({
   onCancelReservation,
 }: ReservationModalProps) {
   const [activeSubTab, setActiveSubTab] = React.useState<'create' | 'checkin'>(initialTab);
+  const [statusFilter, setStatusFilter] = React.useState<'ALL' | ReservationStatus>('ALL');
 
   // Giữ idempotencyKey ổn định cho từng lần tạo đơn / check-in / hủy đơn để chống gửi trùng khi bấm lại
   const [createIdempotencyKey, setCreateIdempotencyKey] = React.useState<string>(() =>
@@ -307,7 +309,47 @@ export function ReservationView({
     setActiveSubTab('checkin');
   };
 
-  const confirmedCount = reservations.filter((r) => r.status === 'CONFIRMED').length;
+  const confirmedCount = reservations.filter(
+    (r) => r.status === 'CONFIRMED' || r.status === 'PENDING'
+  ).length;
+
+  const reservationStatusTabs: {
+    id: 'ALL' | ReservationStatus;
+    label: string;
+    count: number;
+  }[] = [
+    { id: 'ALL', label: 'Tất cả', count: reservations.length },
+    {
+      id: 'CONFIRMED',
+      label: 'Đã xác nhận',
+      count: reservations.filter((r) => r.status === 'CONFIRMED').length,
+    },
+    {
+      id: 'PENDING',
+      label: 'Chờ xác nhận',
+      count: reservations.filter((r) => r.status === 'PENDING').length,
+    },
+    {
+      id: 'CHECKED_IN',
+      label: 'Đã nhận bàn',
+      count: reservations.filter((r) => r.status === 'CHECKED_IN').length,
+    },
+    {
+      id: 'NO_SHOW',
+      label: 'Không đến',
+      count: reservations.filter((r) => r.status === 'NO_SHOW').length,
+    },
+    {
+      id: 'CANCELLED',
+      label: 'Đã hủy',
+      count: reservations.filter((r) => r.status === 'CANCELLED').length,
+    },
+  ];
+
+  const filteredReservations =
+    statusFilter === 'ALL'
+      ? reservations
+      : reservations.filter((r) => r.status === statusFilter);
 
   return (
     <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-4 py-6 pb-24 md:px-8 md:pb-8">
@@ -752,15 +794,47 @@ export function ReservationView({
       ) : (
         /* UC2: Check-in Reserved Table */
         <div className="rounded-2xl border border-sand-200 bg-white p-6 shadow-warm">
-          <div className="mb-4 flex flex-col justify-between gap-2 border-b border-sand-200/80 pb-4 sm:flex-row sm:items-center">
-            <div>
-              <h2 className="text-lg font-bold text-ink">
-                Danh sách Đặt Bàn Trước
-              </h2>
+          <div className="mb-4 flex flex-col gap-3 border-b border-sand-200/80 pb-4">
+            <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+              <div>
+                <h2 className="text-lg font-bold text-ink">
+                  Danh sách Đặt Bàn Trước
+                </h2>
+              </div>
+              <span className="ops-nums rounded-lg bg-sage-100 px-3 py-1.5 text-xs font-bold text-sage-700">
+                {confirmedCount} lịch chờ khách đến
+              </span>
             </div>
-            <span className="ops-nums rounded-lg bg-sage-100 px-3 py-1.5 text-xs font-bold text-sage-700">
-              {confirmedCount} lịch chờ khách đến
-            </span>
+
+            {/* Bộ lọc 5 trạng thái đặt bàn */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {reservationStatusTabs.map((tab) => {
+                const isActive = statusFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.id)}
+                    className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
+                      isActive
+                        ? 'border-primary-500 bg-primary-500 text-white shadow-warm-sm'
+                        : 'border-sand-200 bg-cream/40 text-ink hover:border-sand-300 hover:bg-cream'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      className={`ops-nums rounded-md px-1.5 py-0.5 text-[11px] font-extrabold ${
+                        isActive
+                          ? 'bg-white/20 text-white'
+                          : 'bg-white text-muted'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {syncError ? (
@@ -845,16 +919,32 @@ export function ReservationView({
                 <span>+ Tạo đặt bàn mới</span>
               </button>
             </div>
+          ) : filteredReservations.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-sand-300 bg-cream/30 p-8 text-center">
+              <p className="text-sm font-bold text-ink">
+                Không có lịch đặt bàn nào thuộc trạng thái đã chọn
+              </p>
+              <button
+                type="button"
+                onClick={() => setStatusFilter('ALL')}
+                className="mt-4 inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-xl border border-sand-300 bg-white px-4 py-2 text-xs font-bold text-ink hover:bg-cream"
+              >
+                <span>Xem tất cả trạng thái</span>
+              </button>
+            </div>
           ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {reservations.map((res) => {
+            {filteredReservations.map((res) => {
               const isConfirmed = res.status === 'CONFIRMED';
+              const isPending = res.status === 'PENDING';
+              const canCheckIn = isConfirmed || isPending;
               const isCheckedIn = res.status === 'CHECKED_IN';
+              const isNoShow = res.status === 'NO_SHOW';
               return (
                 <div
                   key={res.id}
                   className={`flex flex-col justify-between rounded-2xl border p-5 transition-all ${
-                    isConfirmed
+                    canCheckIn
                       ? 'border-sand-300 bg-cream/40 shadow-warm-sm'
                       : 'border-sand-200 bg-white opacity-75'
                   }`}
@@ -873,15 +963,23 @@ export function ReservationView({
                         className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
                           isConfirmed
                             ? 'bg-honey-500/20 text-brown-900'
+                            : isPending
+                            ? 'bg-amber-100 text-amber-800'
                             : isCheckedIn
                             ? 'bg-sage-100 text-sage-700'
+                            : isNoShow
+                            ? 'bg-stone-200 text-stone-700'
                             : 'bg-danger-200 text-danger-600'
                         }`}
                       >
                         {isConfirmed
-                          ? 'Chờ Check-in'
+                          ? 'Đã xác nhận'
+                          : isPending
+                          ? 'Chờ xác nhận'
                           : isCheckedIn
                           ? 'Đã nhận bàn'
+                          : isNoShow
+                          ? 'Không đến'
                           : 'Đã hủy'}
                       </span>
                     </div>
@@ -919,7 +1017,7 @@ export function ReservationView({
                     ) : null}
                   </div>
 
-                  {isConfirmed ? (
+                  {canCheckIn ? (
                     <div className="mt-4 flex gap-2 border-t border-sand-200 pt-4">
                       <button
                         type="button"
