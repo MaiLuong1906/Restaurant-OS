@@ -1,10 +1,11 @@
 import { create } from 'zustand';
-import { OrderItem, OrderItemStatus } from '@/types';
+import { OrderItem, OrderItemStatus, Ticket } from '@/types';
 import { getStompClient } from '@/lib/stomp';
 import { fetchApi } from '@/lib/api-client';
 
 interface KdsState {
   items: OrderItem[];
+  tickets: Ticket[];
   isConnected: boolean;
   isLoading: boolean;
   error: string | null;
@@ -15,15 +16,22 @@ interface KdsState {
   updateItemStatusOptimistic: (itemId: string, newStatus: OrderItemStatus) => Promise<void>;
   addItem: (item: OrderItem) => void;
   setItems: (items: OrderItem[]) => void;
+  setTickets: (updater: Ticket[] | ((prev: Ticket[]) => Ticket[])) => void;
 }
 
 export const useKdsStore = create<KdsState>((set, get) => ({
   items: [],
+  tickets: [],
   isConnected: false,
   isLoading: false,
   error: null,
 
   setItems: (items) => set({ items }),
+
+  setTickets: (updater) =>
+    set((state) => ({
+      tickets: typeof updater === 'function' ? updater(state.tickets) : updater,
+    })),
 
   addItem: (item) => {
     set((state) => {

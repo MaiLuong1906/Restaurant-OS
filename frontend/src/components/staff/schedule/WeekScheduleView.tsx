@@ -40,9 +40,6 @@ export function WeekScheduleView({
       <div className="flex items-start justify-between gap-2">
         <div>
           <h1 className="text-xl font-bold text-[#2B2118]">Lịch ca</h1>
-          <p className="text-xs text-[#7A6A58] mt-0.5">
-            Ca của bạn và ca trống có thể đăng ký
-          </p>
         </div>
         <button
           type="button"
@@ -194,7 +191,7 @@ export function WeekScheduleView({
                         {shift.startTime} – {shift.endTime}
                       </div>
                       <div className="text-xs text-[#7A6A58] mt-0.5">
-                        {shift.zone || 'Khu vực bếp'}
+                        {shift.zone || 'Khu vực chung'}
                       </div>
                     </div>
                     <button

@@ -121,9 +121,6 @@ export default function AdminDashboardPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Tổng Quan Điều Hành & Giám Sát SLA Bếp</h1>
-          <p className="text-sm text-ops-muted mt-0.5">
-            Số liệu KPI trực tiếp từ PostgreSQL, hàng chờ phê duyệt quản lý & điều phối SLA KDS (UC_MGR_03)
-          </p>
         </div>
 
         <div className="flex items-center gap-2">

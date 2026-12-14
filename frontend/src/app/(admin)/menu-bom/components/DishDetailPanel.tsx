@@ -194,7 +194,7 @@ export function DishDetailPanel({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {group.items.map((item, iIdx) => (
+                  {(group.items ?? []).map((item, iIdx) => (
                     <div
                       key={item.id || iIdx}
                       className="flex items-center justify-between p-2 bg-white rounded-lg border border-ops-border"
@@ -218,7 +218,7 @@ export function DishDetailPanel({
       )}
 
       {/* Combo Items Table */}
-      {dish.isCombo && dish.comboItems.length > 0 && (
+      {dish.isCombo && (dish.comboItems ?? []).length > 0 && (
         <div className="flex-1 overflow-hidden flex flex-col min-h-0">
           <div className="flex items-center gap-2 pb-2 shrink-0">
             <Package className="w-4 h-4 text-amber-600" />

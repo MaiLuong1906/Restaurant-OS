@@ -58,7 +58,6 @@ export function WaiterTransferModal() {
               <h3 className="text-sm sm:text-base font-bold text-ink">
                 Chuyển / Gộp bàn ({sourceTable?.name})
               </h3>
-              <p className="text-[11px] text-ops-muted">Điều chuyển vị trí hoặc sáp nhập đơn ăn</p>
             </div>
           </div>
           <button

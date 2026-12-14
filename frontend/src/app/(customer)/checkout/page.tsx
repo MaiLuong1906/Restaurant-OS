@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import { toast } from '@/stores/useToastStore';
 import {
   useCartStore,
   type CustomerPaymentMethod,
@@ -32,15 +33,12 @@ import {
   QrCode,
   Banknote,
   CreditCard,
-  Smile,
   ArrowRight,
   FileEdit,
   BellRing,
-  CheckCircle2,
   Copy,
   Loader2,
   AlertCircle,
-  X,
 } from 'lucide-react';
 
 function toBackendPaymentMethod(
@@ -86,6 +84,16 @@ export default function CustomerCheckoutPage() {
     });
     return () => window.cancelAnimationFrame(rafId);
   }, [paymentInfo]);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const isError = /lỗi|thất bại|không thể/i.test(toastMessage);
+    toast.show(toastMessage, {
+      id: 'checkout-toast',
+      variant: isError ? 'error' : 'success',
+    });
+    setToastMessage(null);
+  }, [toastMessage]);
 
   useEffect(() => {
     setIsClientMounted(true);
@@ -345,30 +353,6 @@ export default function CustomerCheckoutPage() {
         onOpenCallStaff={() => setIsCallStaffOpen(true)}
       />
 
-      {/* Toast Notification — đồng bộ bảng màu kem ấm Phố Cổ */}
-      {toastMessage ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed top-20 right-4 sm:right-6 z-50 flex w-[calc(100%-2rem)] max-w-sm items-center justify-between gap-2.5 rounded-2xl border border-[#dcc1b8] border-l-4 border-l-[#006b2c] bg-[#fffdf9] px-4 py-3 text-xs font-semibold text-[#1e1b1a] shadow-[0_12px_32px_rgba(56,13,0,0.14)] animate-in fade-in slide-in-from-top-3 duration-200"
-        >
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#e6f5ec] text-[#006b2c]">
-              <CheckCircle2 className="h-4 w-4" />
-            </span>
-            <span className="leading-snug">{toastMessage}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setToastMessage(null)}
-            className="shrink-0 rounded-lg p-1 text-[#7b6258] hover:bg-[#f6ebe5] hover:text-[#1e1b1a] transition-colors"
-            aria-label="Đóng thông báo"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      ) : null}
-
       <main className="mx-auto w-full max-w-md px-4 pt-4 space-y-5">
         {/* Table & Ticket Metadata Card */}
         <div className="rounded-2xl bg-[#fbf2f0] p-4 shadow-2xs border border-[#dcc1b8]/40 space-y-3">
@@ -387,9 +371,6 @@ export default function CustomerCheckoutPage() {
               <h2 className="font-display text-xl font-bold text-[#1e1b1a]">
                 {displayTable}
               </h2>
-              <p className="text-xs text-[#56423c]">
-                Khu vực phục vụ ẩm thực Phố Cổ
-              </p>
             </div>
             <div className="flex flex-col items-end shrink-0">
               <span className="ops-nums rounded bg-[#e7e1dd] px-2 py-0.5 text-[11px] font-bold text-[#676461]">
@@ -649,19 +630,42 @@ export default function CustomerCheckoutPage() {
                   </span>
                 </div>
 
+                {(paymentInfo?.depositAmount ?? 0) > 0 ? (
+                  <>
+                    <div className="flex items-center justify-between text-[#56423c]">
+                      <span>Tiền cọc đặt bàn đã đóng</span>
+                      <span className="ops-nums font-bold text-[#1e1b1a]">
+                        {formatVND(paymentInfo?.depositAmount ?? 0)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[#006b2c]">
+                      <span>Khấu trừ từ tiền cọc</span>
+                      <span className="ops-nums font-bold">
+                        -{formatVND(paymentInfo?.depositApplied ?? 0)}
+                      </span>
+                    </div>
+                  </>
+                ) : null}
+
                 <div className="mt-2 flex items-center justify-between rounded-xl bg-white p-3.5 shadow-2xs">
                   <div>
                     <p className="text-[11px] font-bold uppercase tracking-wide text-[#56423c]">
                       Số tiền thanh toán
-                    </p>
-                    <p className="text-[10px] text-[#615e5b]">
-                      Chính xác theo hóa đơn hệ thống
                     </p>
                   </div>
                   <span className="ops-nums font-display text-2xl font-extrabold text-[#9a401c]">
                     {formatVND(finalPayable)}
                   </span>
                 </div>
+
+                {(paymentInfo?.depositRefund ?? 0) > 0 ? (
+                  <div className="flex items-center justify-between rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-900">
+                    <span>Tiền cọc thừa nhà hàng hoàn lại</span>
+                    <span className="ops-nums text-sm text-emerald-700">
+                      {formatVND(paymentInfo?.depositRefund ?? 0)}
+                    </span>
+                  </div>
+                ) : null}
               </div>
             </div>
 
@@ -748,21 +752,6 @@ export default function CustomerCheckoutPage() {
             </div>
           </>
         )}
-
-        {/* Hospitality Pledge */}
-        <div className="flex items-start gap-2.5 rounded-xl bg-[#f5ecea] p-3.5">
-          <Smile className="h-5 w-5 shrink-0 text-[#9a401c] mt-0.5" />
-          <div className="text-xs leading-relaxed text-[#56423c]">
-            <p className="font-bold text-[#1e1b1a]">
-              Cam Kết Của Nhà Hàng Phố Cổ
-            </p>
-            <p className="mt-0.5 text-[11px]">
-              Quý khách vui lòng đối chiếu đúng các món đã dùng. Sau khi xác
-              nhận, nhân viên phụ trách {displayTable} sẽ hỗ trợ hoàn tất thanh
-              toán trong vòng 60 giây.
-            </p>
-          </div>
-        </div>
       </main>
 
       {/* Persistent Sticky Bottom Checkout Action Deck */}

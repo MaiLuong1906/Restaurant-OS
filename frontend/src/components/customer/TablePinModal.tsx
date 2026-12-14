@@ -229,9 +229,6 @@ export function TablePinModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="table-pin-modal-title"
-      onClick={() => {
-        if (!submitting) onCancel?.();
-      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150"
     >
       <div

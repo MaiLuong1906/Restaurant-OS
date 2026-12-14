@@ -199,9 +199,6 @@ export default function AdminInventoryPage() {
             <h1 className="font-ops text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-stone-900">
               Tồn Kho Nguyên Vật Liệu &amp; Nhập Kho
             </h1>
-            <p className="text-sm font-medium text-stone-600">
-              Kiểm soát số lượng tồn kho theo thời gian thực, nhập kho trực tiếp và kiểm kê định kỳ
-            </p>
           </div>
 
           <div className="flex items-center gap-3 shrink-0 flex-wrap">
@@ -364,9 +361,6 @@ export default function AdminInventoryPage() {
             <div className="flex items-center justify-between pb-3 border-b border-stone-200">
               <div>
                 <h2 className="text-lg font-bold text-stone-900">Nhập kho</h2>
-                <p className="text-xs text-stone-500">
-                  Cộng tồn kho trực tiếp và cập nhật đơn giá bình quân gia quyền
-                </p>
               </div>
               <button
                 type="button"

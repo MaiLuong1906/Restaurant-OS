@@ -3,15 +3,16 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useAuthStore } from '@/stores/useAuthStore';
-import { staffService } from '@/services/mock/mockStaffService';
-import { kdsService } from '@/services/mock/mockKdsService';
+import { staffScheduleService } from '@/services/staffScheduleService';
+import { staffLeavePayrollService } from '@/services/staffLeavePayrollService';
+import { ApiKdsService, KdsService } from '@/services/kds';
+import { kdsService as mockKdsService } from '@/services/mock/mockKdsService';
+import { formatIsoDate } from '@/lib/utils';
 import { Shift, Payslip, TipRecord, LeaveBalance, Ticket } from '@/types';
 import {
   Calendar,
-  Clock,
   DollarSign,
   FileText,
-  Check,
   RefreshCw,
   Package,
 } from 'lucide-react';
@@ -20,8 +21,19 @@ import { QuickActions } from '@/components/staff/QuickActions';
 import {
   AllergyWarningSection,
   SalaryLeaveGridSection,
-  AnnouncementsSection,
 } from '@/components/staff/StaffHomeSections';
+
+const isLiveKds = process.env.NEXT_PUBLIC_KDS_MODE === 'live';
+const chefKdsService: KdsService = isLiveKds ? new ApiKdsService() : mockKdsService;
+
+function formatVietnameseToday(): string {
+  return new Intl.DateTimeFormat('vi-VN', {
+    weekday: 'long',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(new Date());
+}
 
 export default function ChefHomePage() {
   const staffUser = useAuthStore((s) => s.staffUser);
@@ -39,14 +51,15 @@ export default function ChefHomePage() {
     try {
       setLoading(true);
       setError(null);
-      const [shiftsData, payslipsData, tipsData, leaveData, ticketsData] = await Promise.all([
-        staffService.getMySchedule(),
-        staffService.getPayslips(),
-        staffService.getTips(),
-        staffService.getLeaveBalance(),
-        kdsService.getTickets(),
+      const [weekSchedule, payslipsData, tipsData, leaveData, ticketsData] = await Promise.all([
+        staffScheduleService.getWeekSchedule().catch(() => ({ days: [] })),
+        staffLeavePayrollService.getPayslips().catch(() => []),
+        staffLeavePayrollService.getTips().catch(() => []),
+        staffLeavePayrollService.getLeaveBalance().catch(() => null),
+        chefKdsService.getTickets().catch(() => []),
       ]);
-      setShifts(shiftsData);
+      const allMyShifts = weekSchedule.days.flatMap((d) => d.myShifts);
+      setShifts(allMyShifts);
       setPayslips(payslipsData);
       setTips(tipsData);
       setLeaveBalance(leaveData);
@@ -62,9 +75,10 @@ export default function ChefHomePage() {
     loadData();
   }, [loadData]);
 
-  // Ca làm việc hôm nay
-  const currentShift = shifts[0] || null;
-  const nextShift = shifts[1] || null;
+  // Ca làm việc hôm nay từ lịch thật
+  const todayKey = formatIsoDate(new Date());
+  const currentShift = shifts.find((s) => s.date === todayKey) || null;
+  const nextShift = shifts.find((s) => s.date > todayKey) || null;
 
   // Số liệu KDS
   const waitingTickets = tickets.filter((t) => t.status === 'WAITING' || t.status === 'READY');
@@ -82,8 +96,8 @@ export default function ChefHomePage() {
     t.items.some((i) => i.allergy?.toLowerCase().includes('đậu phộng') || i.allergy?.toLowerCase().includes('peanut'))
   );
 
-  // Số liệu lương & tip tháng 11
-  const t11Payslip = payslips.find((p) => p.month === '2026-11') || payslips[0];
+  // Số liệu lương & tip kỳ mới nhất
+  const t11Payslip = payslips[0];
   const t11TipTotal = tips.reduce((sum, t) => sum + t.allocatedAmount, 0);
 
   const roleLabel =
@@ -180,30 +194,20 @@ export default function ChefHomePage() {
       <div className="hidden md:block">
         <QuickActions
           title="Thao tác nhanh"
-          subtitle="4 chức năng thường dùng"
           actions={[
-            {
-              icon: Clock,
-              label: 'Chấm công',
-              sub: 'Vào / ra ca',
-              href: '/staff/attendance',
-            },
             {
               icon: Calendar,
               label: 'Lịch ca',
-              sub: 'Ca tuần này',
               href: '/staff/schedule',
             },
             {
               icon: FileText,
               label: 'Xin nghỉ',
-              sub: 'Đơn & quỹ phép',
               href: '/staff/leave',
             },
             {
               icon: DollarSign,
               label: 'Lương & Tip',
-              sub: 'Phiếu tháng này',
               href: '/staff/payslip',
             },
           ]}
@@ -216,9 +220,6 @@ export default function ChefHomePage() {
         t11TipTotal={t11TipTotal}
         leaveBalance={leaveBalance}
       />
-
-      {/* 7. Thông báo */}
-      <AnnouncementsSection />
     </>
   );
 
@@ -230,20 +231,14 @@ export default function ChefHomePage() {
           {roleLabel}
         </span>
       }
-      subtitle={<p className="ops-nums text-xs text-muted">Thứ Năm, 05/11/2026</p>}
+      subtitle={<p className="ops-nums text-xs text-muted capitalize">{formatVietnameseToday()}</p>}
       shift={{
         title: 'Ca hôm nay',
-        subtitle: currentShift ? `Ca sáng · ${currentShift.zone}` : 'Hôm nay không có ca',
+        subtitle: currentShift ? `${currentShift.zone || 'Bếp chính'}` : 'Hôm nay không có ca',
         startTime: currentShift ? currentShift.startTime : '—',
         endTime: currentShift ? currentShift.endTime : '—',
-        area: currentShift?.zone || 'Bếp chính',
-        nextShift: nextShift ? `Thứ Sáu · ${nextShift.startTime} – ${nextShift.endTime}` : 'Chưa xếp',
-        checkInStatus: (
-          <div className="flex items-center gap-2 text-sm font-bold text-ops-brand">
-            <Check className="h-4 w-4 text-emerald-600" />
-            <span>Đã vào ca lúc 07:58</span>
-          </div>
-        ),
+        area: currentShift?.zone || '—',
+        nextShift: nextShift ? `${nextShift.date} · ${nextShift.startTime} – ${nextShift.endTime}` : 'Chưa có lịch',
       }}
       roleCard={roleCard}
       extraSections={extraSections}

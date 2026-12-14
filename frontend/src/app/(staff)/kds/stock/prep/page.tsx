@@ -156,9 +156,6 @@ function StockPrepContent() {
           <h1 className="text-xl md:text-2xl font-bold tracking-tight text-[#141210]">
             Nhập phần sau sơ chế
           </h1>
-          <p className="text-xs text-[#7A6A58]">
-            K2 · Bếp nhập số phần sau khi sơ chế xong — đầu ca hoặc giữa ca
-          </p>
         </div>
       </div>
 

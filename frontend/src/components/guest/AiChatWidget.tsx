@@ -222,7 +222,7 @@ export async function submitAiFeedback(params: {
 }
 
 type MessageFeedbackState = {
-  status: 'idle' | 'note_open' | 'submitting' | 'submitted';
+  status: 'idle' | 'note_open' | 'submitting' | 'submitted' | 'error';
   rating?: 1 | 5;
   note: string;
 };
@@ -436,7 +436,7 @@ export function AiChatWidget() {
         [msgId]: { status: 'submitting', rating: 5, note: '' },
       }));
 
-      await submitAiFeedback({
+      const ok = await submitAiFeedback({
         sessionId: activeSessionId,
         messageIndex: msgIndex,
         rating: 5,
@@ -444,7 +444,7 @@ export function AiChatWidget() {
 
       setFeedbackByMsgId((prev) => ({
         ...prev,
-        [msgId]: { status: 'submitted', rating: 5, note: '' },
+        [msgId]: { status: ok ? 'submitted' : 'error', rating: 5, note: '' },
       }));
     },
     [feedbackByMsgId, sessionId]
@@ -491,7 +491,7 @@ export function AiChatWidget() {
         [msgId]: { status: 'submitting', rating: 1, note: noteValue },
       }));
 
-      await submitAiFeedback({
+      const ok = await submitAiFeedback({
         sessionId: activeSessionId,
         messageIndex: msgIndex,
         rating: 1,
@@ -500,7 +500,7 @@ export function AiChatWidget() {
 
       setFeedbackByMsgId((prev) => ({
         ...prev,
-        [msgId]: { status: 'submitted', rating: 1, note: noteValue },
+        [msgId]: { status: ok ? 'submitted' : 'error', rating: 1, note: noteValue },
       }));
     },
     [feedbackByMsgId, sessionId]
@@ -699,6 +699,11 @@ export function AiChatWidget() {
                       {fbState?.status === 'submitted' && (
                         <span className="text-[11px] text-[#f6efe6]/70">
                           Đã ghi nhận phản hồi
+                        </span>
+                      )}
+                      {fbState?.status === 'error' && (
+                        <span className="text-[11px] text-amber-300">
+                          Chưa thể gửi phản hồi lúc này, thử lại sau
                         </span>
                       )}
                     </div>

@@ -14,11 +14,13 @@ import com.restaurantos.common.dto.dish.UpdateDishRequest;
 import com.restaurantos.common.enums.DishCategory;
 import com.restaurantos.entity.DishComboEntity;
 import com.restaurantos.entity.DishEntity;
+import com.restaurantos.entity.DishPortionEntity;
 import com.restaurantos.repository.DishComboRepository;
+import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRepository;
 import com.restaurantos.service.DishService;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -45,6 +47,7 @@ public class DishServiceImpl implements DishService {
 
     private final DishRepository dishRepository;
     private final DishComboRepository dishComboRepository;
+    private final DishPortionRepository dishPortionRepository;
     private final ObjectMapper objectMapper;
 
     public DishServiceImpl(
@@ -52,9 +55,44 @@ public class DishServiceImpl implements DishService {
             DishComboRepository dishComboRepository,
             ObjectMapper objectMapper
     ) {
+        this(dishRepository, dishComboRepository, null, objectMapper);
+    }
+
+    @Autowired
+    public DishServiceImpl(
+            DishRepository dishRepository,
+            DishComboRepository dishComboRepository,
+            DishPortionRepository dishPortionRepository,
+            ObjectMapper objectMapper
+    ) {
         this.dishRepository = dishRepository;
         this.dishComboRepository = dishComboRepository;
+        this.dishPortionRepository = dishPortionRepository;
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+    }
+
+    private Map<UUID, Integer> loadAvailablePortionsByDishIds(List<DishEntity> dishes) {
+        if (dishPortionRepository == null || dishes == null || dishes.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<UUID> dishIds = dishes.stream().map(DishEntity::getId).toList();
+        List<DishPortionEntity> portions = dishPortionRepository.findByDishIdIn(dishIds);
+        if (portions == null || portions.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<UUID, List<DishPortionEntity>> byDish = portions.stream()
+                .collect(Collectors.groupingBy(DishPortionEntity::getDishId));
+        Map<UUID, Integer> result = new java.util.HashMap<>();
+        byDish.forEach((dishId, list) -> {
+            DishPortionEntity chosen = list.stream()
+                    .filter(p -> Boolean.TRUE.equals(p.getIsDefault()))
+                    .findFirst()
+                    .orElse(list.get(0));
+            if (chosen != null && chosen.getAvailablePortions() != null) {
+                result.put(dishId, chosen.getAvailablePortions());
+            }
+        });
+        return result;
     }
 
     private List<DishOptionGroupDto> parseOptions(String optionsJson) {
@@ -92,24 +130,30 @@ public class DishServiceImpl implements DishService {
                 pageable
         );
 
+        Map<UUID, Integer> portionsMap = loadAvailablePortionsByDishIds(dishPage.getContent());
+
         return PageResponse.from(dishPage, d -> DishResponseDto.fromEntity(
                 d,
                 Boolean.TRUE.equals(d.getIsCombo()) ? loadComboItems(d.getId()) : Collections.emptyList(),
-                parseOptions(d.getOptions())
+                parseOptions(d.getOptions()),
+                portionsMap.get(d.getId())
         ));
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<DishResponseDto> getDishes(String category, String search, Boolean isAvailable) {
-        return dishRepository.findDishes(
+        List<DishEntity> dishes = dishRepository.findDishes(
                 normalizeFilter(category),
                 normalizeSearch(search),
                 isAvailable
-        ).stream().map(d -> DishResponseDto.fromEntity(
+        );
+        Map<UUID, Integer> portionsMap = loadAvailablePortionsByDishIds(dishes);
+        return dishes.stream().map(d -> DishResponseDto.fromEntity(
                 d,
                 Boolean.TRUE.equals(d.getIsCombo()) ? loadComboItems(d.getId()) : Collections.emptyList(),
-                parseOptions(d.getOptions())
+                parseOptions(d.getOptions()),
+                portionsMap.get(d.getId())
         )).toList();
     }
 
@@ -118,10 +162,12 @@ public class DishServiceImpl implements DishService {
     public DishResponseDto getDishById(UUID id) {
         DishEntity dish = dishRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy món ăn với ID: " + id));
+        Integer availablePortions = loadAvailablePortionsByDishIds(List.of(dish)).get(dish.getId());
         return DishResponseDto.fromEntity(
                 dish,
                 Boolean.TRUE.equals(dish.getIsCombo()) ? loadComboItems(dish.getId()) : Collections.emptyList(),
-                parseOptions(dish.getOptions())
+                parseOptions(dish.getOptions()),
+                availablePortions
         );
     }
 

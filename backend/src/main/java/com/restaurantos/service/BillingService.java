@@ -3,6 +3,7 @@ package com.restaurantos.service;
 import com.restaurantos.common.enums.Permission;
 import com.restaurantos.common.enums.UserRole;
 import com.restaurantos.config.VietQrProperties;
+import com.restaurantos.dto.BillingDtos.PosVietQrPreviewResponse;
 import com.restaurantos.dto.BillingDtos.RequestPaymentRequest;
 import com.restaurantos.dto.BillingDtos.RequestPaymentResponse;
 import com.restaurantos.dto.BillingDtos.SettleOrderRequest;
@@ -16,6 +17,7 @@ import com.restaurantos.entity.TableEntity;
 import com.restaurantos.entity.TableReservationEntity;
 import com.restaurantos.exception.BusinessException;
 import com.restaurantos.repository.BillRepository;
+import com.restaurantos.repository.CashShiftRepository;
 import com.restaurantos.repository.OrderItemRepository;
 import com.restaurantos.repository.OrderRepository;
 import com.restaurantos.repository.PaymentRepository;
@@ -76,6 +78,68 @@ public class BillingService {
     private final VietQrProperties vietQrProperties;
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
     private final ObjectProvider<TableSessionService> tableSessionServiceProvider;
+    private final ObjectProvider<CashShiftRepository> cashShiftRepositoryProvider;
+
+    /**
+     * GET /api/v1/pos/orders/{orderId}/vietqr?discountAmount=...
+     * Tạo mã VietQR động cho quầy thu ngân hiển thị cho khách quét theo số tiền sau chiết khấu.
+     */
+    @Transactional(readOnly = true)
+    public PosVietQrPreviewResponse getPosVietQrPreview(UUID orderId, Long rawDiscountAmount) {
+        OrderEntity order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Không tìm thấy đơn hàng: " + orderId));
+
+        TableEntity table = tableRepository.findById(order.getTableId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Không tìm thấy bàn của đơn hàng"));
+
+        long subtotal = resolveCanonicalSubtotal(order);
+        long discountAmount = rawDiscountAmount != null ? rawDiscountAmount : 0L;
+        if (discountAmount < 0 || discountAmount > subtotal) {
+            throw BusinessException.badRequest(
+                    "INVALID_DISCOUNT_AMOUNT",
+                    "Số tiền giảm giá phải nằm trong khoảng từ 0 đến tổng tạm tính."
+            );
+        }
+        long afterDiscount = subtotal - discountAmount;
+        long totalDeposit = resolveActiveSeatedDepositTotal(table.getId());
+        long depositApplied = Math.min(totalDeposit, afterDiscount);
+        long finalAmount = afterDiscount - depositApplied;
+        long depositRefund = Math.max(0L, totalDeposit - afterDiscount);
+
+        String tableNumber = table.getTableNumber() != null ? table.getTableNumber() : "Bàn";
+        String orderCode = order.getOrderCode() != null
+                ? order.getOrderCode()
+                : order.getId().toString().substring(0, 8).toUpperCase(Locale.ROOT);
+        String transferContent = buildTransferContent(tableNumber, orderCode);
+
+        String bankId = safeTrim(vietQrProperties.getBankId(), "MB");
+        String accountNo = safeTrim(vietQrProperties.getAccountNo(), "0000123456789");
+        String accountName = safeTrim(vietQrProperties.getAccountName(), "PHO CO RESTAURANT DEMO");
+
+        String vietQrUrl = finalAmount > 0
+                ? buildVietQrUrl(bankId, accountNo, accountName, finalAmount, transferContent)
+                : null;
+
+        return new PosVietQrPreviewResponse(
+                order.getId(),
+                orderCode,
+                table.getId(),
+                tableNumber,
+                subtotal,
+                discountAmount,
+                totalDeposit,
+                depositApplied,
+                depositRefund,
+                finalAmount,
+                vietQrUrl,
+                bankId,
+                accountNo,
+                accountName,
+                transferContent
+        );
+    }
 
     @Autowired(required = false)
     private AdminPromotionService adminPromotionService;
@@ -138,9 +202,13 @@ public class BillingService {
         }
 
         long discountAmount = 0L;
+        long totalDeposit = resolveActiveSeatedDepositTotal(table.getId());
+        long afterDiscount = Math.max(0L, subtotal - discountAmount);
+        long depositApplied = Math.min(totalDeposit, afterDiscount);
+        long depositRefund = Math.max(0L, totalDeposit - afterDiscount);
         long taxAmount = 0L;
         long serviceCharge = 0L;
-        long finalAmount = (subtotal - discountAmount) + taxAmount + serviceCharge;
+        long finalAmount = (afterDiscount - depositApplied) + taxAmount + serviceCharge;
 
         boolean statusChangedToBilling = false;
         if (!"BILLING".equalsIgnoreCase(table.getStatus())) {
@@ -213,6 +281,9 @@ public class BillingService {
                 paymentMethod,
                 subtotal,
                 discountAmount,
+                totalDeposit,
+                depositApplied,
+                depositRefund,
                 taxAmount,
                 serviceCharge,
                 finalAmount,
@@ -254,6 +325,18 @@ public class BillingService {
             return buildReplaySettleResponse(orderId, existingPaymentOpt.get());
         }
 
+        // Shift Guard: Chặn cứng thanh toán TIỀN MẶT nếu chưa có ca thu ngân nào đang OPEN
+        if ("CASH".equals(paymentMethod) && cashShiftRepositoryProvider != null) {
+            CashShiftRepository cashShiftRepo = cashShiftRepositoryProvider.getIfAvailable();
+            if (cashShiftRepo != null
+                    && cashShiftRepo.findFirstByStatusOrderByStartTimeDesc("OPEN").isEmpty()) {
+                throw BusinessException.conflict(
+                        "SHIFT_NOT_OPEN",
+                        "Chưa có ca thu ngân nào đang mở. Vui lòng mở ca & niêm phong quỹ đầu ca trước khi thu tiền mặt."
+                );
+            }
+        }
+
         // 2. Khóa bi quan Order & Table để chống chốt bill trùng đồng thời
         OrderEntity order = orderRepository.findByIdForUpdate(orderId)
                 .or(() -> orderRepository.findById(orderId))
@@ -283,19 +366,14 @@ public class BillingService {
                 .or(() -> tableRepository.findById(order.getTableId()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bàn của đơn hàng"));
 
-        // M1: Chặn settle 409 rõ ràng nếu bàn đang SEATED từ reservation có cọc giữ chỗ (> 0) để tuyệt đối không thu thừa 2 lần
+        // M1: Tự động khấu trừ tiền cọc đặt bàn (nếu bàn đang SEATED có cọc > 0) và tính phần cọc thừa hoàn lại khách
         List<TableReservationEntity> seatedWithDeposits =
                 tableReservationRepository.findActiveSeatedWithDepositByTableId(table.getId());
-        if (seatedWithDeposits != null && !seatedWithDeposits.isEmpty()) {
-            long totalDeposit = seatedWithDeposits.stream()
-                    .mapToLong(r -> r.getDepositAmount() != null ? r.getDepositAmount() : 0L)
-                    .sum();
-            throw BusinessException.conflict(
-                    "RESERVATION_DEPOSIT_UNSUPPORTED_IN_SETTLE",
-                    "Bàn đang có tiền cọc đặt bàn (" + totalDeposit
-                            + " VND) chưa được khấu trừ. Không thể chốt thanh toán toàn bộ hóa đơn để tránh thu thừa tiền khách."
-            );
-        }
+        long totalDeposit = seatedWithDeposits != null
+                ? seatedWithDeposits.stream()
+                        .mapToLong(r -> r.getDepositAmount() != null ? r.getDepositAmount() : 0L)
+                        .sum()
+                : 0L;
 
         // M2: Chặn settle 409 nếu đơn vẫn còn món WAITING (chưa chế biến xong / chưa phục vụ)
         List<OrderItemEntity> orderItems = orderItemRepository.findByOrderId(order.getId());
@@ -398,7 +476,11 @@ public class BillingService {
 
         long taxAmount = 0L;
         long serviceCharge = 0L;
-        long finalAmount = (subtotal - discountAmount) + taxAmount + serviceCharge;
+        long afterDiscount = Math.max(0L, subtotal - discountAmount);
+        long depositApplied = Math.min(totalDeposit, afterDiscount);
+        long depositRefund = Math.max(0L, totalDeposit - afterDiscount);
+        long effectiveBillDiscount = discountAmount + depositApplied;
+        long finalAmount = (subtotal - effectiveBillDiscount) + taxAmount + serviceCharge;
 
         long tenderedAmount;
         long changeAmount;
@@ -420,6 +502,15 @@ public class BillingService {
         String orderCode = order.getOrderCode() != null ? order.getOrderCode() : order.getId().toString().substring(0, 8).toUpperCase(Locale.ROOT);
         String tableNumber = table.getTableNumber() != null ? table.getTableNumber() : "Bàn";
 
+        String effectiveDiscountReason = discountReason;
+        if (depositApplied > 0 || depositRefund > 0) {
+            String depositNote = "Khấu trừ cọc đặt bàn: " + depositApplied + " VND"
+                    + (depositRefund > 0 ? " (hoàn cọc thừa: " + depositRefund + " VND)" : "");
+            effectiveDiscountReason = discountReason != null
+                    ? discountReason + " | " + depositNote
+                    : depositNote;
+        }
+
         // 4. Thứ tự ghi DB bắt buộc theo V3 (chk_bills_math_balance + trg_verify_bill_payment_on_paid):
         //    (1) Insert Bill(UNPAID) -> saveAndFlush
         //    (2) Insert Payment(COMPLETED, amount = finalAmount) -> saveAndFlush
@@ -432,8 +523,8 @@ public class BillingService {
                     .orderId(order.getId())
                     .billCode(billCode)
                     .subtotal(subtotal)
-                    .discountAmount(discountAmount)
-                    .discountReason(discountReason)
+                    .discountAmount(effectiveBillDiscount)
+                    .discountReason(effectiveDiscountReason)
                     .taxAmount(taxAmount)
                     .serviceCharge(serviceCharge)
                     .finalAmount(finalAmount)
@@ -472,12 +563,27 @@ public class BillingService {
             );
         }
 
-        // 5. Cập nhật Order COMPLETED (khớp chk_orders_status V3) + closedAt
+        // 5. Cập nhật Order COMPLETED (khớp chk_orders_status V3) + closedAt & chốt tiền cọc đã khấu trừ
         order.setStatus("COMPLETED");
         order.setClosedAt(now);
         order.setTotalAmount(finalAmount);
         order.setUpdatedAt(now);
         orderRepository.save(order);
+
+        if (seatedWithDeposits != null && !seatedWithDeposits.isEmpty()) {
+            for (TableReservationEntity res : seatedWithDeposits) {
+                long origDeposit = res.getDepositAmount() != null ? res.getDepositAmount() : 0L;
+                res.setDepositAmount(0L);
+                String settlementNote = "[Đã khấu trừ cọc " + origDeposit + " VND vào bill " + billCode
+                        + (depositRefund > 0 ? ", hoàn cọc thừa " + depositRefund + " VND" : "") + "]";
+                String existingNotes = res.getNotes();
+                res.setNotes(existingNotes != null && !existingNotes.isBlank()
+                        ? existingNotes + " " + settlementNote
+                        : settlementNote);
+                res.setUpdatedAt(now);
+            }
+            tableReservationRepository.saveAll(seatedWithDeposits);
+        }
 
         // 6. Chỉ đóng table_sessions và chuyển bàn sang CLEANING khi bàn không còn đơn mở nào khác
         List<OrderEntity> remainingOpenOrders = orderRepository
@@ -524,6 +630,17 @@ public class BillingService {
         posPaidPayload.put("tableStatus", table.getStatus());
         posPaidPayload.put("timestamp", now);
         publishRealtimeEventAfterCommit(TableService.POS_TABLES_TOPIC, posPaidPayload);
+        publishRealtimeEventAfterCommit(PosShiftService.MANAGER_SHIFTS_TOPIC, Map.of(
+                "eventType", "BILL_SETTLED",
+                "billId", bill.getId(),
+                "paymentMethod", paymentMethod,
+                "finalAmount", finalAmount,
+                "timestamp", now
+        ));
+
+        String settleMessage = depositRefund > 0
+                ? "Đã xác nhận thanh toán. Hoàn lại tiền cọc thừa cho khách: " + depositRefund + " VND."
+                : "Xác nhận thanh toán hoàn tất.";
 
         return new SettleOrderResponse(
                 bill.getId(),
@@ -536,15 +653,29 @@ public class BillingService {
                 table.getStatus(),
                 paymentMethod,
                 bill.getSubtotal(),
-                bill.getDiscountAmount(),
+                discountAmount,
+                totalDeposit,
+                depositApplied,
+                depositRefund,
                 bill.getTaxAmount(),
                 bill.getServiceCharge(),
                 bill.getFinalAmount(),
                 payment.getTenderedAmount(),
                 payment.getChangeAmount(),
                 bill.getPaidAt(),
-                "Xác nhận thanh toán hoàn tất."
+                settleMessage
         );
+    }
+
+    private long resolveActiveSeatedDepositTotal(UUID tableId) {
+        List<TableReservationEntity> seatedWithDeposits =
+                tableReservationRepository.findActiveSeatedWithDepositByTableId(tableId);
+        if (seatedWithDeposits == null || seatedWithDeposits.isEmpty()) {
+            return 0L;
+        }
+        return seatedWithDeposits.stream()
+                .mapToLong(r -> r.getDepositAmount() != null ? r.getDepositAmount() : 0L)
+                .sum();
     }
 
     // ─── Helpers ──────────────────────────────────────────────────────────────

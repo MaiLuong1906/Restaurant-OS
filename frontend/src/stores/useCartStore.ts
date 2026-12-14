@@ -45,9 +45,20 @@ export function normalizeCustomerPaymentMethod(
 
 export function getCartLineId(
   dishId: string,
-  selectedModifiers: { name: string; selected: string; extraPrice: number }[] = []
+  selectedModifiers: { name: string; selected: string; extraPrice: number; optionId?: string }[] = []
 ): string {
   return `${dishId}::${JSON.stringify(selectedModifiers)}`;
+}
+
+export function getCartItemUnitPrice(item: {
+  dish: { price: number };
+  selectedModifiers?: { extraPrice?: number }[];
+}): number {
+  const extra = (item.selectedModifiers ?? []).reduce(
+    (sum, m) => sum + (m.extraPrice && m.extraPrice > 0 ? m.extraPrice : 0),
+    0
+  );
+  return (item.dish?.price ?? 0) + extra;
 }
 
 const memoryStore = new Map<string, string>();
@@ -1327,11 +1338,16 @@ export const useCartStore = create<CartState>()(
               .filter(Boolean)
               .join(' | ');
 
+            const selectedOptionIds = cartItem.selectedModifiers
+              .map((m) => (m as { optionId?: string }).optionId)
+              .filter((id): id is string => Boolean(id));
+
             return {
               dishId: cartItem.dish.id,
               quantity: cartItem.quantity,
               notes: fullNotes || null,
               allergyNote: state.tableAllergyNote.trim() || null,
+              ...(selectedOptionIds.length > 0 ? { selectedOptionIds } : {}),
             };
           }
         );
@@ -1383,7 +1399,7 @@ export const useCartStore = create<CartState>()(
 
       getTotalAmount: () => {
         const { items } = get();
-        return items.reduce((sum, item) => sum + item.dish.price * item.quantity, 0);
+        return items.reduce((sum, item) => sum + getCartItemUnitPrice(item) * item.quantity, 0);
       },
 
       getTotalItemCount: () => {

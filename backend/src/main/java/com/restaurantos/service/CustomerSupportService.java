@@ -100,6 +100,9 @@ public class CustomerSupportService {
         TableEntity table = tableRepository.findById(tableId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Bàn không tồn tại"));
 
+        // Chỉ cho gọi nhân viên khi bàn đã được mở (chặn spam chuông từ ảnh QR bàn trống / đang dọn / đã đặt trước)
+        customerTableAuthService.verifyTableOpenForAssistance(table);
+
         // 2. Chuẩn hóa & kiểm tra bắt buộc idempotencyKey (từ header X-Idempotency-Key hoặc body)
         String normalizedKey = resolveIdempotencyKey(headerIdempotencyKey, request != null ? request.idempotencyKey() : null);
 

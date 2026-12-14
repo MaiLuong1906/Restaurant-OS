@@ -1,4 +1,5 @@
 'use client';
+import { toast as globalToast } from '@/stores/useToastStore';
 
 import * as React from 'react';
 import Link from 'next/link';
@@ -17,14 +18,12 @@ import {
   Check,
   Building2,
   Percent,
-  Cpu,
   Clock,
   AlertCircle,
   ArrowRight,
   LogOut,
   DollarSign,
   Wallet,
-  CalendarCheck,
   Sparkles,
   TrendingUp,
 } from 'lucide-react';
@@ -55,12 +54,9 @@ function ProfileContent() {
   const [isLoadingPayroll, setIsLoadingPayroll] = React.useState(false);
   const [payrollError, setPayrollError] = React.useState<string | null>(null);
 
-  // Toast message
-  const [toastMsg, setToastMsg] = React.useState<string | null>(null);
-
+  // Toast message
   const showToast = React.useCallback((msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 3000);
+    globalToast.success(msg);
   }, []);
 
   // Tải dữ liệu lương cá nhân khi chuyển tab hoặc mount
@@ -159,9 +155,6 @@ function ProfileContent() {
           <h1 className="font-ops text-xl sm:text-2xl font-bold text-stone-900 leading-tight">
             Hồ Sơ Quản Trị &amp; Tài Khoản
           </h1>
-          <p className="text-xs text-stone-600 mt-1">
-            Thông tin định danh, thẩm quyền phê duyệt ngoại lệ và thu nhập cá nhân của {roleName}
-          </p>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -209,9 +202,9 @@ function ProfileContent() {
 
       {/* 3. TAB 1: TỔNG QUAN HỒ SƠ & THẨM QUYỀN */}
       {activeTab === 'overview' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-in fade-in duration-150">
+        <div className="grid grid-cols-1 gap-6 animate-in fade-in duration-150">
           {/* Cột trái (2/3): Thông tin cá nhân & Thẩm quyền quản trị */}
-          <div className="lg:col-span-2 space-y-6">
+          <div className="space-y-6">
             {/* Card Định danh cá nhân */}
             <div className="bg-white rounded-xl border border-stone-200 shadow-2xs overflow-hidden">
               <div className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center gap-5 border-b border-stone-100">
@@ -230,7 +223,7 @@ function ProfileContent() {
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-xs text-stone-600">
                     <span className="flex items-center gap-1">
                       <Building2 className="w-3.5 h-3.5 text-stone-400" />
-                      Bombay Palace Connaught Village
+                      Nhà hàng Phố Cổ
                     </span>
                     <span className="flex items-center gap-1.5 font-medium text-emerald-700">
                       <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -338,93 +331,6 @@ function ProfileContent() {
                   </Link>
                 </div>
               )}
-            </div>
-          </div>
-
-          {/* Cột phải (1/3): Đổi mật khẩu & Phiên kết nối */}
-          <div className="space-y-6">
-            {/* Form đổi mật khẩu trực tiếp (Tạm vô hiệu hóa - chờ Backend cung cấp API ở Sprint tới) */}
-            <div className="bg-white rounded-xl border border-stone-200 shadow-2xs p-5 sm:p-6 space-y-4">
-              <div className="flex items-center justify-between pb-2 border-b border-stone-100">
-                <div className="flex items-center gap-2">
-                  <KeyRound className="w-4 h-4 text-ops-brand" />
-                  <h3 className="font-ops text-sm font-bold text-stone-900">Đổi Mật Khẩu</h3>
-                </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-600 font-semibold border border-stone-200">
-                  Sắp có (Sprint tới)
-                </span>
-              </div>
-
-              <div className="p-3 bg-stone-50 border border-stone-200/80 rounded-xl space-y-1.5 text-xs text-stone-600">
-                <p className="font-semibold text-stone-800">Tính năng đang trong lộ trình phát triển</p>
-                <p className="text-[11px] text-stone-500 leading-relaxed">
-                  Để đảm bảo an toàn bảo mật tài khoản, chức năng đổi mật khẩu trực tiếp sẽ được kích hoạt ngay khi Backend hoàn tất endpoint xác thực ở Sprint tiếp theo.
-                </p>
-              </div>
-
-              <div className="space-y-3 opacity-60">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-400 mb-1">
-                    Mật khẩu hiện tại
-                  </label>
-                  <input
-                    type="password"
-                    disabled
-                    placeholder="••••••••"
-                    className="w-full p-2.5 bg-stone-100 border border-stone-200 rounded-lg text-xs cursor-not-allowed select-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-stone-400 mb-1">
-                    Mật khẩu mới
-                  </label>
-                  <input
-                    type="password"
-                    disabled
-                    placeholder="Tối thiểu 6 ký tự"
-                    className="w-full p-2.5 bg-stone-100 border border-stone-200 rounded-lg text-xs cursor-not-allowed select-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-stone-400 mb-1">
-                    Xác nhận mật khẩu mới
-                  </label>
-                  <input
-                    type="password"
-                    disabled
-                    placeholder="Nhập lại mật khẩu mới"
-                    className="w-full p-2.5 bg-stone-100 border border-stone-200 rounded-lg text-xs cursor-not-allowed select-none"
-                  />
-                </div>
-
-                <button
-                  type="button"
-                  disabled
-                  className="w-full py-2.5 bg-stone-200 text-stone-500 rounded-lg font-mono text-xs uppercase font-bold cursor-not-allowed shadow-none"
-                >
-                  Chức Năng Sắp Ra Mắt
-                </button>
-              </div>
-            </div>
-
-            {/* Trạng thái kết nối trạm */}
-            <div className="bg-white rounded-xl border border-stone-200 shadow-2xs p-4 space-y-2 text-xs">
-              <div className="flex items-center justify-between text-stone-600">
-                <span className="flex items-center gap-1.5 font-medium">
-                  <Cpu className="w-3.5 h-3.5 text-ops-brand" />
-                  Kết nối STOMP Realtime
-                </span>
-                <span className="font-mono font-bold text-emerald-700">14ms</span>
-              </div>
-              <div className="flex items-center justify-between text-stone-600">
-                <span className="flex items-center gap-1.5 font-medium">
-                  <Clock className="w-3.5 h-3.5 text-stone-400" />
-                  Phiên làm việc
-                </span>
-                <span className="font-mono text-stone-800">Hoạt động</span>
-              </div>
             </div>
           </div>
         </div>
@@ -558,28 +464,9 @@ function ProfileContent() {
                       {latestTipMonth ? formatVND(latestTipMonth.totalAmount ?? 0) : '—'}
                     </span>
                   </div>
-                  <p className="text-xs text-stone-600">
-                    Quỹ Tip nhà hàng được phân bổ công bằng theo giờ công và điểm trách nhiệm của từng
-                    ca trực đã hoàn thành.
-                  </p>
                   <div className="pt-1 flex items-center justify-between text-xs text-stone-500 font-mono">
                     <span>Số ca nhận Tip: {latestTipMonth?.dailyEntries?.length ?? '—'}</span>
                     <span>Trạng thái: {latestTipMonth?.paymentStatus === 'PAID' ? 'Đã chi trả' : 'Chờ phân bổ'}</span>
-                  </div>
-                </div>
-
-                {/* Box Minh bạch thông tin */}
-                <div className="bg-white rounded-xl border border-stone-200 shadow-2xs p-5 space-y-3">
-                  <div className="flex items-center gap-2 pb-2 border-b border-stone-100">
-                    <CalendarCheck className="w-4 h-4 text-emerald-600" />
-                    <h3 className="text-sm font-bold text-stone-900">Minh Bạch &amp; Khiếu Nại</h3>
-                  </div>
-                  <p className="text-xs text-stone-600">
-                    Nếu phát hiện sai sót về số giờ công hoặc tiền Tip phân bổ, vui lòng gửi phản hồi
-                    trực tiếp cho Quản lý hoặc Chủ Nhà Hàng.
-                  </p>
-                  <div className="pt-1 text-xs text-stone-500 font-mono">
-                    Hotline quản trị nội bộ: <span className="font-bold text-stone-800">1900 8841</span>
                   </div>
                 </div>
               </div>
@@ -589,12 +476,6 @@ function ProfileContent() {
       )}
 
       {/* Toast Notification */}
-      {toastMsg && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 bg-stone-900 text-white text-xs font-semibold rounded-xl shadow-xl border border-stone-800 animate-in fade-in slide-in-from-bottom-2 duration-200">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-          <span>{toastMsg}</span>
-        </div>
-      )}
     </div>
   );
 }

@@ -89,21 +89,22 @@ export interface BillFilterCriteria {
   method?: string;
 }
 
+import { matchesVietnameseSearch } from '../../../lib/utils';
+
 /**
- * Lọc danh sách hóa đơn theo từ khóa tìm kiếm, trạng thái và phương thức thanh toán
+ * Lọc danh sách hóa đơn theo từ khóa tìm kiếm (hỗ trợ tiếng Việt không dấu), trạng thái và phương thức thanh toán
  */
 export function filterBills(bills: Bill[], filters: BillFilterCriteria): Bill[] {
   const { query = '', status = 'ALL', method = 'ALL' } = filters;
-  const q = query.trim().toLowerCase();
 
   return bills.filter((b) => {
     const matchesSearch =
-      !q ||
-      b.id.toLowerCase().includes(q) ||
-      b.table.toLowerCase().includes(q) ||
-      b.customer.toLowerCase().includes(q) ||
-      b.cashier.toLowerCase().includes(q) ||
-      (b.eInvoiceCode ? b.eInvoiceCode.toLowerCase().includes(q) : false);
+      !query.trim() ||
+      matchesVietnameseSearch(b.id, query) ||
+      matchesVietnameseSearch(b.table, query) ||
+      matchesVietnameseSearch(b.customer, query) ||
+      matchesVietnameseSearch(b.cashier, query) ||
+      matchesVietnameseSearch(b.eInvoiceCode, query);
 
     const matchesStatus = status === 'ALL' || b.status === status;
     const matchesMethod = method === 'ALL' || b.paymentMethod === method;

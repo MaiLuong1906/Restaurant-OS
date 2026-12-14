@@ -68,9 +68,11 @@ export async function fetchApi<T>(
     });
 
     if (response.status === 401 && !isAuthActionEndpoint(endpoint)) {
-      // Chỉ xóa auth session khi phiên hiện tại hết hạn/không hợp lệ;
-      // không xóa khi người dùng nhập sai mật khẩu (/auth/login) hoặc sai PIN Quản lý (/auth/verify-manager-pin)
-      useAuthStore.getState().clearAuth();
+      // Chỉ xóa auth session khi request này thực sự gửi kèm đúng token hiện hành (tránh request cũ/public xóa oan phiên Thu ngân)
+      const currentToken = useAuthStore.getState().getAccessToken();
+      if (token && currentToken && token === currentToken) {
+        useAuthStore.getState().clearAuth();
+      }
     }
 
     let json: ApiResponse<T> | null = null;

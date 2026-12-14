@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import {
-  AttendanceMethod,
   CashDrawerLog,
   CashPayoutEntry,
   CashierAttendanceEntry,
@@ -14,6 +13,12 @@ import {
 } from '../types';
 import { getStompClient } from '../lib/stomp';
 import { ApiError, fetchApi } from '../lib/api-client';
+import {
+  CashShiftDto,
+  DenominationMap,
+  PreCloseCheckDto,
+  posShiftService,
+} from '../services/posShiftService';
 import {
   SSR_FALLBACK_DATE,
   formatIsoDate,
@@ -225,18 +230,17 @@ function buildReservationInstantIso(shortDateVN: string, timeHHMM: string): stri
 
 export const PRESET_DISCOUNTS: DiscountRule[] = [
   { id: 'd_none', code: 'NONE', label: 'Không giảm giá', type: 'FIXED', value: 0 },
-  { id: 'd_vip10', code: 'VIP10', label: 'Thẻ thành viên VIP (-10%)', type: 'PERCENT', value: 10 },
-  { id: 'd_lunch15', code: 'CA_SANG15', label: 'Ưu đãi Ca Sáng (-15%)', type: 'PERCENT', value: 15 },
-  { id: 'd_voucher50k', code: 'GIAM50K', label: 'Voucher đối tác (-50.000 ₫)', type: 'FIXED', value: 50000 },
-  { id: 'd_voucher100k', code: 'GIAM100K', label: 'Voucher tri ân (-100.000 ₫)', type: 'FIXED', value: 100000 },
+  { id: 'd_5pct', code: 'GIAM5', label: 'Giảm 5%', type: 'PERCENT', value: 5 },
+  { id: 'd_10pct', code: 'GIAM10', label: 'Giảm 10%', type: 'PERCENT', value: 10 },
+  { id: 'd_15pct', code: 'GIAM15', label: 'Giảm 15%', type: 'PERCENT', value: 15 },
+  { id: 'd_50k', code: 'GIAM50K', label: 'Giảm 50.000 ₫', type: 'FIXED', value: 50000 },
+  { id: 'd_100k', code: 'GIAM100K', label: 'Giảm 100.000 ₫', type: 'FIXED', value: 100000 },
 ];
 
 const INITIAL_TABLES: CashierTable[] = [];
 
 function createInitialShift(now: Date = new Date()): ShiftSettlementRecord {
   const meta = getRealtimeShiftMeta(now);
-  const log1Time = `${meta.checkedInAt}:12`;
-  const log2Time = formatTimeHHMMSS(new Date(now.getTime() - 18 * 60 * 1000));
   return {
     shiftId: `shift_${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
       now.getDate()
@@ -247,53 +251,24 @@ function createInitialShift(now: Date = new Date()): ShiftSettlementRecord {
     endTime: meta.endTime,
     nextShift: meta.nextShift,
     checkedInAt: meta.checkedInAt,
-    cashierName: 'Thu ngân Minh Anh',
-    openingCash: 5000000, // 5.000.000 ₫ đầu ca
-    cashSales: 8450000, // 8.450.000 ₫ tiền mặt đã thu
-    qrAndCardSales: 12600000, // 12.600.000 ₫ VietQR / Thẻ
-    depositCashCollected: 500000, // 500.000 ₫ tiền cọc mặt
-    cashRefundsOrPayouts: 100000, // 100.000 ₫ chi mua đá/hoàn tiền
+    cashierName: 'Thu ngân',
+    openingCash: 0,
+    cashSales: 0,
+    qrAndCardSales: 0,
+    depositCashCollected: 0,
+    cashRefundsOrPayouts: 0,
     actualCountedCash: null,
     discrepancyReason: '',
     status: 'OPEN',
-    drawerOpenLogs: [
-      {
-        id: 'drw_02',
-        timestamp: log2Time,
-        reason: 'Thu tiền cọc đặt bàn Bàn 05 (Trần Thanh Hương)',
-        triggeredBy: 'Thu ngân Minh Anh',
-        idempotencyKey: 'init-drawer-002',
-      },
-      {
-        id: 'drw_01',
-        timestamp: log1Time,
-        reason: `Mở két kiểm tiền đầu ca (${meta.shiftName})`,
-        triggeredBy: 'Thu ngân Minh Anh',
-        idempotencyKey: 'init-drawer-001',
-      },
-    ],
-    payoutLogs: [
-      {
-        id: 'pay_01',
-        timestamp: log2Time,
-        amount: 100000,
-        note: 'Chi tạm ứng mua đá viên & chanh tươi cho quầy pha chế',
-        createdBy: 'Thu ngân Minh Anh',
-        idempotencyKey: 'init-payout-001',
-      },
-    ],
-    bankTransferSales: 7400000,
-    cardSales: 3800000,
-    eWalletSales: 1400000,
-    totalOrdersSettled: 42,
-    totalRevenue: 21050000,
+    drawerOpenLogs: [],
+    payoutLogs: [],
+    bankTransferSales: 0,
+    cardSales: 0,
+    eWalletSales: 0,
+    totalOrdersSettled: 0,
+    totalRevenue: 0,
     notes: [],
   };
-}
-
-function parseMinutesOfDay(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number);
-  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
 }
 
 function createInitialAttendance(
@@ -383,11 +358,25 @@ export function computeTableSubtotal(table: CashierTable): number {
   );
 }
 
-export function computeTablePayable(table: CashierTable): number {
+export function computeTableDepositSummary(table: CashierTable): {
+  subtotal: number;
+  afterDiscount: number;
+  depositAmount: number;
+  depositApplied: number;
+  payable: number;
+  depositRefund: number;
+} {
   const subtotal = computeTableSubtotal(table);
-  // Khớp 100% với BillingService.settleOrder backend: finalAmount = subtotal - discountAmount (VAT = 0, không trừ cọc ở đây)
-  const net = subtotal - table.discountAmount;
-  return Math.max(0, net);
+  const afterDiscount = Math.max(0, subtotal - table.discountAmount);
+  const depositAmount = Math.max(0, table.depositAmount || 0);
+  const depositApplied = Math.min(depositAmount, afterDiscount);
+  const payable = Math.max(0, afterDiscount - depositApplied);
+  const depositRefund = Math.max(0, depositAmount - afterDiscount);
+  return { subtotal, afterDiscount, depositAmount, depositApplied, payable, depositRefund };
+}
+
+export function computeTablePayable(table: CashierTable): number {
+  return computeTableDepositSummary(table).payable;
 }
 
 interface CreateReservationInput {
@@ -405,10 +394,35 @@ interface CreateReservationInput {
   allowLocalOnly?: boolean;
 }
 
+interface ShiftActionResult {
+  ok: boolean;
+  code?: string;
+  message?: string;
+  shift?: CashShiftDto;
+}
+
+export interface PosPaymentAlert {
+  id: string;
+  tableId: string;
+  tableNumber: string;
+  orderCode?: string | null;
+  paymentMethod: string;
+  finalAmount: number;
+  timestamp: string;
+  read: boolean;
+}
+
 interface PosStoreState {
   tables: CashierTable[];
+  paymentAlerts: PosPaymentAlert[];
   reservations: TableReservation[];
   shift: ShiftSettlementRecord;
+  backendShift: CashShiftDto | null;
+  shiftHistory: CashShiftDto[];
+  preCloseCheck: PreCloseCheckDto | null;
+  shiftLoading: boolean;
+  shiftError: string | null;
+  shiftInitialized: boolean;
   currentAttendance: CashierAttendanceEntry;
   attendanceLogs: CashierAttendanceEntry[];
   selectedTableId: string | null;
@@ -479,16 +493,47 @@ interface PosStoreState {
     managerApprovalToken?: string;
   }) => Promise<boolean>;
   markTableCleanDone: (tableId: string) => void;
+  openTableForGuests: (tableId: string) => void;
+  dismissPaymentAlert: (alertId: string) => void;
+  markAllPaymentAlertsRead: () => void;
 
-  // UC5: Settle Cash & Balance Shift & Internal Payout Note
+  // UC5: Settle Cash & Balance Shift & Internal Payout Note (Real Backend Integration)
+  fetchCurrentShift: () => Promise<CashShiftDto | null>;
+  fetchShiftHistory: () => Promise<CashShiftDto[]>;
+  fetchPreCloseCheck: () => Promise<PreCloseCheckDto | null>;
+  openCashShift: (params: {
+    openingCash: number;
+    openingDenominations?: DenominationMap;
+    notes?: string;
+    idempotencyKey?: string;
+  }) => Promise<ShiftActionResult>;
+  recordCashPayout: (params: {
+    amount: number;
+    note: string;
+    spenderName?: string;
+    receiptImageUrl?: string;
+    managerApprovalToken?: string;
+    idempotencyKey?: string;
+  }) => Promise<ShiftActionResult>;
+  reconcileCashPayout: (
+    payoutId: string,
+    payload: { actualSpentAmount: number; receiptImageUrl?: string; receiptStatus?: string }
+  ) => Promise<ShiftActionResult>;
+  recordCashDrawerEvent: (params: {
+    reason: string;
+    eventType?: string;
+    managerApprovalToken?: string;
+    idempotencyKey?: string;
+  }) => Promise<ShiftActionResult>;
+  settleCashShift: (params: {
+    actualCountedCash: number;
+    closingDenominations?: DenominationMap;
+    discrepancyReason?: string;
+    idempotencyKey?: string;
+  }) => Promise<ShiftActionResult>;
   recordInternalPayout: (amount: number, note: string) => CashPayoutEntry | null;
   settleShiftAndBalance: (actualCountedCash: number, discrepancyReason: string) => void;
   reopenShiftDemo: () => void;
-
-  // UC6: Cashier Timekeeping (Chấm công vào ca / nghỉ ca / tan ca)
-  clockInAttendance: (method: AttendanceMethod, pinCode?: string, note?: string) => boolean;
-  toggleBreakAttendance: () => void;
-  clockOutAttendance: (note?: string) => void;
 }
 
 const initialShiftSeed = createInitialShift(SSR_FALLBACK_DATE);
@@ -496,8 +541,15 @@ const initialAttendanceSeed = createInitialAttendance(initialShiftSeed, SSR_FALL
 
 export const usePosStore = create<PosStoreState>((set, get) => ({
   tables: INITIAL_TABLES,
+  paymentAlerts: [],
   reservations: [],
   shift: initialShiftSeed,
+  backendShift: null,
+  shiftHistory: [],
+  preCloseCheck: null,
+  shiftLoading: false,
+  shiftError: null,
+  shiftInitialized: false,
   currentAttendance: initialAttendanceSeed.current,
   attendanceLogs: initialAttendanceSeed.logs,
   selectedTableId: null,
@@ -944,7 +996,10 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
                 staff: updatedTable.staff || 'Lễ tân / Thu ngân',
               };
             }
-            if (mappedRes.status === 'CHECKED_IN' && rawRes.tableStatus === 'SERVING') {
+            if (
+              mappedRes.status === 'CHECKED_IN' &&
+              (rawRes.tableStatus === 'SERVING' || rawRes.tableStatus === 'BILLING')
+            ) {
               return {
                 ...updatedTable,
                 status: updatedTable.status === 'OVERDUE' ? 'OVERDUE' : 'OCCUPIED',
@@ -974,6 +1029,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         isLoading: false,
         lastSyncedAt: Date.now(),
       });
+      void get().fetchCurrentShift();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Lỗi kết nối máy chủ';
       set({
@@ -997,6 +1053,45 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
           try {
             const event = JSON.parse(message.body);
             const eventType = String(event.type ?? event.eventType ?? '').toUpperCase();
+            const rawEventType = String(event.eventType ?? '').toUpperCase();
+
+            // Thông báo realtime khi khách hàng gửi yêu cầu thanh toán (Tiền mặt / VietQR)
+            if (rawEventType === 'CUSTOMER_REQUEST_PAYMENT' || eventType === 'CUSTOMER_REQUEST_PAYMENT') {
+              const tableId = String(event.tableId ?? '');
+              const tableNumber = String(event.tableNumber ?? 'Bàn');
+              const paymentMethod = String(event.paymentMethod ?? 'CASH').toUpperCase();
+              const finalAmount = Number(event.finalAmount ?? 0);
+              const orderCode = event.orderCode ? String(event.orderCode) : null;
+              const timestamp = String(event.timestamp ?? new Date().toISOString());
+              const methodLabel =
+                paymentMethod === 'CASH'
+                  ? 'Tiền mặt'
+                  : paymentMethod === 'POS_CARD'
+                  ? 'Thẻ POS'
+                  : 'VietQR';
+
+              const nextAlert: PosPaymentAlert = {
+                id: `${tableId}-${orderCode || 'req'}-${Date.now()}`,
+                tableId,
+                tableNumber,
+                orderCode,
+                paymentMethod,
+                finalAmount,
+                timestamp,
+                read: false,
+              };
+
+              set((state) => ({
+                paymentAlerts: [
+                  nextAlert,
+                  ...state.paymentAlerts.filter((a) => a.tableId !== tableId),
+                ].slice(0, 20),
+                lastActionToast: `${tableNumber} yêu cầu thanh toán (${methodLabel}) — ${finalAmount.toLocaleString('vi-VN')} ₫`,
+                lastSyncedAt: Date.now(),
+              }));
+              void get().syncWithBackend();
+              return;
+            }
 
             if (eventType === 'TABLE_UPDATED' && event.table) {
               set((state) => ({
@@ -1078,6 +1173,10 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
           } catch (err) {
             console.error('[POS STOMP] Lỗi đọc frame:', err);
           }
+        });
+
+        client.subscribe('/topic/manager/shifts', () => {
+          void get().fetchCurrentShift();
         });
       };
 
@@ -1834,7 +1933,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         ...shift,
         drawerOpenLogs: [newLog, ...shift.drawerOpenLogs],
       },
-      lastActionToast: `Đã phát xung mở két tiền (RJ11/ESC-POS): "${newLog.reason}"`,
+      lastActionToast: 'Đã mở két tiền.',
     });
 
     fetchApi('/pos/hardware/cash-drawer/open', {
@@ -1913,7 +2012,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
 
     set({
       lastPrintedReceipt: receipt,
-      lastActionToast: `Đã gửi lệnh in nhiệt ESC/POS (80mm) cho ${table.label} — Mã phiếu ${receipt.receiptNo}.`,
+      lastActionToast: `Đã in hóa đơn cho ${table.label} — Mã phiếu ${receipt.receiptNo}.`,
     });
 
     fetchApi('/pos/hardware/escpos/print', {
@@ -1998,7 +2097,7 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
       const latestShift = get().shift;
       const mergedMemberIdSet = new Set((table.mergedMemberTables ?? []).map((m) => m.tableId));
 
-      set({
+      set((state) => ({
         tables: latestTables.map((t) =>
           t.id === tableId || mergedMemberIdSet.has(t.id)
             ? {
@@ -2020,6 +2119,9 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
               }
             : t
         ),
+        paymentAlerts: state.paymentAlerts.filter(
+          (a) => a.tableId !== tableId && !mergedMemberIdSet.has(a.tableId)
+        ),
         shift: {
           ...latestShift,
           cashSales: isCash ? latestShift.cashSales + payable : latestShift.cashSales,
@@ -2030,7 +2132,8 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
         lastActionToast: `Quyết toán thành công ${table.label} (${payable.toLocaleString(
           'vi-VN'
         )} ₫). Bàn đã chuyển sang Cần dọn.`,
-      });
+      }));
+      void get().fetchCurrentShift();
       return true;
     } catch (err) {
       let errorMessage: string;
@@ -2039,6 +2142,8 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
           errorMessage = `Mức giảm giá vượt trần cho phép — cần Quản lý/Chủ quán phê duyệt bằng mã PIN. (${err.message})`;
         } else if (err.status === 403 && err.code === 'INVALID_APPROVAL_TOKEN') {
           errorMessage = `Mã phê duyệt giảm giá từ Quản lý không hợp lệ hoặc đã hết hạn. (${err.message})`;
+        } else if (err.status === 409 && err.code === 'SHIFT_NOT_OPEN') {
+          errorMessage = `Chưa mở ca thu ngân: Vui lòng mở ca & niêm phong quỹ đầu ca trước khi thu tiền mặt. (${err.message})`;
         } else if (err.status === 409 && err.code === 'ORDER_HAS_WAITING_ITEMS') {
           errorMessage = `Không thể quyết toán ${table.label}: Đơn hàng vẫn còn món đang chờ bếp (WAITING). ${err.message}`;
         } else if (err.status === 409 && err.code === 'RESERVATION_DEPOSIT_UNSUPPORTED_IN_SETTLE') {
@@ -2065,16 +2170,17 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
     const prevTableSnapshot = { ...table };
     const isUuidTable = UUID_V4_REGEX.test(tableId);
 
-    set({
+    set((state) => ({
       tables: tables.map((t) =>
         t.id === tableId
           ? { ...t, status: 'IDLE', staff: '', guests: 0, seatedMin: 0, items: [] }
           : t
       ),
+      paymentAlerts: state.paymentAlerts.filter((a) => a.tableId !== tableId),
       lastActionToast: isUuidTable
         ? `Đang xác nhận dọn xong ${table.label} với máy chủ...`
         : `${table.label} đã dọn xong và sẵn sàng đón khách mới.`,
-    });
+    }));
 
     if (isUuidTable) {
       fetchApi(`/tables/${tableId}/status`, {
@@ -2097,7 +2203,270 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
     }
   },
 
-  // UC5: Ghi nhận phiếu chi nội bộ có ghi chú & Settle Cash
+  dismissPaymentAlert: (alertId) => {
+    set((state) => ({
+      paymentAlerts: state.paymentAlerts.filter((a) => a.id !== alertId),
+    }));
+  },
+
+  markAllPaymentAlertsRead: () => {
+    set((state) => ({
+      paymentAlerts: state.paymentAlerts.map((a) => ({ ...a, read: true })),
+    }));
+  },
+
+  openTableForGuests: (tableId) => {
+    const idempotencyKey = generateIdempotencyKey();
+    const { tables } = get();
+    const table = tables.find((t) => t.id === tableId);
+    if (!table) return;
+
+    const prevTableSnapshot = { ...table };
+    const isUuidTable = UUID_V4_REGEX.test(tableId);
+
+    set({
+      tables: tables.map((t) =>
+        t.id === tableId
+          ? { ...t, status: 'OCCUPIED', guests: Math.max(t.guests, 1), seatedMin: 0 }
+          : t
+      ),
+      lastActionToast: isUuidTable
+        ? `Đang mở ${table.label} đón khách...`
+        : `Đã mở ${table.label} sang trạng thái Đang phục vụ.`,
+    });
+
+    if (isUuidTable) {
+      fetchApi(`/tables/${tableId}/status`, {
+        method: 'PATCH',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({ status: 'SERVING' }),
+      })
+        .then(() => {
+          set({
+            lastActionToast: `Đã mở ${table.label} — khách có thể quét QR gọi món ngay.`,
+          });
+          void get().syncWithBackend();
+        })
+        .catch((err) => {
+          const reason = err instanceof Error ? err.message : 'Lỗi máy chủ khi mở bàn';
+          set((state) => ({
+            tables: state.tables.map((t) => (t.id === tableId ? prevTableSnapshot : t)),
+            lastActionToast: `Không thể mở ${table.label}: ${reason}.`,
+          }));
+        });
+    }
+  },
+
+  // UC5: Real Backend Cash Shift Integration (Blind Count, Denominations, Petty Cash, Drawer Audit)
+  fetchCurrentShift: async () => {
+    set({ shiftLoading: true, shiftError: null });
+    try {
+      const dto = await posShiftService.getCurrentShift();
+      set((state) => ({
+        backendShift: dto,
+        shiftLoading: false,
+        shiftInitialized: true,
+        shiftError: null,
+        shift: {
+          ...state.shift,
+          shiftId: dto.id,
+          cashierName: dto.cashierName || state.shift.cashierName,
+          openingCash: dto.openingCash,
+          cashSales: dto.cashSales ?? 0,
+          depositCashCollected: dto.depositCashCollected,
+          cashRefundsOrPayouts: dto.cashRefundsOrPayouts,
+          bankTransferSales: dto.bankTransferSales,
+          cardSales: dto.cardSales,
+          qrAndCardSales: dto.qrAndCardSales,
+          totalOrdersSettled: dto.totalOrdersSettled,
+          totalRevenue: dto.totalRevenue ?? 0,
+          actualCountedCash: dto.actualCountedCash ?? null,
+          discrepancyReason: dto.discrepancyReason ?? '',
+          status: dto.status === 'OPEN' ? 'OPEN' : 'SETTLED',
+        },
+      }));
+      return dto;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        set({
+          backendShift: null,
+          preCloseCheck: null,
+          shiftLoading: false,
+          shiftInitialized: true,
+          shiftError: null,
+        });
+        return null;
+      }
+      const msg = err instanceof Error ? err.message : 'Không thể tải thông tin ca thu ngân.';
+      set({ shiftLoading: false, shiftInitialized: true, shiftError: msg });
+      return null;
+    }
+  },
+
+  fetchShiftHistory: async () => {
+    try {
+      const list = await posShiftService.getShiftHistory();
+      set({ shiftHistory: list });
+      return list;
+    } catch {
+      return get().shiftHistory;
+    }
+  },
+
+  fetchPreCloseCheck: async () => {
+    try {
+      const check = await posShiftService.preCloseCheck();
+      set({ preCloseCheck: check });
+      return check;
+    } catch {
+      set({ preCloseCheck: null });
+      return null;
+    }
+  },
+
+  openCashShift: async ({ openingCash, openingDenominations, notes, idempotencyKey }) => {
+    const key = idempotencyKey ?? generateIdempotencyKey();
+    try {
+      const created = await posShiftService.openShift(
+        Math.max(0, Math.round(openingCash)),
+        notes?.trim() || undefined,
+        key,
+        openingDenominations
+      );
+      set({
+        backendShift: created,
+        shiftError: null,
+        shiftInitialized: true,
+        lastActionToast: `Đã mở ca thu ngân & niêm phong quỹ đầu ca ${created.openingCash.toLocaleString('vi-VN')} ₫.`,
+      });
+      void get().fetchShiftHistory();
+      return { ok: true, shift: created };
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : undefined;
+      const message = err instanceof Error ? err.message : 'Không thể mở ca thu ngân.';
+      set({ lastActionToast: `Không thể mở ca: ${message}` });
+      return { ok: false, code, message };
+    }
+  },
+
+  recordCashPayout: async ({
+    amount,
+    note,
+    spenderName,
+    receiptImageUrl,
+    managerApprovalToken,
+    idempotencyKey,
+  }) => {
+    const key = idempotencyKey ?? generateIdempotencyKey();
+    const current = get().backendShift;
+    try {
+      const updated = await posShiftService.recordPayout(
+        {
+          shiftId: current?.id,
+          amount: Math.max(0, Math.round(amount)),
+          note: note.trim(),
+          spenderName: spenderName?.trim() || undefined,
+          receiptImageUrl: receiptImageUrl?.trim() || undefined,
+          managerApprovalToken,
+        },
+        key
+      );
+      set({
+        backendShift: updated,
+        lastActionToast: `Đã ghi nhận phiếu chi két -${Math.round(amount).toLocaleString('vi-VN')} ₫.`,
+      });
+      return { ok: true, shift: updated };
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : undefined;
+      const message = err instanceof Error ? err.message : 'Không thể ghi nhận phiếu chi két.';
+      if (code !== 'PETTY_CASH_APPROVAL_REQUIRED') {
+        set({ lastActionToast: `Ghi phiếu chi thất bại: ${message}` });
+      }
+      return { ok: false, code, message };
+    }
+  },
+
+  reconcileCashPayout: async (payoutId, payload) => {
+    try {
+      const updated = await posShiftService.reconcilePayout(payoutId, payload);
+      set({
+        backendShift: updated,
+        lastActionToast: 'Đã hoàn ứng & cập nhật hóa đơn phiếu chi thành công.',
+      });
+      return { ok: true, shift: updated };
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : undefined;
+      const message = err instanceof Error ? err.message : 'Không thể hoàn ứng phiếu chi.';
+      set({ lastActionToast: `Hoàn ứng thất bại: ${message}` });
+      return { ok: false, code, message };
+    }
+  },
+
+  recordCashDrawerEvent: async ({ reason, eventType, managerApprovalToken, idempotencyKey }) => {
+    const key = idempotencyKey ?? generateIdempotencyKey();
+    const current = get().backendShift;
+    try {
+      const updated = await posShiftService.recordDrawerEvent(
+        {
+          shiftId: current?.id,
+          eventType: eventType ?? 'NO_SALE_OPEN',
+          reason: reason.trim(),
+          managerApprovalToken,
+        },
+        key
+      );
+      set({
+        backendShift: updated,
+        isCashDrawerOpen: true,
+        lastActionToast: `Đã mở két & lưu nhật ký kiểm toán: "${reason.trim()}"`,
+      });
+      return { ok: true, shift: updated };
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : undefined;
+      const message = err instanceof Error ? err.message : 'Không thể ghi nhận nhật ký mở két.';
+      set({ lastActionToast: `Mở két thất bại: ${message}` });
+      return { ok: false, code, message };
+    }
+  },
+
+  settleCashShift: async ({
+    actualCountedCash,
+    closingDenominations,
+    discrepancyReason,
+    idempotencyKey,
+  }) => {
+    const key = idempotencyKey ?? generateIdempotencyKey();
+    const current = get().backendShift;
+    try {
+      const settled = await posShiftService.settleShift(
+        {
+          shiftId: current?.id,
+          actualCountedCash: Math.max(0, Math.round(actualCountedCash)),
+          closingDenominations,
+          discrepancyReason: discrepancyReason?.trim() || undefined,
+        },
+        key
+      );
+      set({
+        backendShift: settled,
+        lastActionToast:
+          settled.status === 'CLOSED'
+            ? 'Khớp két 100%! Đã chốt & niêm phong ca thu ngân thành công.'
+            : 'Đã gửi biên bản chênh lệch két chờ Quản lý ký duyệt.',
+      });
+      void get().fetchShiftHistory();
+      return { ok: true, shift: settled };
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : undefined;
+      const message = err instanceof Error ? err.message : 'Không thể chốt ca thu ngân.';
+      if (code !== 'DISCREPANCY_REASON_REQUIRED') {
+        set({ lastActionToast: `Chốt ca thất bại: ${message}` });
+      }
+      return { ok: false, code, message };
+    }
+  },
+
+  // Legacy wrappers kept for backward compatibility with existing tests
   recordInternalPayout: (amount, note) => {
     const amountInt = Math.max(0, Math.round(amount));
     const trimmedNote = note.trim();
@@ -2195,153 +2564,6 @@ export const usePosStore = create<PosStoreState>((set, get) => ({
       },
       lastActionToast: 'Đã mở lại ca thu ngân (Chế độ Demo).',
     });
-  },
-
-  // UC6: Cashier Timekeeping (Chấm công Thu ngân)
-  clockInAttendance: (method, pinCode, note) => {
-    if (method === 'PIN' && (!pinCode || pinCode.trim().length < 4)) {
-      set({
-        lastActionToast: 'Vui lòng nhập đủ mã PIN gồm ít nhất 4 chữ số để chấm công vào ca.',
-      });
-      return false;
-    }
-
-    const now = new Date();
-    const idempotencyKey = generateIdempotencyKey();
-    const checkInTime = formatTimeHHMM(now);
-    const { shift, attendanceLogs } = get();
-    const lateDiff = Math.max(
-      0,
-      parseMinutesOfDay(checkInTime) - parseMinutesOfDay(shift.startTime)
-    );
-    const isLate = lateDiff > 5 && lateDiff < 240;
-    const lateMinutes = isLate ? lateDiff : 0;
-
-    const entry: CashierAttendanceEntry = {
-      id: `att_${Date.now()}`,
-      staffId: 'cashier_minh_anh',
-      staffName: shift.cashierName,
-      shiftId: shift.shiftId,
-      shiftName: shift.shiftName,
-      date: formatShortDateVN(now),
-      checkInTime,
-      method,
-      isLate,
-      lateMinutes,
-      status: 'WORKING',
-      breakMinutes: 0,
-      note: note?.trim() || undefined,
-      idempotencyKey,
-    };
-
-    const filteredLogs = attendanceLogs.filter((l) => l.id !== entry.id);
-
-    set({
-      currentAttendance: entry,
-      attendanceLogs: [entry, ...filteredLogs],
-      shift: {
-        ...shift,
-        checkedInAt: checkInTime,
-      },
-      lastActionToast: `Chấm công vào ca thành công lúc ${checkInTime} (${
-        method === 'FACE_SCAN' ? 'Quét khuôn mặt' : 'Mã PIN'
-      }).`,
-    });
-
-    fetchApi('/pos/attendance/clock-in', {
-      method: 'POST',
-      headers: { 'X-Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({
-        staffId: entry.staffId,
-        shiftId: entry.shiftId,
-        method,
-        checkInTime,
-        note: entry.note,
-        idempotencyKey,
-      }),
-    }).catch(() => {});
-
-    return true;
-  },
-
-  toggleBreakAttendance: () => {
-    const now = new Date();
-    const { currentAttendance, attendanceLogs } = get();
-    if (
-      currentAttendance.status === 'NOT_CHECKED_IN' ||
-      currentAttendance.status === 'CHECKED_OUT'
-    ) {
-      return;
-    }
-
-    const nowHHMM = formatTimeHHMM(now);
-    const isResuming = currentAttendance.status === 'ON_BREAK';
-    let addedBreakMin = 0;
-
-    if (isResuming && currentAttendance.breakStartedAt) {
-      const diff =
-        parseMinutesOfDay(nowHHMM) - parseMinutesOfDay(currentAttendance.breakStartedAt);
-      addedBreakMin = Math.max(1, diff);
-    }
-
-    const updated: CashierAttendanceEntry = {
-      ...currentAttendance,
-      status: isResuming ? 'WORKING' : 'ON_BREAK',
-      breakStartedAt: isResuming ? undefined : nowHHMM,
-      breakMinutes: currentAttendance.breakMinutes + addedBreakMin,
-    };
-
-    set({
-      currentAttendance: updated,
-      attendanceLogs: attendanceLogs.map((l) => (l.id === updated.id ? updated : l)),
-      lastActionToast: isResuming
-        ? `Đã chấm công quay lại làm việc lúc ${nowHHMM}.`
-        : `Đã bắt đầu nghỉ giữa ca lúc ${nowHHMM}.`,
-    });
-  },
-
-  clockOutAttendance: (note) => {
-    const now = new Date();
-    const idempotencyKey = generateIdempotencyKey();
-    const checkOutTime = formatTimeHHMM(now);
-    const { currentAttendance, attendanceLogs } = get();
-
-    let extraBreak = 0;
-    if (currentAttendance.status === 'ON_BREAK' && currentAttendance.breakStartedAt) {
-      extraBreak = Math.max(
-        1,
-        parseMinutesOfDay(checkOutTime) - parseMinutesOfDay(currentAttendance.breakStartedAt)
-      );
-    }
-
-    const updated: CashierAttendanceEntry = {
-      ...currentAttendance,
-      checkOutTime,
-      status: 'CHECKED_OUT',
-      breakStartedAt: undefined,
-      breakMinutes: currentAttendance.breakMinutes + extraBreak,
-      note: note?.trim() ? note.trim() : currentAttendance.note,
-      idempotencyKey,
-    };
-
-    set({
-      currentAttendance: updated,
-      attendanceLogs: attendanceLogs.map((l) => (l.id === updated.id ? updated : l)),
-      lastActionToast: `Đã chấm công tan ca (Check-out) lúc ${checkOutTime}.`,
-    });
-
-    fetchApi('/pos/attendance/clock-out', {
-      method: 'POST',
-      headers: { 'X-Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({
-        attendanceId: updated.id,
-        shiftId: updated.shiftId,
-        checkOutTime,
-        breakMinutes: updated.breakMinutes,
-        note: updated.note,
-        idempotencyKey,
-      }),
-    }).catch(() => {});
   },
 }));
 

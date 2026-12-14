@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import localFont from 'next/font/local';
 import './globals.css';
+import { GlobalToaster } from '@/components/ui/GlobalToaster';
 
 // Design system v6 — CHỈ 2 họ font:
 // - Playfair Display: tiêu đề website khách (font-display), hỗ trợ tiếng Việt.
@@ -45,7 +46,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="vi" suppressHydrationWarning className={`${playfair.variable} ${beVietnamPro.variable}`}>
-      <body className="min-h-screen antialiased">{children}</body>
+      <body className="min-h-screen antialiased">
+        {children}
+        <GlobalToaster />
+      </body>
     </html>
   );
 }

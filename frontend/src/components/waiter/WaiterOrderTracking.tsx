@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import {
   Volume2,
   VolumeX,
-  RefreshCw,
   Clock,
   CheckCircle2,
   AlertTriangle,
@@ -103,7 +102,7 @@ export function WaiterOrderTracking() {
                 Tiến Độ Chế Biến & Điều Phối Lên Món
               </span>
               <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                KDS Realtime
+                Trực tiếp
               </span>
             </div>
             <span className="text-[11px] text-ops-muted">
@@ -132,18 +131,6 @@ export function WaiterOrderTracking() {
                 <span>Âm báo: Tắt</span>
               </>
             )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              void syncFromBackend();
-              showToast('Đang đồng bộ tiến độ món mới nhất từ Bếp KDS...');
-            }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-ops-brand hover:bg-ops-brand-dark text-white text-xs font-bold transition-colors shadow-xs"
-          >
-            <RefreshCw className="h-4 w-4" />
-            <span>Đồng bộ KDS</span>
           </button>
         </div>
       </div>
@@ -196,6 +183,35 @@ export function WaiterOrderTracking() {
         })}
       </div>
 
+      {/* GHI CHÚ CHUNG CỦA BÀN (VD: "mang cà phê lên trước", "phở ít hành") */}
+      {(() => {
+        const tablesWithGeneralNotes = Object.values(tables).filter((t) => {
+          if (!t.generalNote || !t.generalNote.trim()) return false;
+          if (trackingTableFilter !== 'all' && t.id !== trackingTableFilter) return false;
+          return t.status === 'serving' || t.status === 'billing';
+        });
+        if (tablesWithGeneralNotes.length === 0) return null;
+        return (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-3.5 shadow-2xs space-y-2">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-900">
+              <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" />
+              <span>Ghi chú chung từ bàn ({tablesWithGeneralNotes.length})</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {tablesWithGeneralNotes.map((t) => (
+                <div
+                  key={t.id}
+                  className="inline-flex items-baseline gap-1.5 rounded-lg bg-white border border-amber-200 px-3 py-1.5 text-xs text-amber-950 shadow-2xs"
+                >
+                  <span className="font-extrabold text-ops-brand shrink-0">{t.name}:</span>
+                  <span className="font-medium">{t.generalNote}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* 4 KANBAN COLUMNS */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 w-full">
         {/* COLUMN 1: CHỜ TIẾP NHẬN */}
@@ -235,9 +251,19 @@ export function WaiterOrderTracking() {
                       {item.qty}x {item.name}
                     </span>
                     <span className="text-[11px] text-ops-muted mt-0.5">{item.station}</span>
+                    {item.allergyNote ? (
+                      <span className="text-[10px] font-bold text-rose-800 bg-rose-50 border border-rose-200 px-1.5 py-1 rounded mt-1">
+                        Dị ứng: {item.allergyNote}
+                      </span>
+                    ) : null}
                     {item.note ? (
-                      <span className="text-[10px] text-amber-700 bg-amber-50 p-1 rounded mt-1">
+                      <span className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-1 rounded mt-1">
                         Ghi chú: {item.note}
+                      </span>
+                    ) : null}
+                    {tables[item.tableId]?.generalNote ? (
+                      <span className="text-[10px] font-semibold text-amber-900 bg-amber-50/80 border border-amber-200/80 px-1.5 py-1 rounded mt-1">
+                        Lưu ý bàn: {tables[item.tableId]?.generalNote}
                       </span>
                     ) : null}
                   </div>
@@ -286,6 +312,16 @@ export function WaiterOrderTracking() {
                     <span className="text-[11px] text-ops-muted mt-0.5">
                       {item.orderCode ? `${item.orderCode} • ` : ''}{item.station}
                     </span>
+                    {item.allergyNote ? (
+                      <span className="text-[10px] font-bold text-rose-800 bg-rose-50 border border-rose-200 px-1.5 py-1 rounded mt-1">
+                        Dị ứng: {item.allergyNote}
+                      </span>
+                    ) : null}
+                    {item.note ? (
+                      <span className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-1 rounded mt-1">
+                        Ghi chú: {item.note}
+                      </span>
+                    ) : null}
                   </div>
                 </div>
               ))
@@ -330,6 +366,21 @@ export function WaiterOrderTracking() {
                       {item.qty}x {item.name}
                     </span>
                     <span className="text-[11px] text-ops-muted mt-0.5">{item.station}</span>
+                    {item.allergyNote ? (
+                      <span className="text-[10px] font-bold text-rose-800 bg-rose-50 border border-rose-200 px-1.5 py-1 rounded mt-1">
+                        Dị ứng: {item.allergyNote}
+                      </span>
+                    ) : null}
+                    {item.note ? (
+                      <span className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-1 rounded mt-1">
+                        Ghi chú: {item.note}
+                      </span>
+                    ) : null}
+                    {tables[item.tableId]?.generalNote ? (
+                      <span className="text-[10px] font-semibold text-amber-900 bg-amber-50/80 border border-amber-200/80 px-1.5 py-1 rounded mt-1">
+                        Lưu ý bàn: {tables[item.tableId]?.generalNote}
+                      </span>
+                    ) : null}
                   </div>
                   <div className="pt-2 border-t border-ops-border/50">
                     <button
@@ -398,6 +449,16 @@ export function WaiterOrderTracking() {
                         {item.qty}x {item.name}
                       </span>
                       <span className="text-[11px] text-ops-muted mt-0.5">{item.station}</span>
+                      {item.allergyNote ? (
+                        <span className="text-[10px] font-bold text-rose-800 bg-rose-50 border border-rose-200 px-1.5 py-1 rounded mt-1">
+                          Dị ứng: {item.allergyNote}
+                        </span>
+                      ) : null}
+                      {item.note ? (
+                        <span className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-1 rounded mt-1">
+                          Ghi chú: {item.note}
+                        </span>
+                      ) : null}
                       {isRejected ? (
                         <span className="text-[10px] text-neutral-700 bg-neutral-100 px-1.5 py-0.5 rounded font-semibold mt-1">
                           Món bị bếp từ chối — cần thông báo khách
@@ -440,9 +501,6 @@ export function WaiterOrderTracking() {
               Cảnh Báo Dị Ứng & Yêu Cầu Đặc Biệt ({filteredAllergies.length})
             </h3>
           </div>
-          <span className="text-xs text-ops-muted font-medium">
-            Đồng bộ trực tiếp với màn hình trạm trưởng KDS
-          </span>
         </div>
 
         {filteredAllergies.length === 0 ? (

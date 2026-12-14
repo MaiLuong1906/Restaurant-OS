@@ -49,6 +49,10 @@ public class DishEntity {
     @Column(name = "is_combo")
     private Boolean isCombo;
 
+    @Builder.Default
+    @Column(name = "is_batch_cooked", nullable = false)
+    private Boolean isBatchCooked = Boolean.FALSE;
+
     @Column(name = "sold_out_reason")
     private String soldOutReason;
 

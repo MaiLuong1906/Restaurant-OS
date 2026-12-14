@@ -101,16 +101,38 @@ export function DishDetailSheet({
   if (!dish) return null;
 
   const isAvailable = dish.isAvailable !== false;
+  const isOutOfPortions =
+    typeof dish.availablePortions === 'number' && dish.availablePortions <= 0;
+  const canOrder = isAvailable && !isOutOfPortions;
   const hasDynamicOptions = Boolean(dish.optionGroups && dish.optionGroups.length > 0);
 
-  // M1: Modifier/tùy chọn là lựa chọn KHÔNG GIÁ. Backend là nơi duy nhất quyết định tiền
-  // (định giá theo portion khi tạo đơn) nên FE chỉ hiển thị đơn giá niêm yết của món.
   const portionOptions = dish.portionSizes ?? [];
   const addonOptions = dish.addons ?? [];
   const activePortion =
     portionOptions.find((p) => p.id === selectedPortionId) || portionOptions[0];
 
-  const unitFinalPrice = dish.price;
+  // Tính tổng phụ thu VND từ các tùy chọn / topping đã chọn (đồng bộ với Backend OrderService)
+  const optionsExtraPrice = (() => {
+    if (hasDynamicOptions && dish.optionGroups) {
+      let extra = 0;
+      dish.optionGroups.forEach((group) => {
+        const selectedItemIds = selectedOptions[group.id] || [];
+        (group.items ?? []).forEach((item) => {
+          if (selectedItemIds.includes(item.id) && (item.extraPrice ?? 0) > 0) {
+            extra += item.extraPrice;
+          }
+        });
+      });
+      return extra;
+    }
+    return addonOptions
+      .filter((a) => selectedAddonIds.includes(a.id))
+      .reduce((sum, a) => sum + (a.extraPrice || 0), 0);
+  })();
+
+  const baseUnitPrice =
+    !hasDynamicOptions && activePortion ? activePortion.price : dish.price;
+  const unitFinalPrice = baseUnitPrice + optionsExtraPrice;
   const totalAmount = unitFinalPrice * quantity;
 
   // Handler toggle dynamic options
@@ -159,20 +181,21 @@ export function DishDetailSheet({
   const isOptionsSelectionValid = missingRequiredGroups.length === 0;
 
   const handleConfirmAdd = () => {
-    if (addedSuccess || !isOptionsSelectionValid) return;
+    if (addedSuccess || !canOrder || !isOptionsSelectionValid) return;
     triggerHaptic(20);
-    const modifiers: { name: string; selected: string; extraPrice: number }[] = [];
+    const modifiers: { name: string; selected: string; extraPrice: number; optionId?: string }[] = [];
 
     if (hasDynamicOptions && dish.optionGroups) {
       dish.optionGroups.forEach((group) => {
         const selectedItemIds = selectedOptions[group.id] || [];
-        group.items
+        (group.items ?? [])
           .filter((item) => selectedItemIds.includes(item.id))
           .forEach((item) => {
             modifiers.push({
               name: group.name,
               selected: item.name,
-              extraPrice: 0,
+              extraPrice: item.extraPrice ?? 0,
+              optionId: item.id,
             });
           });
       });
@@ -186,7 +209,7 @@ export function DishDetailSheet({
         modifiers.push({
           name: 'Kích thước phần',
           selected: activePortion.label,
-          extraPrice: 0,
+          extraPrice: Math.max(0, activePortion.price - dish.price),
         });
       }
 
@@ -196,7 +219,7 @@ export function DishDetailSheet({
           modifiers.push({
             name: 'Món kèm',
             selected: addon.label,
-            extraPrice: 0,
+            extraPrice: addon.extraPrice ?? 0,
           });
         });
     }
@@ -295,14 +318,35 @@ export function DishDetailSheet({
             )}
           </div>
 
-          {!isAvailable && (
-            <div className="rounded-xl bg-amber-50 border border-amber-200/80 p-3 text-xs text-amber-900 flex items-center gap-2.5">
-              <Info className="h-4 w-4 shrink-0 text-amber-700" />
-              <span>
-                Món ăn này hiện đang tạm hết phục vụ tại bếp. Quý khách vui lòng tham khảo các món ăn khác trong thực đơn.
-              </span>
+          {!canOrder && (
+            <div className="rounded-xl bg-amber-50 border border-amber-200/80 p-3 text-xs text-amber-900 flex items-start gap-2.5">
+              <Info className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" />
+              <div className="space-y-0.5">
+                <p className="font-semibold">
+                  {!isAvailable
+                    ? 'Món ăn này hiện đang tạm hết phục vụ tại bếp.'
+                    : 'Món ăn này hiện đã hết suất phục vụ trong ca.'}
+                </p>
+                {dish.soldOutReason ? (
+                  <p className="text-amber-800">Lý do: {dish.soldOutReason}</p>
+                ) : (
+                  <p className="text-amber-800">Quý khách vui lòng tham khảo các món ăn khác trong thực đơn.</p>
+                )}
+              </div>
             </div>
           )}
+
+          {isAvailable &&
+            typeof dish.availablePortions === 'number' &&
+            dish.availablePortions > 0 &&
+            dish.availablePortions <= 5 && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200/80 px-3 py-2 text-xs text-amber-900 flex items-center gap-2">
+                <Info className="h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  Sắp hết món — bếp chỉ còn <strong className="font-bold">{dish.availablePortions} suất</strong> phục vụ.
+                </span>
+              </div>
+            )}
 
           {/* DYNAMIC OPTION GROUPS (Từ Backend & Master BOM) */}
           {hasDynamicOptions && dish.optionGroups && dish.optionGroups.map((group) => {
@@ -401,7 +445,11 @@ export function DishDetailSheet({
                           </div>
                         </div>
 
-                        {/* M1: tùy chọn không hiển thị phụ thu */}
+                        {(item.extraPrice ?? 0) > 0 && (
+                          <span className="shrink-0 font-mono text-xs font-bold text-[#9a401c]">
+                            +{formatVND(item.extraPrice)}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -553,7 +601,7 @@ export function DishDetailSheet({
 
         {/* Sticky Bottom Add-to-Cart Bar */}
         <div className="shrink-0 border-t border-[#dcc1b8]/50 bg-[#fff8f6] px-4 py-3.5 shadow-[0_-6px_24px_-6px_rgba(41,37,36,0.12)]">
-          {isAvailable ? (
+          {canOrder ? (
             <div className="flex items-center gap-3">
               {/* Stepper */}
               <div className="flex shrink-0 items-center justify-between rounded-full bg-[#efe6e4] px-1.5 py-1 min-w-[110px]">
@@ -571,9 +619,20 @@ export function DishDetailSheet({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setQuantity((q) => q + 1)}
+                  disabled={
+                    typeof dish.availablePortions === 'number' &&
+                    dish.availablePortions >= 0 &&
+                    quantity >= dish.availablePortions
+                  }
+                  onClick={() =>
+                    setQuantity((q) =>
+                      typeof dish.availablePortions === 'number' && dish.availablePortions >= 0
+                        ? Math.min(dish.availablePortions, q + 1)
+                        : q + 1
+                    )
+                  }
                   aria-label="Tăng số lượng"
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#fff8f6] text-[#1e1b1a] shadow-xs active:scale-90 transition-transform cursor-pointer"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#fff8f6] text-[#1e1b1a] shadow-xs active:scale-90 transition-transform cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Plus className="h-4 w-4" />
                 </button>

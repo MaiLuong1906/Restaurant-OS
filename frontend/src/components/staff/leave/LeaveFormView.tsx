@@ -59,9 +59,6 @@ export function LeaveFormView({
         <div className="space-y-5">
           <div>
             <h1 className="text-xl font-bold text-[#2B2118]">Xin nghỉ mới</h1>
-            <p className="text-xs text-[#7A6A58] mt-0.5">
-              Gửi yêu cầu nghỉ để quản lý xem xét.
-            </p>
           </div>
 
           {formError && (
@@ -75,9 +72,6 @@ export function LeaveFormView({
           <div className="space-y-2">
             <p className="text-xs font-bold text-[#8C1D2C] uppercase tracking-wider">
               01 · Loại nghỉ
-            </p>
-            <p className="text-xs text-[#7A6A58]">
-              Chọn hình thức nghỉ phù hợp với nhu cầu của bạn.
             </p>
 
             <div className="space-y-2">
@@ -217,9 +211,6 @@ export function LeaveFormView({
           >
             {submitting ? 'Đang gửi...' : 'Gửi đơn xin nghỉ'}
           </button>
-          <p className="text-xs text-[#7A6A58] text-center">
-            Gửi xong đơn chuyển sang trạng thái chờ duyệt — quản lý duyệt thì quỹ phép mới trừ.
-          </p>
         </div>
       ) : (
         /* Màn hình thành công B10 */

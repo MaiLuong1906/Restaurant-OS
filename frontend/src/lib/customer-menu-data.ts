@@ -12,6 +12,8 @@ export interface CustomerDish extends Dish {
   isSpicy?: boolean;
   isHotSoup?: boolean;
   isRefreshing?: boolean;
+  soldOutReason?: string | null;
+  availablePortions?: number | null;
   optionGroups?: DishOptionGroup[];
   portionSizes?: {
     id: string;

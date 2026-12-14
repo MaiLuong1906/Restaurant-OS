@@ -50,32 +50,122 @@ class CustomerAndWebSocketAuthTest {
     }
 
     @Test
-    @DisplayName("Customer tạo đơn với X-Table-Token hợp lệ thành công; bị chặn 403 nếu bàn đang BILLING")
+    @DisplayName("Customer tạo đơn với X-Table-Token chỉ được phép khi bàn SERVING; chặn 403 với VACANT/RESERVED/CLEANING/BILLING, 401 khi thiếu token; nhân viên vẫn mở bàn được")
     void customerCreateOrder_validatesTokenAndTableStatus() {
         UUID tableId = UUID.randomUUID();
-        TableEntity servingTable = TableEntity.builder()
+        TableEntity table = TableEntity.builder()
                 .id(tableId)
                 .tableNumber("Bàn 01")
                 .qrCodeToken("token-table-01")
                 .status("SERVING")
                 .build();
-        when(tableRepository.findById(tableId)).thenReturn(Optional.of(servingTable));
+        when(tableRepository.findById(tableId)).thenReturn(Optional.of(table));
 
+        // 1. SERVING + đúng token -> OK
         assertThatCode(() -> customerTableAuthService.verifyCanCreateOrder(tableId.toString(), "token-table-01", null))
                 .doesNotThrowAnyException();
 
-        // Sai token -> 403
+        // 2. Thiếu token -> 401 UNAUTHORIZED
+        assertThatThrownBy(() -> customerTableAuthService.verifyCanCreateOrder(tableId.toString(), null, null))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        // 3. Sai token -> 403 FORBIDDEN
         assertThatThrownBy(() -> customerTableAuthService.verifyCanCreateOrder(tableId.toString(), "wrong-token", null))
                 .isInstanceOf(ResponseStatusException.class)
                 .extracting(e -> ((ResponseStatusException) e).getStatusCode())
                 .isEqualTo(HttpStatus.FORBIDDEN);
 
-        // Bàn đang khóa thanh toán (BILLING) -> 403
-        servingTable.setStatus("BILLING");
-        assertThatThrownBy(() -> customerTableAuthService.verifyCanCreateOrder(tableId.toString(), "token-table-01", null))
-                .isInstanceOf(ResponseStatusException.class)
-                .extracting(e -> ((ResponseStatusException) e).getStatusCode())
-                .isEqualTo(HttpStatus.FORBIDDEN);
+        // 4. Các trạng thái nhạy cảm bị chặn 403: VACANT, RESERVED, CLEANING, BILLING
+        for (String blockedStatus : List.of("VACANT", "RESERVED", "CLEANING", "BILLING")) {
+            table.setStatus(blockedStatus);
+            assertThatThrownBy(() -> customerTableAuthService.verifyCanCreateOrder(tableId.toString(), "token-table-01", null))
+                    .as("Status %s phải bị chặn 403 khi khách đặt món", blockedStatus)
+                    .isInstanceOf(ResponseStatusException.class)
+                    .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                    .isEqualTo(HttpStatus.FORBIDDEN);
+        }
+
+        // 5. Nhân viên có quyền ORDER:CREATE_APPEND:EXECUTE vẫn gọi món mở bàn VACANT bình thường
+        table.setStatus("VACANT");
+        var waiterAuth = new UsernamePasswordAuthenticationToken(
+                "waiter1", null,
+                UserRole.WAITER.getAllAuthorities().stream().map(SimpleGrantedAuthority::new).toList()
+        );
+        assertThatCode(() -> customerTableAuthService.verifyCanCreateOrder(tableId.toString(), null, waiterAuth))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("verifyTableOpenForAssistance: Cho phép SERVING và BILLING; chặn 403 với VACANT, RESERVED, CLEANING")
+    void verifyTableOpenForAssistance_enforcesOpenStatuses() {
+        UUID tableId = UUID.randomUUID();
+        TableEntity table = TableEntity.builder()
+                .id(tableId)
+                .tableNumber("Bàn 05")
+                .qrCodeToken("token-table-05")
+                .status("SERVING")
+                .build();
+
+        assertThatCode(() -> customerTableAuthService.verifyTableOpenForAssistance(table))
+                .doesNotThrowAnyException();
+
+        table.setStatus("BILLING");
+        assertThatCode(() -> customerTableAuthService.verifyTableOpenForAssistance(table))
+                .doesNotThrowAnyException();
+
+        for (String blockedStatus : List.of("VACANT", "RESERVED", "CLEANING")) {
+            table.setStatus(blockedStatus);
+            assertThatThrownBy(() -> customerTableAuthService.verifyTableOpenForAssistance(table))
+                    .as("Status %s phải bị chặn 403 khi gọi nhân viên", blockedStatus)
+                    .isInstanceOf(ResponseStatusException.class)
+                    .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                    .isEqualTo(HttpStatus.FORBIDDEN);
+        }
+    }
+
+    @Test
+    @DisplayName("STOMP SEND giỏ hàng nhóm: Chỉ cho phép khi bàn SERVING + đúng token; chặn VACANT/RESERVED/CLEANING/BILLING và token sai")
+    void stompSendTableCart_enforcesServingStatusAndValidToken() {
+        UUID tableId = UUID.randomUUID();
+        TableEntity table = TableEntity.builder()
+                .id(tableId)
+                .tableNumber("Bàn 09")
+                .qrCodeToken("token-table-09")
+                .status("SERVING")
+                .build();
+        when(tableRepository.findById(tableId)).thenReturn(Optional.of(table));
+
+        // 1. SERVING + đúng token -> cho phép SEND tới /app/table/{id}/cart/action và /topic/table/{id}/cart
+        for (String dest : List.of("/app/table/" + tableId + "/cart/action", "/topic/table/" + tableId + "/cart")) {
+            StompHeaderAccessor okAccessor = StompHeaderAccessor.create(StompCommand.SEND);
+            okAccessor.setDestination(dest);
+            okAccessor.setNativeHeader("X-Table-Token", "token-table-09");
+            Message<byte[]> okMsg = MessageBuilder.createMessage(new byte[0], okAccessor.getMessageHeaders());
+            assertThatCode(() -> stompInterceptor.preSend(okMsg, null)).doesNotThrowAnyException();
+        }
+
+        // 2. Sai token khi SERVING -> AccessDeniedException
+        StompHeaderAccessor wrongTokenAccessor = StompHeaderAccessor.create(StompCommand.SEND);
+        wrongTokenAccessor.setDestination("/app/table/" + tableId + "/cart/action");
+        wrongTokenAccessor.setNativeHeader("X-Table-Token", "wrong-token");
+        Message<byte[]> wrongTokenMsg = MessageBuilder.createMessage(new byte[0], wrongTokenAccessor.getMessageHeaders());
+        assertThatThrownBy(() -> stompInterceptor.preSend(wrongTokenMsg, null))
+                .isInstanceOf(AccessDeniedException.class);
+
+        // 3. Đúng token nhưng bàn ở trạng thái VACANT, RESERVED, CLEANING, BILLING -> AccessDeniedException
+        for (String blockedStatus : List.of("VACANT", "RESERVED", "CLEANING", "BILLING")) {
+            table.setStatus(blockedStatus);
+            StompHeaderAccessor blockedAccessor = StompHeaderAccessor.create(StompCommand.SEND);
+            blockedAccessor.setDestination("/app/table/" + tableId + "/cart/action");
+            blockedAccessor.setNativeHeader("X-Table-Token", "token-table-09");
+            Message<byte[]> blockedMsg = MessageBuilder.createMessage(new byte[0], blockedAccessor.getMessageHeaders());
+
+            assertThatThrownBy(() -> stompInterceptor.preSend(blockedMsg, null))
+                    .as("STOMP SEND giỏ hàng phải bị chặn khi bàn ở trạng thái %s", blockedStatus)
+                    .isInstanceOf(AccessDeniedException.class);
+        }
     }
 
     @Test

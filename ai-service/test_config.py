@@ -11,7 +11,7 @@ def test_default_settings():
     assert settings.llm_base_url == "https://api.groq.com/openai/v1"
     assert settings.llm_model == "openai/gpt-oss-120b"
     assert settings.llm_fallback_model == "qwen/qwen3.8-27b"
-    assert settings.embedding_model == "BAAI/bge-m3"
+    assert settings.embedding_model == "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
     assert settings.llm_api_key is None
     assert settings.database_url is None
 
@@ -40,7 +40,7 @@ def test_embeddings_laziness():
     import embeddings
     # Đảm bảo model singleton ban đầu là None
     assert embeddings._model is None
-    assert embeddings.EMBEDDING_DIMENSIONS == 1024
+    assert embeddings.EMBEDDING_DIMENSIONS == 384
 
 def test_llm_provider_fallback(monkeypatch):
     """Kiểm tra LLMProvider thử primary model và retry đúng 1 lần với fallback model khi gặp openai.APIError."""

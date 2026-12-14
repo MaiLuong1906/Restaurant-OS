@@ -18,9 +18,6 @@ export function AllergyWarningSection({ allergyTickets, now }: AllergyWarningSec
         <AlertTriangle className="h-5 w-5 text-danger-600 shrink-0" />
         <h2 className="text-lg font-bold text-ink">Cảnh báo cần chú ý</h2>
       </div>
-      <p className="text-sm text-muted mb-3">
-        3 ticket dị ứng đậu phộng đang chờ xử lý — xem rõ từng ticket, bấm để sang đúng ngữ cảnh ở KDS.
-      </p>
       <div className="divide-y divide-sand-200/80 border-t border-sand-200/80">
         {allergyTickets.length > 0 ? (
           allergyTickets.map((t) => (
@@ -67,17 +64,21 @@ export function SalaryLeaveGridSection({
   t11TipTotal,
   leaveBalance,
 }: SalaryLeaveGridSectionProps) {
+  const monthLabel = t11Payslip?.month
+    ? `Tháng ${t11Payslip.month.split('-')[1]}/${t11Payslip.month.split('-')[0]}`
+    : `Tháng ${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
       {/* Tóm tắt lương */}
       <section className="bg-white border border-sand-200 rounded-2xl p-5 md:p-6 shadow-warm flex flex-col justify-between">
         <div>
-          <h2 className="text-lg font-bold text-ink">Lương tháng 11</h2>
+          <h2 className="text-lg font-bold text-ink">Lương &amp; Tip ({monthLabel})</h2>
           <div className="text-2xl font-black text-ops-brand mt-1">
-            {formatVnd(t11Payslip?.netSalary || 4250000)}
+            {t11Payslip ? formatVnd(t11Payslip.netSalary) : 'Chưa có phiếu'}
           </div>
           <p className="text-xs text-muted mt-1">
-            Tip tháng 11: {formatVnd(t11TipTotal || 320000)} &bull; Tính đến 05/11
+            Quỹ tip: {formatVnd(t11TipTotal ?? 0)}
           </p>
         </div>
         <Link
@@ -94,10 +95,10 @@ export function SalaryLeaveGridSection({
         <div>
           <h2 className="text-lg font-bold text-ink">Quỹ phép</h2>
           <div className="text-2xl font-black text-ops-brand mt-1">
-            Còn {leaveBalance?.remainingDays || 6} ngày
+            Còn {leaveBalance ? leaveBalance.remainingDays : 0} ngày
           </div>
           <p className="text-xs text-muted mt-1">
-            {leaveBalance?.pendingRequestsCount || 2} đơn đang chờ duyệt
+            {leaveBalance ? leaveBalance.pendingRequestsCount : 0} đơn đang chờ duyệt
           </p>
         </div>
         <Link

@@ -1,5 +1,7 @@
+import { canAccessRoute } from '../../lib/rbac';
+
 export function homeHrefForRole(role?: string): string {
-  switch (role) {
+  switch (role?.trim().toUpperCase()) {
     case 'OWNER':
     case 'MANAGER':
       return '/dashboard';
@@ -28,11 +30,13 @@ export function normalizeLoginIdentifier(raw: string): string {
 }
 
 /**
- * Xác thực đường dẫn `?from=...` chống Open Redirect trước khi điều hướng sau đăng nhập.
+ * Xác thực đường dẫn `?from=...` chống Open Redirect và kiểm tra RBAC trước khi điều hướng sau đăng nhập.
+ * Nếu vai trò vừa đăng nhập không có quyền truy cập `fromParam`, tự động chuyển về trang chủ theo role.
  */
 export function resolveSafeRedirect(
   fromParam: string | null | undefined,
   role?: string,
+  explicitPermissions?: readonly string[],
 ): string {
   const fallback = homeHrefForRole(role);
   if (!fromParam) return fallback;
@@ -41,12 +45,19 @@ export function resolveSafeRedirect(
     !trimmed.startsWith('/') ||
     trimmed.startsWith('//') ||
     trimmed.includes('\\') ||
+    trimmed === '/' ||
     trimmed === '/login' ||
     trimmed.startsWith('/login?') ||
     trimmed.startsWith('/login/')
   ) {
     return fallback;
   }
+
+  const pathname = trimmed.split('?')[0].split('#')[0];
+  if (role && !canAccessRoute(pathname, role, false, explicitPermissions)) {
+    return fallback;
+  }
+
   return trimmed;
 }
 

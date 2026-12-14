@@ -13,19 +13,25 @@ export default function StaffSegmentLayout({ children }: { children: React.React
   const staffUser = useAuthStore((s) => s.staffUser);
   const posActions = usePosQuickActions();
 
+  const role = staffUser?.role?.toUpperCase();
+
   const quickActions =
-    staffUser?.role === 'WAITER'
+    role === 'WAITER'
       ? WAITER_QUICK_ACTIONS
-      : staffUser?.role === 'CASHIER'
+      : role === 'CASHIER'
       ? posActions
-      : CHEF_QUICK_ACTIONS;
+      : role === 'CHEF'
+      ? CHEF_QUICK_ACTIONS
+      : undefined;
 
   const homeHref =
-    staffUser?.role === 'WAITER'
+    role === 'WAITER'
       ? '/wait'
-      : staffUser?.role === 'CASHIER'
+      : role === 'CASHIER'
       ? '/pos'
-      : '/chef';
+      : role === 'CHEF'
+      ? '/chef'
+      : '/staff';
 
   return (
     <StaffLayout homeHref={homeHref} quickActions={quickActions}>

@@ -387,9 +387,6 @@ export default function AdminMenuBomPage() {
             <h1 className="font-ops text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-stone-900">
               Master Menu &amp; Quản Lý Thực Đơn
             </h1>
-            <p className="text-sm font-medium text-stone-500">
-              Quản lý toàn bộ món ăn đơn lẻ, combo và trạng thái bán hàng theo thời gian thực
-            </p>
           </div>
 
           {canManageCatalog && (

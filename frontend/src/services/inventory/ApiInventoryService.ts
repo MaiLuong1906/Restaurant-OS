@@ -1,5 +1,5 @@
 import { fetchApi, ApiError } from '../../lib/api-client';
-import { generateIdempotencyKey } from '../../lib/utils';
+import { generateIdempotencyKey, matchesVietnameseSearch } from '../../lib/utils';
 
 export type InventoryItemStatus = 'out' | 'low' | 'ok';
 
@@ -358,12 +358,11 @@ export function filterInventoryItems(
   items: InventoryItemStock[],
   searchQuery: string
 ): InventoryItemStock[] {
-  const q = searchQuery.trim().toLowerCase();
-  if (!q) return items;
+  if (!searchQuery.trim()) return items;
   return items.filter(
     (item) =>
-      item.name.toLowerCase().includes(q) ||
-      (item.code && item.code.toLowerCase().includes(q)) ||
-      (item.preferredSupplierName && item.preferredSupplierName.toLowerCase().includes(q))
+      matchesVietnameseSearch(item.name, searchQuery) ||
+      matchesVietnameseSearch(item.code, searchQuery) ||
+      matchesVietnameseSearch(item.preferredSupplierName, searchQuery)
   );
 }

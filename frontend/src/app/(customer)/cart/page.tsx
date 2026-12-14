@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { useCartStore, getCartLineId } from '@/stores/useCartStore';
+import { useCartStore, getCartLineId, getCartItemUnitPrice } from '@/stores/useCartStore';
 import { useTableSessionGuard } from '@/lib/useTableSessionGuard';
 import { formatVND } from '@/lib/utils';
 import { customerMenuService } from '@/services/customerMenuService';
@@ -249,7 +249,9 @@ export default function CustomerCartPage() {
       if (
         errorCode === 'DISH_SOLD_OUT' ||
         errorCode === 'DISH_NO_PORTION' ||
-        errorCode === 'INVALID_PORTION'
+        errorCode === 'INVALID_PORTION' ||
+        errorCode === 'INSUFFICIENT_PORTIONS' ||
+        errorCode === 'INSUFFICIENT_STOCK'
       ) {
         const nextUnavailable: Record<string, { dishName: string; reason: string }> = {};
         const detailItems = apiErr.details?.unavailableItems;
@@ -271,9 +273,11 @@ export default function CustomerCartPage() {
 
         setErrorType('sold_out');
         setErrorMessage(
-          affectedNames.length > 0
-            ? `Các món sau hiện bếp không thể tiếp nhận: ${affectedNames.join(', ')}.`
-            : rawMessage || 'Có món ăn trong giỏ tạm hết hàng.'
+          errorCode === 'INSUFFICIENT_PORTIONS' || errorCode === 'INSUFFICIENT_STOCK'
+            ? rawMessage || `Không đủ số lượng/nguyên liệu cho: ${affectedNames.join(', ')}. Vui lòng giảm số lượng.`
+            : affectedNames.length > 0
+              ? `Các món sau hiện bếp không thể tiếp nhận: ${affectedNames.join(', ')}.`
+              : rawMessage || 'Có món ăn trong giỏ tạm hết hàng.'
         );
       } else if (
         errorCode === 'TABLE_LOCKED' ||
@@ -532,7 +536,7 @@ export default function CustomerCartPage() {
                 item.dish.id,
                 item.selectedModifiers
               );
-              const unitPrice = item.dish.price;
+              const unitPrice = getCartItemUnitPrice(item);
               const lineTotal = unitPrice * item.quantity;
               const isEditingThisNote = editingNoteLineId === lineId;
               const unavailableInfo = unavailableDishes[item.dish.id];
@@ -815,9 +819,6 @@ export default function CustomerCartPage() {
                       Gửi Bếp Thực Hiện
                     </span>
                   </div>
-                  <span className="text-[11px] text-white/90">
-                    Chưa cần thanh toán ngay
-                  </span>
                 </div>
                 <ArrowRight className="h-5 w-5" />
               </>

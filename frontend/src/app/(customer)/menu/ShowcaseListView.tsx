@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { Search, X, UtensilsCrossed } from 'lucide-react';
 import type { CustomerDish } from '../../../lib/customer-menu-data';
+import { matchesVietnameseSearch } from '../../../lib/utils';
 
 interface ShowcaseListViewProps {
   dishes: CustomerDish[];
@@ -12,11 +13,10 @@ export function ShowcaseListView({ dishes }: ShowcaseListViewProps) {
   const [searchQuery, setSearchQuery] = React.useState('');
 
   const filteredDishes = React.useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return dishes;
+    if (!searchQuery.trim()) return dishes;
     return dishes.filter((d) => {
-      const nameMatch = d.name.toLowerCase().includes(q);
-      const descMatch = (d.description || '').toLowerCase().includes(q);
+      const nameMatch = matchesVietnameseSearch(d.name, searchQuery);
+      const descMatch = matchesVietnameseSearch(d.description, searchQuery);
       return nameMatch || descMatch;
     });
   }, [dishes, searchQuery]);

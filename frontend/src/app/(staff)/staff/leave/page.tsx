@@ -7,7 +7,7 @@ import { addDays, parseDateKey } from '@/lib/dateKey';
 import { formatIsoDate, generateIdempotencyKey } from '@/lib/utils';
 import { LeaveListView } from '@/components/staff/leave/LeaveListView';
 import { LeaveFormView } from '@/components/staff/leave/LeaveFormView';
-import { AlertCircle, CheckCircle2 } from 'lucide-react';
+import { toast as globalToast } from '@/stores/useToastStore';
 
 function getDefaultDateRange(): { start: string; end: string } {
   const todayKey = formatIsoDate(new Date());
@@ -28,13 +28,9 @@ export default function LeavePage() {
   const [, setLoading] = React.useState<boolean>(true);
   const [, setError] = React.useState<string | null>(null);
 
-  // Modal xác nhận rút đơn & Toast thông báo
+  // Modal xác nhận rút đơn
   const [withdrawTargetId, setWithdrawTargetId] = React.useState<string | null>(null);
   const [withdrawing, setWithdrawing] = React.useState<boolean>(false);
-  const [toast, setToast] = React.useState<{
-    type: 'success' | 'error';
-    message: string;
-  } | null>(null);
 
   // B10 Form states (3 bước) — khởi tạo ngày mặc định theo ngày hiện tại
   const [selectedType, setSelectedType] = React.useState<LeaveType | null>(null);
@@ -49,14 +45,12 @@ export default function LeavePage() {
   const [successReq, setSuccessReq] = React.useState<LeaveRequest | null>(null);
 
   const showToast = React.useCallback((type: 'success' | 'error', message: string) => {
-    setToast({ type, message });
+    if (type === 'error') {
+      globalToast.error(message);
+    } else {
+      globalToast.success(message);
+    }
   }, []);
-
-  React.useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 3500);
-    return () => clearTimeout(timer);
-  }, [toast]);
 
   const loadData = React.useCallback(async () => {
     try {
@@ -199,25 +193,6 @@ export default function LeavePage() {
   return (
     <div className="min-h-screen bg-[#F6F4F0] text-[#141210] pb-24">
       <div className="max-w-xl mx-auto px-4 py-4 space-y-4">
-        {/* Toast thông báo chuẩn UI */}
-        {toast && (
-          <div
-            role="status"
-            className={`p-3 rounded-lg border text-xs font-medium flex items-center gap-2 shadow-xs ${
-              toast.type === 'success'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                : 'bg-red-50 border-red-200 text-[#D14B3A]'
-            }`}
-          >
-            {toast.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-[#D14B3A] shrink-0" />
-            )}
-            <span>{toast.message}</span>
-          </div>
-        )}
-
         {view === 'B9' && (
           <LeaveListView
             balance={balance}

@@ -34,21 +34,34 @@ public class PosShiftController {
 
     @GetMapping("/current")
     @PreAuthorize("hasAnyAuthority('POS:CASH_SHIFT:EXECUTE', 'POS:CASH_SHIFT:APPROVE', 'POS:PETTY_CASH:APPROVE', 'POS:BILL:VIEW')")
-    @Operation(summary = "Lấy thông tin ca thu ngân hiện hành (chỉ đọc)")
+    @Operation(summary = "Lấy thông tin ca thu ngân hiện hành (áp dụng Blind Count cho thu ngân khi ca đang OPEN)")
     public ResponseEntity<ApiResponse<PosShiftDtos.CashShiftResponse>> getCurrentShift() {
-        return ResponseEntity.ok(ApiResponse.success(posShiftService.getCurrentShift(), "Lấy thông tin ca thu ngân thành công"));
+        return ResponseEntity.ok(ApiResponse.success(
+                posShiftService.getCurrentShift(extractAuthenticatedUserId()),
+                "Lấy thông tin ca thu ngân thành công"));
     }
 
     @GetMapping("/history")
     @PreAuthorize("hasAnyAuthority('POS:CASH_SHIFT:APPROVE', 'POS:PETTY_CASH:APPROVE', 'POS:CASH_SHIFT:EXECUTE')")
     @Operation(summary = "Lấy lịch sử các ca thu ngân gần nhất (tối đa 30 ca)")
     public ResponseEntity<ApiResponse<List<PosShiftDtos.CashShiftResponse>>> getShiftHistory() {
-        return ResponseEntity.ok(ApiResponse.success(posShiftService.getShiftHistory(), "Lấy lịch sử ca thu ngân thành công"));
+        return ResponseEntity.ok(ApiResponse.success(
+                posShiftService.getShiftHistory(extractAuthenticatedUserId()),
+                "Lấy lịch sử ca thu ngân thành công"));
+    }
+
+    @GetMapping("/pre-close-check")
+    @PreAuthorize("hasAnyAuthority('POS:CASH_SHIFT:EXECUTE', 'POS:CASH_SHIFT:APPROVE')")
+    @Operation(summary = "Kiểm tra điều kiện trước khi chốt ca (bàn đang mở, phiếu chi chưa hoàn ứng/duyệt)")
+    public ResponseEntity<ApiResponse<PosShiftDtos.PreCloseCheckResponse>> preCloseCheck() {
+        return ResponseEntity.ok(ApiResponse.success(
+                posShiftService.preCloseCheck(extractAuthenticatedUserId()),
+                "Kiểm tra điều kiện chốt ca thành công"));
     }
 
     @PostMapping("/open")
     @PreAuthorize("hasAnyAuthority('POS:CASH_SHIFT:EXECUTE', 'POS:CASH_SHIFT:APPROVE')")
-    @Operation(summary = "Mở ca thu ngân mới & niêm phong quỹ đầu ca")
+    @Operation(summary = "Mở ca thu ngân mới & niêm phong quỹ đầu ca (kèm bảng kê mệnh giá)")
     public ResponseEntity<ApiResponse<PosShiftDtos.CashShiftResponse>> openNewShift(
             @RequestHeader(value = "X-Idempotency-Key", required = false) String headerIdempotencyKey,
             @Valid @RequestBody(required = false) PosShiftDtos.OpenShiftRequest request
@@ -71,7 +84,7 @@ public class PosShiftController {
     }
 
     @PatchMapping("/payouts/{payoutId}/reconcile")
-    @PreAuthorize("hasAnyAuthority('POS:PETTY_CASH:APPROVE', 'POS:CASH_SHIFT:APPROVE')")
+    @PreAuthorize("hasAnyAuthority('POS:PETTY_CASH:APPROVE', 'POS:CASH_SHIFT:APPROVE', 'POS:CASH_SHIFT:EXECUTE')")
     @Operation(summary = "Hoàn ứng tiền dư & đính kèm hóa đơn cho phiếu chi khẩn cấp (UC_MGR_06)")
     public ResponseEntity<ApiResponse<PosShiftDtos.CashShiftResponse>> reconcilePayout(
             @PathVariable UUID payoutId,
@@ -93,9 +106,21 @@ public class PosShiftController {
         return ResponseEntity.ok(ApiResponse.success(shift, "Phê duyệt phiếu chi khẩn cấp thành công"));
     }
 
+    @PostMapping("/drawer-events")
+    @PreAuthorize("hasAnyAuthority('POS:CASH_SHIFT:EXECUTE', 'POS:CASH_SHIFT:APPROVE')")
+    @Operation(summary = "Ghi nhận nhật ký mở két tiền thủ công không gắn hóa đơn (No-Sale Drawer Open)")
+    public ResponseEntity<ApiResponse<PosShiftDtos.CashShiftResponse>> recordDrawerEvent(
+            @RequestHeader(value = "X-Idempotency-Key", required = false) String headerIdempotencyKey,
+            @Valid @RequestBody PosShiftDtos.RecordDrawerEventRequest request
+    ) {
+        PosShiftDtos.CashShiftResponse shift = posShiftService.recordDrawerEvent(
+                request, headerIdempotencyKey, extractAuthenticatedUserId());
+        return ResponseEntity.ok(ApiResponse.success(shift, "Đã ghi nhận nhật ký mở két tiền"));
+    }
+
     @PostMapping("/settle")
     @PreAuthorize("hasAnyAuthority('POS:CASH_SHIFT:EXECUTE', 'POS:CASH_SHIFT:APPROVE')")
-    @Operation(summary = "Đối soát tiền mặt thực tế & Chốt kết ca thu ngân")
+    @Operation(summary = "Đối soát tiền mặt thực tế (Blind Count) & Chốt kết ca thu ngân")
     public ResponseEntity<ApiResponse<PosShiftDtos.CashShiftResponse>> settleShift(
             @RequestHeader(value = "X-Idempotency-Key", required = false) String headerIdempotencyKey,
             @Valid @RequestBody PosShiftDtos.SettleShiftRequest request

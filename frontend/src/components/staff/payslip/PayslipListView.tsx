@@ -30,7 +30,6 @@ export function PayslipListView({
       <div className="flex items-start justify-between">
         <div>
           <h1 className="text-xl font-bold text-[#2B2118]">Phiếu lương</h1>
-          <p className="text-xs text-[#7A6A58] mt-0.5">Thu nhập theo tháng và chi tiết tip</p>
         </div>
       </div>
 
@@ -59,9 +58,6 @@ export function PayslipListView({
               </span>
             </div>
           </div>
-          <p className="text-[11px] text-[#7A6A58] mt-3 pt-2 border-t border-[#F6F4F0]">
-            Tip được quản lý độc lập — không phụ thuộc vào việc có phiếu lương hay không.
-          </p>
         </div>
       )}
 

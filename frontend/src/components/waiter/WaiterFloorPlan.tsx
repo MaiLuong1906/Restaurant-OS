@@ -258,25 +258,30 @@ export function WaiterFloorPlan() {
                   key={table.id}
                   onClick={() => handleSelectTable(table.id)}
                   className={cn(
-                    'group relative flex flex-col justify-between h-[110px] p-3.5 rounded-xl bg-white border cursor-pointer transition-all text-left',
+                    'group relative flex min-w-0 flex-col justify-between min-h-[110px] gap-3 p-3 sm:p-3.5 rounded-xl bg-white border cursor-pointer transition-all text-left',
                     borderStyle
                   )}
                 >
                   {/* Selected Indicator Badge */}
                   {isSelected ? (
-                    <div className="absolute -top-2.5 right-3 bg-ops-brand text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs flex items-center gap-1 z-10">
-                      <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                    <div className="absolute -top-2.5 right-2.5 bg-ops-brand text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs flex items-center gap-1 whitespace-nowrap z-10">
+                      <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-white animate-pulse" />
                       <span>Đang chọn</span>
                     </div>
                   ) : null}
 
                   {/* Top: Table Name & Capacity */}
-                  <div className="flex items-center justify-between">
-                    <span className="text-base font-bold text-ink">{table.name}</span>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border border-ops-border bg-ops-bg text-ink">
+                  <div className="flex items-center justify-between gap-1.5 min-w-0">
+                    <span
+                      title={table.name}
+                      className="text-sm sm:text-base font-bold text-ink truncate min-w-0"
+                    >
+                      {table.name}
+                    </span>
+                    <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border border-ops-border bg-ops-bg text-ink">
                       <span
                         className={cn(
-                          'w-1.5 h-1.5 rounded-full',
+                          'w-1.5 h-1.5 shrink-0 rounded-full',
                           isServing && 'bg-ops-ink',
                           isVacant && 'bg-emerald-500',
                           isReserved && 'bg-violet-500',
@@ -289,12 +294,12 @@ export function WaiterFloorPlan() {
                   </div>
 
                   {/* Bottom: Elapsed Time & Dish Count */}
-                  <div className="flex items-center justify-between pt-2 border-t border-ops-border/50 text-xs text-ops-muted">
-                    <span className="flex items-center gap-1 text-[11px]">
-                      <Clock className="h-3 w-3 text-sand-500" />
-                      {isVacant ? 'Trống' : table.elapsed}
+                  <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-ops-border/50 text-xs text-ops-muted min-w-0">
+                    <span className="flex items-center gap-1 text-[11px] truncate min-w-0">
+                      <Clock className="h-3 w-3 shrink-0 text-sand-500" />
+                      <span className="truncate">{isVacant ? 'Trống' : table.elapsed}</span>
                     </span>
-                    <span className="font-bold text-ink text-xs">
+                    <span className="font-bold text-ink text-xs shrink-0 whitespace-nowrap">
                       {isVacant ? '0 món' : `${dishCount} món`}
                     </span>
                   </div>
@@ -309,22 +314,19 @@ export function WaiterFloorPlan() {
       <div className="hidden lg:flex w-full lg:w-[34%] xl:w-[32%] flex-col gap-4">
         <div className="bg-white rounded-xl p-5 border border-ops-border shadow-xs flex flex-col gap-4 sticky top-20">
           {/* Header with Table ID & Status Pill */}
-          <div className="flex items-start justify-between border-b border-ops-border pb-4">
-            <div className="flex flex-col">
-              <span className="text-xs font-bold uppercase tracking-wider text-ops-brand">
-                Chi tiết bàn phục vụ
-              </span>
-              <h2 className="text-2xl font-black text-ink tracking-tight mt-0.5">
+          <div className="flex items-start justify-between gap-2 border-b border-ops-border pb-4">
+            <div className="flex flex-col min-w-0 flex-1">
+              <h2 className="text-2xl font-black text-ink tracking-tight break-words">
                 {selectedTable.name}
               </h2>
-              <span className="text-xs text-ops-muted mt-0.5">
+              <span className="text-xs text-ops-muted mt-0.5 truncate">
                 {selectedTable.zone} • {selectedTable.seats} chỗ ngồi
               </span>
             </div>
 
             <div
               className={cn(
-                'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border',
+                'inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border',
                 selectedTable.status === 'serving' && 'border-sand-300 bg-sand-100 text-ink',
                 selectedTable.status === 'billing' && 'border-amber-200 bg-amber-50 text-amber-800',
                 selectedTable.status === 'reserved' && 'border-violet-200 bg-violet-50 text-violet-800',
@@ -334,7 +336,7 @@ export function WaiterFloorPlan() {
             >
               <span
                 className={cn(
-                  'w-2 h-2 rounded-full',
+                  'w-2 h-2 shrink-0 rounded-full',
                   selectedTable.status === 'serving' && 'bg-ops-ink',
                   selectedTable.status === 'billing' && 'bg-amber-500',
                   selectedTable.status === 'reserved' && 'bg-violet-500',
@@ -520,17 +522,17 @@ export function WaiterFloorPlan() {
             role="dialog"
             aria-modal="true"
           >
-            <div className="flex items-center justify-between border-b border-ops-border pb-3">
-              <div className="flex flex-col">
+            <div className="flex items-center justify-between gap-2 border-b border-ops-border pb-3">
+              <div className="flex flex-col min-w-0 flex-1">
                 <span className="text-[11px] font-bold uppercase text-ops-brand tracking-wider">
                   Bàn đang chọn
                 </span>
-                <h3 className="text-xl font-bold text-ink">{selectedTable.name}</h3>
+                <h3 className="text-xl font-bold text-ink truncate">{selectedTable.name}</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileSheetOpen(false)}
-                className="p-1 rounded-lg text-ops-muted hover:text-ink hover:bg-ops-bg"
+                className="shrink-0 p-1 rounded-lg text-ops-muted hover:text-ink hover:bg-ops-bg"
                 aria-label="Đóng"
               >
                 <X className="h-5 w-5" />

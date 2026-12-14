@@ -280,7 +280,7 @@ export function CreateUserModal({ isOpen, onClose, onSuccess }: CreateUserModalP
           {/* Vai trò */}
           <div>
             <label className="font-mono text-[10px] uppercase font-bold text-ops-muted block mb-1">
-              Vai Trò Vận Hành (Hệ thống tự động sinh Mã Nhân Sự) *
+              Vai Trò Vận Hành *
             </label>
             <select
               value={newUser.roleCode}

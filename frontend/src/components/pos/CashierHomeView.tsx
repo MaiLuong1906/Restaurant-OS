@@ -1,26 +1,26 @@
 'use client';
 
 import * as React from 'react';
-import Link from 'next/link';
 import {
   AlertTriangle,
   CalendarPlus,
-  Check,
-  Clock,
   CreditCard,
   GitMerge,
-  Lock,
-  LockOpen,
   UserCheck,
   Wallet,
 } from 'lucide-react';
 import {
   CashierAttendanceEntry,
   CashierTable,
+  LeaveBalance,
+  Payslip,
   ShiftSettlementRecord,
   TableReservation,
+  TipRecord,
 } from '@/types';
-import { computeTablePayable, computeTableSubtotal } from '@/stores/usePosStore';
+import { computeTablePayable, computeTableSubtotal, usePosStore } from '@/stores/usePosStore';
+import { useAuthStore } from '@/stores/useAuthStore';
+import { staffLeavePayrollService } from '@/services/staffLeavePayrollService';
 import {
   SSR_FALLBACK_DATE,
   formatTimeHHMMSS,
@@ -29,10 +29,8 @@ import {
 } from '@/lib/utils';
 import { StaffHomeShell } from '@/components/staff/StaffHomeShell';
 import { QuickActions } from '@/components/staff/QuickActions';
-import {
-  SalaryLeaveGridSection,
-  AnnouncementsSection,
-} from '@/components/staff/StaffHomeSections';
+import { SalaryLeaveGridSection } from '@/components/staff/StaffHomeSections';
+import { PosPaymentAlertsBell } from '@/components/pos/PosPaymentAlertsBell';
 
 interface CashierHomeViewProps {
   tables: CashierTable[];
@@ -54,18 +52,44 @@ export function CashierHomeView({
   tables,
   reservations,
   shift,
-  currentAttendance,
   selectedTableId,
-  isCashDrawerOpen = false,
   onEnterPos,
   onOpenNewReservation,
   onOpenCheckInList,
   onOpenSplitMerge,
   onOpenShiftSettlement,
   onOpenAttendance: _onOpenAttendance,
-  onTriggerCashDrawer,
 }: CashierHomeViewProps) {
   const [now, setNow] = React.useState<Date>(SSR_FALLBACK_DATE);
+  const staffUser = useAuthStore((s) => s.staffUser);
+  const backendShift = usePosStore((s) => s.backendShift);
+  const shiftInitialized = usePosStore((s) => s.shiftInitialized);
+  const isShiftOpen = backendShift?.status === 'OPEN';
+  const isBlindShift = Boolean(backendShift?.status === 'OPEN' && backendShift?.blindMode);
+  const [payslips, setPayslips] = React.useState<Payslip[]>([]);
+  const [tips, setTips] = React.useState<TipRecord[]>([]);
+  const [leaveBalance, setLeaveBalance] = React.useState<LeaveBalance | null>(null);
+
+  React.useEffect(() => {
+    let active = true;
+    Promise.all([
+      staffLeavePayrollService.getPayslips().catch(() => []),
+      staffLeavePayrollService.getTips().catch(() => []),
+      staffLeavePayrollService.getLeaveBalance().catch(() => null),
+    ]).then(([p, t, l]) => {
+      if (!active) return;
+      setPayslips(p);
+      setTips(t);
+      setLeaveBalance(l);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const displayName = staffUser?.fullName || 'Thu ngân';
+  const latestPayslip = payslips[0];
+  const tipTotal = tips.reduce((sum, t) => sum + t.allocatedAmount, 0);
 
   React.useEffect(() => {
     setNow(new Date());
@@ -93,22 +117,7 @@ export function CashierHomeView({
 
   const headerAction = (
     <div className="flex flex-wrap items-center gap-2">
-      <button
-        type="button"
-        onClick={onTriggerCashDrawer}
-        className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold shadow-warm-sm transition-colors ${
-          isCashDrawerOpen
-            ? 'border-primary-400 bg-primary-50 text-primary-600 hover:bg-primary-100'
-            : 'border-sand-300 bg-white text-ink hover:bg-sand-100'
-        }`}
-      >
-        {isCashDrawerOpen ? (
-          <Lock className="h-4 w-4 text-primary-600" />
-        ) : (
-          <LockOpen className="h-4 w-4 text-primary-500" />
-        )}
-        <span>{isCashDrawerOpen ? 'Đóng két tiền' : 'Mở két tiền'}</span>
-      </button>
+      <PosPaymentAlertsBell align="right" onOpenTableBill={(tableId) => onEnterPos(tableId)} />
       <button
         type="button"
         onClick={onOpenNewReservation}
@@ -122,9 +131,19 @@ export function CashierHomeView({
 
   const shiftExtraRows = (
     <div className="flex items-center justify-between border-t border-dashed border-sand-200 pt-2.5">
-      <span className="text-muted">Tiền mặt dự kiến trong két</span>
+      <span className="text-muted">
+        {!isShiftOpen && shiftInitialized
+          ? 'Trạng thái két tiền'
+          : isBlindShift
+            ? 'Chế độ đối soát két'
+            : 'Tiền mặt dự kiến trong két'}
+      </span>
       <span className="ops-nums font-bold text-primary-500">
-        {formatVND(expectedCash)}
+        {!isShiftOpen && shiftInitialized
+          ? 'Chưa mở ca (Khóa thu tiền mặt)'
+          : isBlindShift
+            ? 'Đã ẩn đến khi chốt ca'
+            : formatVND(backendShift?.expectedCashInDrawer ?? expectedCash)}
       </span>
     </div>
   );
@@ -180,22 +199,44 @@ export function CashierHomeView({
 
   const extraSections = (
     <>
+      {shiftInitialized && !isShiftOpen && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 shadow-warm-sm">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-700" />
+            <div>
+              <p className="text-sm font-bold">
+                {backendShift?.status === 'PENDING_APPROVAL'
+                  ? 'Ca trước đang chờ Quản lý duyệt chênh lệch két'
+                  : 'Chưa mở ca thu ngân — Thanh toán tiền mặt đang bị khóa'}
+              </p>
+              <p className="text-amber-800">
+                Vui lòng mở ca &amp; niêm phong quỹ tiền lẻ đầu ca trước khi thu tiền mặt tại quầy.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenShiftSettlement}
+            className="min-h-10 cursor-pointer rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700"
+          >
+            {backendShift?.status === 'PENDING_APPROVAL' ? 'Xem biên bản ca' : 'Mở ca ngay'}
+          </button>
+        </div>
+      )}
+
       {/* THAO TÁC NHANH THU NGÂN (Chỉ hiện trên laptop/tablet, mobile đã có FAB) */}
       <div className="hidden md:block">
         <QuickActions
           title="Thao tác nhanh"
-          subtitle="5 chức năng thường dùng"
           actions={[
             {
               icon: UserCheck,
               label: `Check-in Bàn đặt (${confirmedReservations.length})`,
-              sub: 'Nhận bàn & Khấu trừ cọc',
               onClick: onOpenCheckInList,
             },
             {
               icon: GitMerge,
               label: 'Tách / Gộp Bàn',
-              sub: 'Gộp nhiều bàn / Tách bàn đã gộp',
               onClick: () => {
                 if (selectedTableId) {
                   onOpenSplitMerge(selectedTableId);
@@ -207,7 +248,6 @@ export function CashierHomeView({
             {
               icon: CreditCard,
               label: 'Thanh toán & In',
-              sub: 'Khóa bàn • Giảm giá • ESC/POS',
               onClick: () => {
                 if (selectedTableId) {
                   onEnterPos(selectedTableId);
@@ -217,15 +257,8 @@ export function CashierHomeView({
               },
             },
             {
-              icon: Clock,
-              label: 'Chấm công Ca',
-              sub: 'Vào ca • Nghỉ ca • Tan ca',
-              href: '/staff/attendance',
-            },
-            {
               icon: Wallet,
               label: 'Đối soát & Kết ca',
-              sub: 'Kiểm tiền mặt & Chốt ca',
               onClick: onOpenShiftSettlement,
             },
           ]}
@@ -238,10 +271,6 @@ export function CashierHomeView({
           <AlertTriangle className="h-5 w-5 shrink-0 text-danger-500" />
           <h2 className="text-lg font-bold text-ink">Cảnh báo cần chú ý</h2>
         </div>
-        <p className="mt-1.5 text-sm leading-relaxed text-muted">
-          {overdueTables.length} bàn chờ quyết toán quá SLA và {confirmedReservations.length} lịch
-          đặt bàn sắp đến giờ check-in — xem rõ từng bàn, bấm để sang đúng ngữ cảnh ở Thu ngân POS.
-        </p>
 
         <div className="mt-4 divide-y divide-sand-200/80">
           {tables
@@ -250,9 +279,9 @@ export function CashierHomeView({
               const summaryText = table.mergedIntoTableId
                 ? `Đã gộp vào ${table.mergedIntoTableLabel}`
                 : table.items
-                    .slice(0, 2)
-                    .map((it) => `${it.name} ×${it.qty}`)
-                    .join(', ');
+                  .slice(0, 2)
+                  .map((it) => `${it.name} ×${it.qty}`)
+                  .join(', ');
               const payable = computeTablePayable(table);
               const subtotal = computeTableSubtotal(table);
               const isOverdue = table.status === 'OVERDUE';
@@ -292,11 +321,10 @@ export function CashierHomeView({
                   </div>
 
                   <span
-                    className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-bold ${
-                      isOverdue
-                        ? 'border-danger-200 bg-kds-overdue-bg text-danger-600'
-                        : 'border-sand-200 bg-sand-100 text-brown-700'
-                    }`}
+                    className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-bold ${isOverdue
+                      ? 'border-danger-200 bg-kds-overdue-bg text-danger-600'
+                      : 'border-sand-200 bg-sand-100 text-brown-700'
+                      }`}
                   >
                     {isOverdue ? 'Quá SLA' : table.mergedIntoTableId ? 'Đã gộp' : 'Chờ thu'}
                   </span>
@@ -331,29 +359,21 @@ export function CashierHomeView({
 
       {/* Lương & Quỹ phép grid */}
       <SalaryLeaveGridSection
-        t11TipTotal={320000}
-        leaveBalance={{
-          staffId: 'cashier-1',
-          totalDays: 12,
-          usedDays: 6,
-          remainingDays: 6,
-          pendingRequestsCount: 2,
-        }}
+        t11Payslip={latestPayslip}
+        t11TipTotal={tipTotal}
+        leaveBalance={leaveBalance}
       />
-
-      {/* Thông báo */}
-      <AnnouncementsSection />
     </>
   );
 
   return (
     <StaffHomeShell
-      userName={shift.cashierName ? shift.cashierName.replace(/^Thu ngân\s*/i, '') : ''}
+      userName={displayName}
       roleChip={
         <div className="inline-flex items-center gap-2 rounded-lg border border-sand-200 bg-white px-3.5 py-1.5 text-xs font-bold text-ink shadow-warm-sm">
-          <span>Nhân viên vận hành</span>
+          <span>Thu ngân</span>
           <span className="text-sand-400">•</span>
-          <span className="text-primary-500">{shift.cashierName}</span>
+          <span className="text-primary-500">{displayName}</span>
         </div>
       }
       subtitle={
@@ -372,45 +392,30 @@ export function CashierHomeView({
         statusBadge: (
           <span
             className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
-              shift.status === 'OPEN'
+              isShiftOpen
                 ? 'bg-sage-100 text-sage-700'
-                : 'bg-sand-200 text-brown-700'
+                : backendShift?.status === 'PENDING_APPROVAL'
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-sand-200 text-brown-700'
             }`}
           >
-            {shift.status === 'OPEN' ? 'Đang mở ca' : 'Đã chốt ca'}
+            {isShiftOpen
+              ? 'Đang mở ca'
+              : backendShift?.status === 'PENDING_APPROVAL'
+                ? 'Chờ duyệt lệch két'
+                : 'Chưa mở ca'}
           </span>
         ),
         checkInStatus: (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-sm font-bold text-primary-500">
-              <Check className="h-4 w-4 stroke-[2.5] text-sage-700" />
-              <span>
-                {currentAttendance.status === 'WORKING'
-                  ? `Đã vào ca lúc ${currentAttendance.checkInTime}`
-                  : currentAttendance.status === 'ON_BREAK'
-                  ? `Đang nghỉ giữa ca (từ ${currentAttendance.breakStartedAt ?? '--:--'})`
-                  : currentAttendance.status === 'CHECKED_OUT'
-                  ? `Đã tan ca lúc ${currentAttendance.checkOutTime ?? '--:--'}`
-                  : 'Chưa chấm công vào ca'}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Link
-                href="/staff/attendance"
-                className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-sand-300 bg-white px-3 py-1.5 text-xs font-bold text-ink transition-colors hover:bg-sand-100"
-              >
-                <Clock className="h-3.5 w-3.5 text-sage-700" />
-                <span>Chấm công</span>
-              </Link>
-              <button
-                type="button"
-                onClick={onOpenShiftSettlement}
-                className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-sand-300 bg-sand-100 px-3 py-1.5 text-xs font-bold text-ink transition-colors hover:bg-sand-200"
-              >
-                <Wallet className="h-3.5 w-3.5 text-primary-500" />
-                <span>Đối soát & Kết ca</span>
-              </button>
-            </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={onOpenShiftSettlement}
+              className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-sand-300 bg-sand-100 px-3 py-1.5 text-xs font-bold text-ink transition-colors hover:bg-sand-200"
+            >
+              <Wallet className="h-3.5 w-3.5 text-primary-500" />
+              <span>Đối soát & Kết ca</span>
+            </button>
           </div>
         ),
       }}

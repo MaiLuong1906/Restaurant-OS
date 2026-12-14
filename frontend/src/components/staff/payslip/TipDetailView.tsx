@@ -34,9 +34,6 @@ export function TipDetailView({ currentTipMonth, tipMonths, onBack }: TipDetailV
 
       <div>
         <h1 className="text-xl font-bold text-[#2B2118]">{currentTipMonth.monthLabel}</h1>
-        <p className="text-xs text-[#7A6A58] mt-0.5">
-          Tip tách riêng khỏi lương, không tính vào phiếu lương
-        </p>
       </div>
 
       {/* Tổng tip card */}

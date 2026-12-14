@@ -861,7 +861,7 @@ interface WaiterState {
   closeSendKitchenModal: () => void;
   sendPendingOrderToKitchen: (tableId: string, note?: string) => Promise<number>;
   confirmItemServed: (tableId: string, itemId: string) => Promise<boolean>;
-  pingKitchenItem: (tableId: string, itemId: string) => void;
+  pingKitchenItem: (tableId: string, itemId: string) => Promise<boolean>;
   transferTable: (sourceId: string, targetId: string) => void;
   mergeTable: (sourceId: string, targetId: string) => void;
   toggleSoundAlert: () => boolean;
@@ -1394,27 +1394,43 @@ export const useWaiterStore = create<WaiterState>((set, get) => {
       }
     },
 
-    pingKitchenItem: (tableId: string, itemId: string) => {
-      set((state) => {
-        const table = state.tables[tableId];
-        if (!table) return state;
+    pingKitchenItem: async (tableId: string, itemId: string) => {
+      const table = get().tables[tableId];
+      if (!table) return false;
+      const targetItem = table.confirmedItems.find((i) => i.id === itemId);
 
-        const updatedConfirmed = table.confirmedItems.map((item) =>
-          item.id === itemId
-            ? { ...item, isUrgent: true, statusText: '⚡ Đã hối bếp khẩn cấp' }
-            : item
-        );
+      try {
+        await waiterApi.prioritizeOrderItem(itemId);
+        set((state) => {
+          const currentTable = state.tables[tableId];
+          if (!currentTable) return state;
 
-        return {
-          tables: {
-            ...state.tables,
-            [tableId]: {
-              ...table,
-              confirmedItems: updatedConfirmed,
+          const updatedConfirmed = currentTable.confirmedItems.map((item) =>
+            item.id === itemId
+              ? { ...item, isUrgent: true, statusText: '⚡ Đã hối bếp khẩn cấp' }
+              : item
+          );
+
+          return {
+            tables: {
+              ...state.tables,
+              [tableId]: {
+                ...currentTable,
+                confirmedItems: updatedConfirmed,
+              },
             },
-          },
-        };
-      });
+          };
+        });
+        get().showToast(
+          `Đã gửi lệnh hối bếp khẩn cấp cho món ${targetItem?.name || ''} (${table.name})!`
+        );
+        return true;
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Không thể gửi lệnh hối bếp khẩn cấp';
+        get().showToast(`⚠️ ${message}`);
+        return false;
+      }
     },
 
     transferTable: (sourceId: string, targetId: string) => {

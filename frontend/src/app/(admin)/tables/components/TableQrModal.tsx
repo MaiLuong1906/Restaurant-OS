@@ -153,9 +153,6 @@ export function TableQrModal({
               />
             )}
           </div>
-          <p className="text-[11px] text-stone-500 text-center">
-            Mã QR được tạo trực tiếp trên trình duyệt — không gửi mã bảo mật ra máy chủ ngoài.
-          </p>
         </div>
 
         <div className="space-y-1.5">

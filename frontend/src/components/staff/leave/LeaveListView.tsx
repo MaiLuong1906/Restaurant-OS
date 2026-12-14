@@ -76,7 +76,6 @@ export function LeaveListView({
       <div className="flex items-start justify-between">
         <div>
           <h1 className="text-xl font-bold text-[#2B2118]">Đơn xin nghỉ</h1>
-          <p className="text-xs text-[#7A6A58] mt-0.5">Đơn của bạn và trạng thái duyệt</p>
         </div>
         <button
           type="button"

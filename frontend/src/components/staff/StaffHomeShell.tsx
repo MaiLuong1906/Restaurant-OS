@@ -37,8 +37,8 @@ export function StaffHomeShell({
       <div className="w-full max-w-[480px] md:max-w-4xl lg:max-w-6xl mx-auto px-4 py-4 md:py-6">
         {/* Header Lời chào & vai trò */}
         <section className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center mb-6">
-          <div>
-            <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-[#2B2118]">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-[#2B2118] break-words">
               Xin chào{userName ? `, ${userName}` : ''}
             </h1>
             {subtitle ? (
@@ -75,20 +75,20 @@ export function StaffHomeShell({
               <div className="my-4 border-t border-sand-200/80" />
 
               <div className="flex flex-col gap-3 text-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-muted">Giờ ca</span>
-                  <span className="ops-nums font-bold text-ink">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-muted shrink-0">Giờ ca</span>
+                  <span className="ops-nums font-bold text-ink text-right truncate">
                     {shift.startTime} – {shift.endTime}
                   </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-muted">Khu vực</span>
-                  <span className="font-bold text-ink">{shift.area}</span>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-muted shrink-0">Khu vực</span>
+                  <span className="font-bold text-ink text-right truncate">{shift.area}</span>
                 </div>
                 {shift.nextShift ? (
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted">Ca tiếp theo</span>
-                    <span className="ops-nums font-medium text-muted">{shift.nextShift}</span>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-muted shrink-0">Ca tiếp theo</span>
+                    <span className="ops-nums font-medium text-muted text-right truncate">{shift.nextShift}</span>
                   </div>
                 ) : null}
                 {shiftExtraRows}
