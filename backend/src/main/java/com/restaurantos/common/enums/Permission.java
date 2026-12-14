@@ -111,6 +111,7 @@ public enum Permission {
     // =========================================================================
     REPORT_OPERATIONS_KPI_VIEW("REPORT:OPERATIONS_KPI:VIEW", "Xem Dashboard KPI vận hành ca và cảnh báo SLA"),
     REPORT_FINANCE_PNL_BCG_VIEW("REPORT:FINANCE_PNL_BCG:VIEW", "Xem báo cáo doanh thu, lãi lỗ P&L, COGS và ma trận BCG"),
+    REPORT_FINANCE_PNL_BCG_MANAGE("REPORT:FINANCE_PNL_BCG:MANAGE", "Quản lý (thêm/xóa) chi phí vận hành trong báo cáo tài chính P&L"),
     SYS_STORE_PROFILE_LAN_UPDATE("SYS:STORE_PROFILE_LAN:UPDATE", "Cấu hình hồ sơ nhà hàng, VietQR, VAT và thiết bị LAN"),
     AI_VOICE_FORECAST_SENTIMENT_EXECUTE("AI:VOICE_FORECAST_SENTIMENT:EXECUTE", "Sử dụng tính năng AI dự báo, xếp lịch AI và xử lý phản hồi");
 

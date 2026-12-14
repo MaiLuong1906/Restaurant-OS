@@ -29,6 +29,7 @@ import io.jsonwebtoken.JwtException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -140,6 +141,15 @@ public class BillingService {
         );
     }
 
+    @Autowired(required = false)
+    private AdminPromotionService adminPromotionService;
+
+    @Autowired(required = false)
+    private com.restaurantos.repository.DishRepository dishRepository;
+
+    @Autowired(required = false)
+    private com.restaurantos.repository.RestaurantBranchRepository restaurantBranchRepository;
+
     /**
      * POST /api/v1/customer/orders/{orderId}/request-payment
      */
@@ -212,9 +222,22 @@ public class BillingService {
         String orderCode = order.getOrderCode() != null ? order.getOrderCode() : order.getId().toString().substring(0, 8).toUpperCase(Locale.ROOT);
         String transferContent = buildTransferContent(tableNumber, orderCode);
 
-        String bankId = safeTrim(vietQrProperties.getBankId(), "MB");
-        String accountNo = safeTrim(vietQrProperties.getAccountNo(), "0000123456789");
-        String accountName = safeTrim(vietQrProperties.getAccountName(), "PHO CO RESTAURANT DEMO");
+        // Ưu tiên đọc cấu hình VietQR từ hồ sơ chi nhánh đang hoạt động (UC_OWN_01), fallback về application properties
+        com.restaurantos.entity.RestaurantBranchEntity primaryBranch = restaurantBranchRepository != null
+                ? restaurantBranchRepository.findFirstByIsActiveTrueOrderByCreatedAtAsc().orElse(null)
+                : null;
+        String bankId = safeTrim(
+                primaryBranch != null && primaryBranch.getVietqrBankId() != null
+                        ? primaryBranch.getVietqrBankId() : vietQrProperties.getBankId(),
+                "MB");
+        String accountNo = safeTrim(
+                primaryBranch != null && primaryBranch.getVietqrAccountNo() != null
+                        ? primaryBranch.getVietqrAccountNo() : vietQrProperties.getAccountNo(),
+                "0000123456789");
+        String accountName = safeTrim(
+                primaryBranch != null && primaryBranch.getVietqrAccountName() != null
+                        ? primaryBranch.getVietqrAccountName() : vietQrProperties.getAccountName(),
+                "PHO CO RESTAURANT DEMO");
 
         String vietQrUrl = ("VIETQR".equals(paymentMethod) && finalAmount > 0)
                 ? buildVietQrUrl(bankId, accountNo, accountName, finalAmount, transferContent)
@@ -370,6 +393,46 @@ public class BillingService {
         // 3. Công thức tiền tệ nguyên VND khớp tuyệt đối chk_bills_math_balance (V3)
         long subtotal = computeSubtotalFromItems(order, orderItems);
         long discountAmount = (request != null && request.discountAmount() != null) ? request.discountAmount() : 0L;
+        String discountReason = request != null ? trimToNull(request.discountReason()) : null;
+        boolean promotionApplied = false;
+
+        // Tích hợp trực tiếp chiến dịch Khuyến mãi / Happy Hour (UC_OWN_08) vào giao dịch thanh toán POS
+        if (request != null && request.promotionId() != null) {
+            if (adminPromotionService == null) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Dịch vụ khuyến mãi hiện chưa sẵn sàng.");
+            }
+            List<String> orderCategories = List.of();
+            if (dishRepository != null && orderItems != null && !orderItems.isEmpty()) {
+                Set<UUID> dishIds = orderItems.stream()
+                        .filter(i -> !"REJECTED".equalsIgnoreCase(i.getStatus()) && i.getDishId() != null)
+                        .map(OrderItemEntity::getDishId)
+                        .collect(java.util.stream.Collectors.toSet());
+                if (!dishIds.isEmpty()) {
+                    orderCategories = dishRepository.findAllById(dishIds).stream()
+                            .map(com.restaurantos.entity.DishEntity::getCategory)
+                            .filter(c -> c != null && !c.isBlank())
+                            .distinct()
+                            .toList();
+                }
+            }
+            String rawPromoKey = "SETTLE-PROMO-" + normalizedKey;
+            String promoIdemKey = rawPromoKey.length() <= 100
+                    ? rawPromoKey
+                    : "SETTLE-PROMO-" + UUID.nameUUIDFromBytes(
+                            normalizedKey.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            var promoRes = adminPromotionService.consumePromotion(
+                    request.promotionId(),
+                    subtotal,
+                    orderCategories,
+                    order.getId(),
+                    promoIdemKey
+            );
+            discountAmount = promoRes.discountAmountVnd() != null ? promoRes.discountAmountVnd() : 0L;
+            discountReason = "Khuyến mãi " + promoRes.promotionCode()
+                    + (promoRes.promotionName() != null ? " - " + promoRes.promotionName() : "");
+            promotionApplied = true;
+        }
+
         if (discountAmount < 0 || discountAmount > subtotal) {
             throw BusinessException.badRequest(
                     "INVALID_DISCOUNT_AMOUNT",
@@ -378,8 +441,9 @@ public class BillingService {
         }
 
         // M3: Kiểm tra trần giảm giá theo Role (OWNER 100% / MANAGER 20% / CASHIER 5%) & bắt buộc PIN duyệt khi vượt trần
+        // (Chiết khấu từ chiến dịch khuyến mãi do Chủ quán kích hoạt sẵn được miễn duyệt PIN thủ công)
         UUID approvedDiscountBy = null;
-        if (discountAmount > 0 && subtotal > 0) {
+        if (!promotionApplied && discountAmount > 0 && subtotal > 0) {
             int discountPercent = (int) Math.ceil((discountAmount * 100.0) / subtotal);
             UserRole effectiveRole = cashierRole != null ? cashierRole : UserRole.CASHIER;
             int roleCeiling = effectiveRole.getDefaultDiscountCeiling();
@@ -438,13 +502,12 @@ public class BillingService {
         String orderCode = order.getOrderCode() != null ? order.getOrderCode() : order.getId().toString().substring(0, 8).toUpperCase(Locale.ROOT);
         String tableNumber = table.getTableNumber() != null ? table.getTableNumber() : "Bàn";
 
-        String rawDiscountReason = request != null ? trimToNull(request.discountReason()) : null;
-        String effectiveDiscountReason = rawDiscountReason;
+        String effectiveDiscountReason = discountReason;
         if (depositApplied > 0 || depositRefund > 0) {
             String depositNote = "Khấu trừ cọc đặt bàn: " + depositApplied + " VND"
                     + (depositRefund > 0 ? " (hoàn cọc thừa: " + depositRefund + " VND)" : "");
-            effectiveDiscountReason = rawDiscountReason != null
-                    ? rawDiscountReason + " | " + depositNote
+            effectiveDiscountReason = discountReason != null
+                    ? discountReason + " | " + depositNote
                     : depositNote;
         }
 
