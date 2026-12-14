@@ -250,6 +250,13 @@ function MenuCustomerContent() {
   const handleQuickAdd = (dish: CustomerDish, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!hasValidTableSession) return;
+    if (
+      typeof dish.availablePortions === 'number' &&
+      dish.availablePortions >= 0 &&
+      getDishQuantityInCart(dish.id) >= dish.availablePortions
+    ) {
+      return;
+    }
     triggerHaptic(15);
     // Nếu món có nhóm tùy chọn bắt buộc chọn -> mở modal chi tiết để khách chọn
     if (dish.optionGroups && dish.optionGroups.some((g) => g.isRequired && g.items.length > 0)) {
@@ -273,6 +280,15 @@ function MenuCustomerContent() {
   const renderDishCard = (dish: CustomerDish) => {
     const qtyInCart = mounted ? getDishQuantityInCart(dish.id) : 0;
     const isAvailable = dish.isAvailable !== false;
+    const isLowPortion =
+      isAvailable &&
+      typeof dish.availablePortions === 'number' &&
+      dish.availablePortions > 0 &&
+      dish.availablePortions <= 5;
+    const isAtPortionLimit =
+      typeof dish.availablePortions === 'number' &&
+      dish.availablePortions >= 0 &&
+      qtyInCart >= dish.availablePortions;
 
     return (
       <article
@@ -332,8 +348,13 @@ function MenuCustomerContent() {
               {dish.name}
             </h3>
             <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-[#56423c]">
-              {dish.description}
+              {!isAvailable && dish.soldOutReason ? dish.soldOutReason : dish.description}
             </p>
+            {isLowPortion && (
+              <span className="mt-1 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                Sắp hết • Còn {dish.availablePortions} suất
+              </span>
+            )}
           </div>
 
           <div className="mt-auto flex items-center justify-between pt-1">
@@ -364,8 +385,9 @@ function MenuCustomerContent() {
                 <button
                   type="button"
                   aria-label="Tăng số lượng"
+                  disabled={isAtPortionLimit}
                   onClick={(e) => handleQuickAdd(dish, e)}
-                  className="flex h-11 w-11 items-center justify-center rounded-full bg-[#9a401c] text-white shadow-2xs active:scale-90 transition-transform"
+                  className="flex h-11 w-11 items-center justify-center rounded-full bg-[#9a401c] text-white shadow-2xs active:scale-90 transition-transform disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Plus className="h-4 w-4" />
                 </button>

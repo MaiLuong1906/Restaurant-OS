@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.Optional;
 import java.util.List;
 import java.util.UUID;
@@ -26,4 +27,6 @@ public interface DishPortionRepository extends JpaRepository<DishPortionEntity, 
     Optional<DishPortionEntity> findDefaultByDishIdForUpdate(@Param("dishId") UUID dishId);
 
     List<DishPortionEntity> findByDishId(UUID dishId);
+
+    List<DishPortionEntity> findByDishIdIn(Collection<UUID> dishIds);
 }
