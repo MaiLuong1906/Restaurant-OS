@@ -83,6 +83,9 @@ public class BillingService {
     @Autowired(required = false)
     private com.restaurantos.repository.DishRepository dishRepository;
 
+    @Autowired(required = false)
+    private com.restaurantos.repository.RestaurantBranchRepository restaurantBranchRepository;
+
     /**
      * POST /api/v1/customer/orders/{orderId}/request-payment
      */
@@ -151,9 +154,22 @@ public class BillingService {
         String orderCode = order.getOrderCode() != null ? order.getOrderCode() : order.getId().toString().substring(0, 8).toUpperCase(Locale.ROOT);
         String transferContent = buildTransferContent(tableNumber, orderCode);
 
-        String bankId = safeTrim(vietQrProperties.getBankId(), "MB");
-        String accountNo = safeTrim(vietQrProperties.getAccountNo(), "0000123456789");
-        String accountName = safeTrim(vietQrProperties.getAccountName(), "PHO CO RESTAURANT DEMO");
+        // Ưu tiên đọc cấu hình VietQR từ hồ sơ chi nhánh đang hoạt động (UC_OWN_01), fallback về application properties
+        com.restaurantos.entity.RestaurantBranchEntity primaryBranch = restaurantBranchRepository != null
+                ? restaurantBranchRepository.findFirstByIsActiveTrueOrderByCreatedAtAsc().orElse(null)
+                : null;
+        String bankId = safeTrim(
+                primaryBranch != null && primaryBranch.getVietqrBankId() != null
+                        ? primaryBranch.getVietqrBankId() : vietQrProperties.getBankId(),
+                "MB");
+        String accountNo = safeTrim(
+                primaryBranch != null && primaryBranch.getVietqrAccountNo() != null
+                        ? primaryBranch.getVietqrAccountNo() : vietQrProperties.getAccountNo(),
+                "0000123456789");
+        String accountName = safeTrim(
+                primaryBranch != null && primaryBranch.getVietqrAccountName() != null
+                        ? primaryBranch.getVietqrAccountName() : vietQrProperties.getAccountName(),
+                "PHO CO RESTAURANT DEMO");
 
         String vietQrUrl = ("VIETQR".equals(paymentMethod) && finalAmount > 0)
                 ? buildVietQrUrl(bankId, accountNo, accountName, finalAmount, transferContent)

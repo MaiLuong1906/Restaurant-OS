@@ -18,6 +18,8 @@ public interface ReviewRepository extends JpaRepository<ReviewEntity, UUID> {
 
     List<ReviewEntity> findTop20ByOrderByCreatedAtDesc();
 
+    List<ReviewEntity> findAllByOrderByCreatedAtDesc();
+
     @Query("SELECT AVG(r.ratingStars) FROM ReviewEntity r")
     Double findAverageRatingStars();
 }
