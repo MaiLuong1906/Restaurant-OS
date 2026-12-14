@@ -101,6 +101,9 @@ export function DishDetailSheet({
   if (!dish) return null;
 
   const isAvailable = dish.isAvailable !== false;
+  const isOutOfPortions =
+    typeof dish.availablePortions === 'number' && dish.availablePortions <= 0;
+  const canOrder = isAvailable && !isOutOfPortions;
   const hasDynamicOptions = Boolean(dish.optionGroups && dish.optionGroups.length > 0);
 
   const portionOptions = dish.portionSizes ?? [];
@@ -178,7 +181,7 @@ export function DishDetailSheet({
   const isOptionsSelectionValid = missingRequiredGroups.length === 0;
 
   const handleConfirmAdd = () => {
-    if (addedSuccess || !isOptionsSelectionValid) return;
+    if (addedSuccess || !canOrder || !isOptionsSelectionValid) return;
     triggerHaptic(20);
     const modifiers: { name: string; selected: string; extraPrice: number; optionId?: string }[] = [];
 
@@ -315,11 +318,15 @@ export function DishDetailSheet({
             )}
           </div>
 
-          {!isAvailable && (
+          {!canOrder && (
             <div className="rounded-xl bg-amber-50 border border-amber-200/80 p-3 text-xs text-amber-900 flex items-start gap-2.5">
               <Info className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" />
               <div className="space-y-0.5">
-                <p className="font-semibold">Món ăn này hiện đang tạm hết phục vụ tại bếp.</p>
+                <p className="font-semibold">
+                  {!isAvailable
+                    ? 'Món ăn này hiện đang tạm hết phục vụ tại bếp.'
+                    : 'Món ăn này hiện đã hết suất phục vụ trong ca.'}
+                </p>
                 {dish.soldOutReason ? (
                   <p className="text-amber-800">Lý do: {dish.soldOutReason}</p>
                 ) : (
@@ -594,7 +601,7 @@ export function DishDetailSheet({
 
         {/* Sticky Bottom Add-to-Cart Bar */}
         <div className="shrink-0 border-t border-[#dcc1b8]/50 bg-[#fff8f6] px-4 py-3.5 shadow-[0_-6px_24px_-6px_rgba(41,37,36,0.12)]">
-          {isAvailable ? (
+          {canOrder ? (
             <div className="flex items-center gap-3">
               {/* Stepper */}
               <div className="flex shrink-0 items-center justify-between rounded-full bg-[#efe6e4] px-1.5 py-1 min-w-[110px]">
@@ -614,12 +621,12 @@ export function DishDetailSheet({
                   type="button"
                   disabled={
                     typeof dish.availablePortions === 'number' &&
-                    dish.availablePortions > 0 &&
+                    dish.availablePortions >= 0 &&
                     quantity >= dish.availablePortions
                   }
                   onClick={() =>
                     setQuantity((q) =>
-                      typeof dish.availablePortions === 'number' && dish.availablePortions > 0
+                      typeof dish.availablePortions === 'number' && dish.availablePortions >= 0
                         ? Math.min(dish.availablePortions, q + 1)
                         : q + 1
                     )
