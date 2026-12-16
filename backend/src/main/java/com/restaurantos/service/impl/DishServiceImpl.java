@@ -203,6 +203,7 @@ public class DishServiceImpl implements DishService {
                 .build();
 
         DishEntity saved = dishRepository.save(dish);
+        ensureDefaultPortion(saved);
 
         List<ComboItemResponse> comboItems = Collections.emptyList();
         if (Boolean.TRUE.equals(saved.getIsCombo())) {
@@ -257,6 +258,7 @@ public class DishServiceImpl implements DishService {
 
         dish.setUpdatedAt(Instant.now());
         DishEntity updated = dishRepository.save(dish);
+        syncDefaultPortionPrice(updated);
 
         List<ComboItemResponse> comboItems = Collections.emptyList();
         if (Boolean.TRUE.equals(updated.getIsCombo())) {
@@ -484,5 +486,39 @@ public class DishServiceImpl implements DishService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nhóm chọn 1 duy nhất không được có quá 1 lựa chọn mặc định");
             }
         }
+    }
+
+    private void ensureDefaultPortion(DishEntity dish) {
+        if (dishPortionRepository == null || dish == null || dish.getId() == null) {
+            return;
+        }
+        if (dishPortionRepository.findByDishIdAndIsDefaultTrue(dish.getId()).isPresent()) {
+            return;
+        }
+        DishPortionEntity defaultPortion = DishPortionEntity.builder()
+                .id(UUID.randomUUID())
+                .dishId(dish.getId())
+                .portionName("Tiêu Chuẩn")
+                .price(dish.getPrice() != null ? dish.getPrice() : 0L)
+                .isDefault(true)
+                .availablePortions(100)
+                .lowStockThreshold(3)
+                .build();
+        dishPortionRepository.save(defaultPortion);
+    }
+
+    private void syncDefaultPortionPrice(DishEntity dish) {
+        if (dishPortionRepository == null || dish == null || dish.getId() == null) {
+            return;
+        }
+        dishPortionRepository.findByDishIdAndIsDefaultTrue(dish.getId()).ifPresentOrElse(
+                portion -> {
+                    if (dish.getPrice() != null && !dish.getPrice().equals(portion.getPrice())) {
+                        portion.setPrice(dish.getPrice());
+                        dishPortionRepository.save(portion);
+                    }
+                },
+                () -> ensureDefaultPortion(dish)
+        );
     }
 }

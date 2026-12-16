@@ -10,13 +10,16 @@ import com.restaurantos.common.dto.dish.UpdateDishAvailabilityRequest;
 import com.restaurantos.common.dto.dish.UpdateDishRequest;
 import com.restaurantos.entity.DishComboEntity;
 import com.restaurantos.entity.DishEntity;
+import com.restaurantos.entity.DishPortionEntity;
 import com.restaurantos.repository.DishComboRepository;
+import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRepository;
 import com.restaurantos.service.impl.DishServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -44,6 +47,9 @@ class DishServiceTest {
 
     @Mock
     private DishComboRepository dishComboRepository;
+
+    @Mock
+    private DishPortionRepository dishPortionRepository;
 
     @org.mockito.Spy
     private com.fasterxml.jackson.databind.ObjectMapper objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
@@ -787,5 +793,102 @@ class DishServiceTest {
                 .isInstanceOf(ResponseStatusException.class)
                 .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST))
                 .hasMessageContaining("2 suất");
+    }
+
+    @Test
+    @DisplayName("Tạo mới món ăn tự động khởi tạo dish_portions mặc định khớp giá bán")
+    void createDish_CreatesDefaultPortionWithMatchingPrice() {
+        CreateDishRequest request = new CreateDishRequest(
+                "Phở Gà Ta",
+                "Phở gà ta truyền thống",
+                55000L,
+                "MON_CHINH",
+                null,
+                true,
+                false,
+                null
+        );
+
+        when(dishRepository.existsByNameIgnoreCase("Phở Gà Ta")).thenReturn(false);
+        when(dishRepository.save(any(DishEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(any(UUID.class))).thenReturn(Optional.empty());
+
+        DishResponseDto result = dishService.createDish(request);
+
+        ArgumentCaptor<DishPortionEntity> captor = ArgumentCaptor.forClass(DishPortionEntity.class);
+        verify(dishPortionRepository, times(1)).save(captor.capture());
+        DishPortionEntity savedPortion = captor.getValue();
+
+        assertThat(savedPortion.getDishId()).isEqualTo(result.id());
+        assertThat(savedPortion.getPortionName()).isEqualTo("Tiêu Chuẩn");
+        assertThat(savedPortion.getPrice()).isEqualTo(55000L);
+        assertThat(savedPortion.getIsDefault()).isTrue();
+        assertThat(savedPortion.getAvailablePortions()).isEqualTo(100);
+        assertThat(savedPortion.getLowStockThreshold()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("Cập nhật giá món tự động đồng bộ giá trên dish_portions mặc định")
+    void updateDish_SyncsDefaultPortionPrice() {
+        DishPortionEntity existingPortion = DishPortionEntity.builder()
+                .id(UUID.randomUUID())
+                .dishId(sampleId)
+                .portionName("Tiêu Chuẩn")
+                .price(480000L)
+                .isDefault(true)
+                .availablePortions(100)
+                .lowStockThreshold(3)
+                .build();
+
+        UpdateDishRequest request = new UpdateDishRequest(
+                sampleDish.getName(),
+                sampleDish.getDescription(),
+                520000L,
+                "MON_CHINH",
+                sampleDish.getImageUrl(),
+                true,
+                false,
+                null,
+                null
+        );
+
+        when(dishRepository.findById(sampleId)).thenReturn(Optional.of(sampleDish));
+        when(dishRepository.existsByNameIgnoreCaseAndIdNot(sampleDish.getName(), sampleId)).thenReturn(false);
+        when(dishRepository.save(any(DishEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(sampleId)).thenReturn(Optional.of(existingPortion));
+
+        dishService.updateDish(sampleId, request);
+
+        assertThat(existingPortion.getPrice()).isEqualTo(520000L);
+        verify(dishPortionRepository, times(1)).save(existingPortion);
+    }
+
+    @Test
+    @DisplayName("Cập nhật món cũ chưa có dish_portions tự động bù khẩu phần mặc định")
+    void updateDish_CreatesDefaultPortionWhenMissing() {
+        UpdateDishRequest request = new UpdateDishRequest(
+                sampleDish.getName(),
+                sampleDish.getDescription(),
+                495000L,
+                "MON_CHINH",
+                sampleDish.getImageUrl(),
+                true,
+                false,
+                null,
+                null
+        );
+
+        when(dishRepository.findById(sampleId)).thenReturn(Optional.of(sampleDish));
+        when(dishRepository.existsByNameIgnoreCaseAndIdNot(sampleDish.getName(), sampleId)).thenReturn(false);
+        when(dishRepository.save(any(DishEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(sampleId)).thenReturn(Optional.empty());
+
+        dishService.updateDish(sampleId, request);
+
+        ArgumentCaptor<DishPortionEntity> captor = ArgumentCaptor.forClass(DishPortionEntity.class);
+        verify(dishPortionRepository, times(1)).save(captor.capture());
+        assertThat(captor.getValue().getDishId()).isEqualTo(sampleId);
+        assertThat(captor.getValue().getPrice()).isEqualTo(495000L);
+        assertThat(captor.getValue().getIsDefault()).isTrue();
     }
 }
