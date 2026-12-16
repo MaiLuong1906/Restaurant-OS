@@ -41,6 +41,7 @@ services:
       DB_USER: ${DB_USER:-postgres}
       DB_PASSWORD: ${DB_PASSWORD:-postgres}
       JWT_SECRET_KEY: ${JWT_SECRET:-super_secret_jwt_key_restaurant_os_2026_minimum_256_bits_length_here}
+      SEPAY_WEBHOOK_API_KEY: ${SEPAY_WEBHOOK_API_KEY:-}
     ports:
       - "8080:8080"
 

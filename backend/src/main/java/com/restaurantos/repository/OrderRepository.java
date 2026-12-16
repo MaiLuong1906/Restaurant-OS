@@ -18,6 +18,8 @@ public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 
     Optional<OrderEntity> findByIdempotencyKey(String idempotencyKey);
 
+    Optional<OrderEntity> findByOrderCodeIgnoreCase(String orderCode);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT o FROM OrderEntity o WHERE o.id = :id")
     Optional<OrderEntity> findByIdForUpdate(@Param("id") UUID id);

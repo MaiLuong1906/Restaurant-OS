@@ -307,6 +307,39 @@ public class BillingService {
             String headerIdempotencyKey,
             SettleOrderRequest request
     ) {
+        return settleOrderInternal(orderId, cashierId, cashierRole, headerIdempotencyKey, request, false);
+    }
+
+    /**
+     * Chốt thanh toán tự động từ Bank Webhook (SePay VietQR) khi tiền đã thực sự vào tài khoản.
+     * Bỏ qua bước chặn món WAITING để khách có thể chuyển khoản thanh toán trước/trong lúc bếp đang nấu.
+     */
+    @Transactional
+    public SettleOrderResponse settleOrderFromBankWebhook(
+            UUID orderId,
+            UUID systemCashierId,
+            String idempotencyKey,
+            String transactionCode
+    ) {
+        SettleOrderRequest req = new SettleOrderRequest(
+                "VIETQR",
+                0L,
+                null,
+                null,
+                transactionCode,
+                idempotencyKey
+        );
+        return settleOrderInternal(orderId, systemCashierId, UserRole.OWNER, idempotencyKey, req, true);
+    }
+
+    private SettleOrderResponse settleOrderInternal(
+            UUID orderId,
+            UUID cashierId,
+            UserRole cashierRole,
+            String headerIdempotencyKey,
+            SettleOrderRequest request,
+            boolean skipWaitingItemsCheck
+    ) {
         if (cashierId == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Yêu cầu tài khoản Thu ngân hợp lệ để chốt hóa đơn.");
         }
@@ -377,15 +410,17 @@ public class BillingService {
 
         // M2: Chặn settle 409 nếu đơn vẫn còn món WAITING (chưa chế biến xong / chưa phục vụ)
         List<OrderItemEntity> orderItems = orderItemRepository.findByOrderId(order.getId());
-        long waitingCount = orderItems != null
-                ? orderItems.stream().filter(i -> "WAITING".equalsIgnoreCase(i.getStatus())).count()
-                : 0L;
-        if (waitingCount > 0) {
-            throw BusinessException.conflict(
-                    "ORDER_HAS_WAITING_ITEMS",
-                    "Đơn hàng vẫn còn " + waitingCount
-                            + " món đang chờ bếp chế biến (WAITING). Vui lòng hoàn tất hoặc từ chối món trước khi thanh toán."
-            );
+        if (!skipWaitingItemsCheck) {
+            long waitingCount = orderItems != null
+                    ? orderItems.stream().filter(i -> "WAITING".equalsIgnoreCase(i.getStatus())).count()
+                    : 0L;
+            if (waitingCount > 0) {
+                throw BusinessException.conflict(
+                        "ORDER_HAS_WAITING_ITEMS",
+                        "Đơn hàng vẫn còn " + waitingCount
+                                + " món đang chờ bếp chế biến (WAITING). Vui lòng hoàn tất hoặc từ chối món trước khi thanh toán."
+                );
+            }
         }
 
         Instant now = Instant.now();
