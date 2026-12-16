@@ -129,6 +129,9 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/customer/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/reviews/public").permitAll()
 
+                        // 10c. Bank Webhook tự động xác nhận VietQR (SePay — xác thực bằng header Authorization: Apikey)
+                        .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/sepay").permitAll()
+
                         // 11. Danh sách bàn: GET /api/v1/tables & PATCH /api/v1/tables/*/status bắt buộc đăng nhập đúng quyền; GET /api/v1/tables/{id} mở cho QR bàn
                         .requestMatchers(HttpMethod.GET, "/api/v1/tables").hasAuthority("TABLE:FLOOR_PLAN:VIEW")
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/tables/*/status").hasAuthority("TABLE:STATE:UPDATE")

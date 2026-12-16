@@ -67,3 +67,6 @@ vietqr:
   bank-id: ${VIETQR_BANK_ID:MB}
   account-no: ${VIETQR_ACCOUNT_NO:0000123456789}
   account-name: ${VIETQR_ACCOUNT_NAME:PHO CO RESTAURANT DEMO}
+
+sepay:
+  webhook-api-key: ${SEPAY_WEBHOOK_API_KEY:}
