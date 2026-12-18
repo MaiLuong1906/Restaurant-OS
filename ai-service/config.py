@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     rate_limit_window_seconds: float = 60.0
 
     # Backend API integration
-    backend_api_url: str = "http://localhost:8080/api/v1"
+    backend_api_url: str = "http://backend:8080/api/v1"
     backend_mode: str = "mock"
 
     # Live secrets without default (placeholder values in .env.example are treated as unset)
