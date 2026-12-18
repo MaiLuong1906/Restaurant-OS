@@ -230,6 +230,151 @@ type MessageFeedbackState = {
 const QUICK_BOOKING_TIMES = ['18:00', '19:00', '20:00'];
 const QUICK_BOOKING_SIZES = ['2 người', '4 người', '6 người'];
 
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  const regex = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(
+        <strong key={key++} className="font-semibold text-[#fff7ed]">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      parts.push(
+        <code key={key++} className="px-1 py-0.5 rounded bg-[#fff0e1]/10 text-[11px] font-mono">
+          {token.slice(1, -1)}
+        </code>
+      );
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      parts.push(
+        <em key={key++} className="italic">
+          {token.slice(1, -1)}
+        </em>
+      );
+    }
+    lastIndex = regex.lastIndex;
+  }
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+  return parts;
+}
+
+function renderChatMarkdown(text: string): React.ReactNode {
+  const lines = text.split('\n');
+  const blocks: React.ReactNode[] = [];
+  let i = 0;
+  let key = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    // Markdown table: | col1 | col2 |
+    if (line.trim().startsWith('|') && line.trim().endsWith('|')) {
+      const tableLines: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith('|') && lines[i].trim().endsWith('|')) {
+        tableLines.push(lines[i].trim());
+        i++;
+      }
+      const rows = tableLines
+        .filter((l) => !/^\|[\s:-]+\|$/.test(l.replace(/\|/g, '|').replace(/[^|\s:-]/g, 'x')) && !/^\|(\s*:?-+:?\s*\|)+$/.test(l))
+        .map((l) =>
+          l
+            .slice(1, -1)
+            .split('|')
+            .map((c) => c.trim())
+        );
+      if (rows.length > 0) {
+        const [header, ...body] = rows;
+        blocks.push(
+          <div key={key++} className="my-1.5 overflow-x-auto rounded-lg border border-[#ffebd7]/15">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-[#fff0e1]/10 border-b border-[#ffebd7]/15">
+                  {header.map((cell, ci) => (
+                    <th key={ci} className="px-2 py-1.5 font-semibold text-[#f0a9a0]">
+                      {renderInlineMarkdown(cell)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {body.map((row, ri) => (
+                  <tr key={ri} className="border-b border-[#ffebd7]/10 last:border-b-0">
+                    {row.map((cell, ci) => (
+                      <td key={ci} className="px-2 py-1 text-[#f6efe6]/90">
+                        {renderInlineMarkdown(cell)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      }
+      continue;
+    }
+
+    // Bullet list
+    if (/^\s*[-*•]\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*[-*•]\s+/, ''));
+        i++;
+      }
+      blocks.push(
+        <ul key={key++} className="my-1 pl-4 list-disc space-y-0.5">
+          {items.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ul>
+      );
+      continue;
+    }
+
+    // Numbered list
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
+        i++;
+      }
+      blocks.push(
+        <ol key={key++} className="my-1 pl-4 list-decimal space-y-0.5">
+          {items.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ol>
+      );
+      continue;
+    }
+
+    if (line.trim() === '') {
+      blocks.push(<div key={key++} className="h-1.5" />);
+      i++;
+      continue;
+    }
+
+    blocks.push(
+      <p key={key++} className="leading-relaxed">
+        {renderInlineMarkdown(line)}
+      </p>
+    );
+    i++;
+  }
+
+  return <div className="space-y-0.5">{blocks}</div>;
+}
+
 export function AiChatWidget() {
   const [isOpen, setIsOpen] = React.useState(false);
   const [inputValue, setInputValue] = React.useState('');
@@ -646,7 +791,7 @@ export function AiChatWidget() {
                       : 'bg-[#fff0e1]/[0.09] text-[#f6efe6] border border-[#ffebd7]/15 rounded-[4px_16px_16px_16px]'
                   }`}
                 >
-                  {m.text && <p className="whitespace-pre-line">{m.text}</p>}
+                  {m.text && renderChatMarkdown(m.text)}
                   {m.cards && m.cards.length > 0 && (
                     <div className="space-y-2 mt-2">
                       {m.cards.map((c, idx) => {

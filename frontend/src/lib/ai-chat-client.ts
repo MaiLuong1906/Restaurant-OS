@@ -206,7 +206,7 @@ export const LIVE_FALLBACK_NOTICE =
 export const liveAiChatService: AiChatService = {
   async sendMessage({ sessionId, message, onEvent, onError, onDone }: SendMessageParams) {
     const endpointUrl =
-      process.env.NEXT_PUBLIC_AI_CHAT_URL || 'http://localhost:8000/api/v1/chat';
+      process.env.NEXT_PUBLIC_AI_CHAT_URL || '/api/v1/chat';
 
     const controller = new AbortController();
     let gotEvent = false;
