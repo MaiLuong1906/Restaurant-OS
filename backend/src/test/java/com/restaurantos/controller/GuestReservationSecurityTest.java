@@ -86,11 +86,11 @@ class GuestReservationSecurityTest {
                         UUID.randomUUID(), "Sảnh chính",
                         "Nguyen Van A", "0901234567", 4, time,
                         0L, DepositMethod.VIETQR, ReservationStatus.CONFIRMED,
-                        "Bàn gần cửa", null, null, null, null, Instant.now(), Instant.now()
+                        "Bàn gần cửa", null, null, null, null, null, Instant.now(), Instant.now()
                 ));
 
         CreateReservationRequest req = new CreateReservationRequest(
-                tableId, "Nguyen Van A", "0901234567", 4, time, 0L, DepositMethod.VIETQR, "Bàn gần cửa", null
+                tableId, "Nguyen Van A", "0901234567", 4, time, 0L, DepositMethod.VIETQR, "Bàn gần cửa", null, null
         );
 
         mockMvc.perform(post("/api/v1/reservations")

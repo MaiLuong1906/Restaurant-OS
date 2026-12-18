@@ -96,14 +96,14 @@ class ReservationControllerTest {
 
         CreateReservationRequest req = new CreateReservationRequest(
                 tableId, "Nguyễn Minh Quân", "0903456789", 4, futureTime,
-                200000L, DepositMethod.VIETQR, "Bàn gần cửa sổ", null
+                200000L, DepositMethod.VIETQR, "Bàn gần cửa sổ", null, null
         );
 
         ReservationResponse mockRes = new ReservationResponse(
                 resId, tableId, "Bàn 03", 4, TableStatus.RESERVED, "token-table-03",
                 UUID.randomUUID(), "Tầng 1 - Sảnh Chính", "Nguyễn Minh Quân", "0903456789",
                 4, futureTime, 200000L, DepositMethod.VIETQR, ReservationStatus.CONFIRMED,
-                "Bàn gần cửa sổ", null, null, null, null, Instant.now(), Instant.now()
+                "Bàn gần cửa sổ", null, null, null, null, null, Instant.now(), Instant.now()
         );
 
         when(reservationService.createReservation(any(CreateReservationRequest.class), eq("idem-key-123")))

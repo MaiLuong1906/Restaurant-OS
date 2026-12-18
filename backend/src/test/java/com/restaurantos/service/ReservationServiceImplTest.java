@@ -90,7 +90,7 @@ class ReservationServiceImplTest {
     void createReservation_withDeposit_marksTableReservedAndBroadcastsStomp() {
         CreateReservationRequest req = new CreateReservationRequest(
                 tableId, "Nguyễn Minh Quân", "0903456789", 4, futureSlot,
-                200000L, DepositMethod.VIETQR, "Sinh nhật", null
+                200000L, DepositMethod.VIETQR, "Sinh nhật", null, null
         );
 
         when(reservationRepository.findByIdempotencyKey("idem-001")).thenReturn(Optional.empty());
@@ -131,7 +131,7 @@ class ReservationServiceImplTest {
 
         CreateReservationRequest req = new CreateReservationRequest(
                 tableId, "Nguyễn Minh Quân", "0903456789", 2, futureSlot,
-                200000L, DepositMethod.VIETQR, null, null
+                200000L, DepositMethod.VIETQR, null, null, null
         );
 
         ReservationResponse res = reservationService.createReservation(req, "idem-dup");
@@ -145,7 +145,7 @@ class ReservationServiceImplTest {
     void createReservation_insufficientCapacity_throwsUnprocessableEntity() {
         CreateReservationRequest req = new CreateReservationRequest(
                 tableId, "Đoàn Khách Lớn", "0988112334", 8, futureSlot,
-                0L, null, null, null
+                0L, null, null, null, null
         );
 
         when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table03));
@@ -161,7 +161,7 @@ class ReservationServiceImplTest {
     void createReservation_timeWindowConflict_throwsConflict() {
         CreateReservationRequest req = new CreateReservationRequest(
                 tableId, "Lê Hoàng Nam", "0912345678", 2, futureSlot,
-                0L, null, null, null
+                0L, null, null, null, null
         );
 
         when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table03));
