@@ -2597,3 +2597,21 @@ def test_round50_booking_with_msg_and_milk_hotline_guard():
     ))
     txt2 = "\n".join(e["data"] for e in ev2 if e["event"] == "text").lower()
     assert "milk" in txt2 and "0979880454" in txt2
+
+
+def test_relative_date_uses_asia_ho_chi_minh_at_0357_vn(monkeypatch):
+    """03:57 VN on 2026-12-19 (= 20:57 UTC on 2026-12-18) must resolve today=2026-12-19, tomorrow=2026-12-20."""
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    import services.chat_engine as ce
+
+    utc_now = dt.datetime(2026, 12, 18, 20, 57, 0, tzinfo=dt.timezone.utc)
+    vn_date = utc_now.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).date()
+    assert vn_date == dt.date(2026, 12, 19)
+
+    monkeypatch.setattr(ce, "_today_vn", lambda: vn_date)
+    engine = ce.ChatEngine(force_mock_llm=True)
+    slots_today = engine._extract_slots_from_message("đặt bàn hôm nay lúc 20:00")
+    slots_tomorrow = engine._extract_slots_from_message("đặt bàn ngày mai lúc 20:00")
+    assert slots_today.get("date") == "2026-12-19"
+    assert slots_tomorrow.get("date") == "2026-12-20"

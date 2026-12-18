@@ -1,5 +1,12 @@
 from typing import Iterator, Dict, Any, List, Optional
 import datetime
+from zoneinfo import ZoneInfo
+
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+
+
+def _today_vn() -> datetime.date:
+    return datetime.datetime.now(VN_TZ).date()
 import json
 import os
 import time
@@ -294,7 +301,7 @@ class ChatEngine:
             return cached
         max_cap = 6
         try:
-            probe_date = (datetime.date.today() + datetime.timedelta(days=14)).strftime("%Y-%m-%d")
+            probe_date = (_today_vn() + datetime.timedelta(days=14)).strftime("%Y-%m-%d")
             avail = self.tool_executor.adapter.check_table_availability(probe_date, "12:00", 1)
             caps = [int(t.get("capacity", 0)) for t in avail.get("available_tables", []) if t.get("capacity")]
             if caps:
@@ -461,7 +468,7 @@ class ChatEngine:
         message = unicodedata.normalize("NFC", message)
         msg = message.lower().strip()
         slots: Dict[str, Any] = {}
-        today = datetime.date.today()
+        today = _today_vn()
 
         # 1. Table ID (vd: TB-01, TB-02, hoặc UUID bàn khi không phải lệnh hủy)
         tb_match = re.search(r'\b(tb-\d+)\b', msg, re.IGNORECASE)
@@ -871,7 +878,7 @@ class ChatEngine:
     ) -> Optional[Dict[str, Any]]:
         message = unicodedata.normalize("NFC", message)
         msg = message.lower().strip()
-        today_str = datetime.date.today().strftime("%Y-%m-%d")
+        today_str = _today_vn().strftime("%Y-%m-%d")
 
         prior_slots = self._get_session_slots(session_id)
         current_slots = self._extract_slots_from_message(message)
@@ -3216,7 +3223,7 @@ class ChatEngine:
                         break
                 else:
                     msg_lower = user_message.lower()
-                    today_str = datetime.date.today().strftime("%Y-%m-%d")
+                    today_str = _today_vn().strftime("%Y-%m-%d")
                     req_date = session_slots.get("date")
                     req_time = session_slots.get("time")
                     has_booking_kw = (
@@ -3459,7 +3466,7 @@ class ChatEngine:
                             f"Để hoàn tất đặt bàn, bạn vui lòng cho mình xin **họ và tên** cùng **số điện thoại** liên hệ nhé?"
                         )
                     elif has_booking_kw and ("cuối tuần" in msg_lower or "cuoi tuan" in msg_lower) and not session_slots.get("date"):
-                        today_d = datetime.date.today()
+                        today_d = _today_vn()
                         sat_days = (5 - today_d.weekday()) % 7
                         sun_days = (6 - today_d.weekday()) % 7
                         sat_str = (today_d + datetime.timedelta(days=sat_days)).strftime("%d/%m")
