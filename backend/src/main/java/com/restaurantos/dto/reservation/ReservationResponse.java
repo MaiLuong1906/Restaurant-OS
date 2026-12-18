@@ -27,6 +27,7 @@ public record ReservationResponse(
         DepositMethod depositMethod,
         ReservationStatus status,
         String notes,
+        String source,
         UUID createdBy,
         Instant checkedInAt,
         Instant cancelledAt,

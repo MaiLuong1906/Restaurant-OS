@@ -23,6 +23,7 @@ interface ReservationItem {
   reservationTime: string;
   status: string;
   notes?: string | null;
+  source?: string | null;
   createdBy?: string | null;
   createdAt?: string | null;
 }
@@ -84,9 +85,10 @@ function getRelativeLabel(iso: string): string {
 }
 
 function getSource(item: ReservationItem): 'AI chat' | 'Web form' | 'Nhân viên nhập' {
+  if (item.source === 'AI_CHAT') return 'AI chat';
+  if (item.source === 'STAFF') return 'Nhân viên nhập';
+  if (item.source === 'WEB_FORM') return 'Web form';
   if (item.createdBy) return 'Nhân viên nhập';
-  const notes = (item.notes || '').toLowerCase();
-  if (notes.includes('ai') || notes.includes('chat') || notes.includes('assistant')) return 'AI chat';
   return 'Web form';
 }
 
@@ -180,7 +182,7 @@ export default function AdminReservationsPage() {
     ].filter((g) => g.items.length > 0);
   }, [filteredItems, todayKey]);
 
-  const duplicateIds = useMemo(() => {
+  const { dupPhoneIds, dupNameIds } = useMemo(() => {
     const byPhone = new Map<string, string[]>();
     const byName = new Map<string, string[]>();
     for (const item of filteredItems) {
@@ -191,11 +193,15 @@ export default function AdminReservationsPage() {
       byPhone.set(phoneKey, [...(byPhone.get(phoneKey) ?? []), item.id]);
       byName.set(nameKey, [...(byName.get(nameKey) ?? []), item.id]);
     }
-    const dup = new Set<string>();
-    for (const ids of [...byPhone.values(), ...byName.values()]) {
-      if (ids.length > 1) ids.forEach((id) => dup.add(id));
+    const phoneSet = new Set<string>();
+    const nameSet = new Set<string>();
+    for (const ids of byPhone.values()) {
+      if (ids.length > 1) ids.forEach((id) => phoneSet.add(id));
     }
-    return dup;
+    for (const ids of byName.values()) {
+      if (ids.length > 1) ids.forEach((id) => nameSet.add(id));
+    }
+    return { dupPhoneIds: phoneSet, dupNameIds: nameSet };
   }, [filteredItems]);
 
   const sourceCounts = useMemo(() => {
@@ -472,7 +478,8 @@ export default function AdminReservationsPage() {
                         cls: 'bg-[#F3F4F6] text-[#4B5563] border-[#E5E7EB]',
                       };
                       const overCap = Boolean(item.tableCapacity && item.guestCount > item.tableCapacity);
-                      const isDup = duplicateIds.has(item.id);
+                      const isDupPhone = dupPhoneIds.has(item.id);
+                      const isDupName = dupNameIds.has(item.id);
                       return (
                         <tr key={item.id} className="border-b border-[#E9E4DC]/70 hover:bg-[#F6F4F0]/50">
                           <td className="px-3 py-2 font-mono text-xs text-[#2B2118]">
@@ -494,11 +501,12 @@ export default function AdminReservationsPage() {
                           </td>
                           <td className="max-w-[160px] truncate px-3 py-2 font-medium text-[#141210]">
                             {item.customerName}
-                            {(overCap || isDup) && (
+                            {(overCap || isDupPhone || isDupName) && (
                               <span
                                 title={[
                                   overCap ? `Vượt sức chứa bàn (${item.guestCount}/${item.tableCapacity})` : '',
-                                  isDup ? 'Trùng SĐT & khung giờ' : '',
+                                  isDupPhone ? 'Trùng SĐT & khung giờ' : '',
+                                  isDupName ? 'Trùng tên & khung giờ' : '',
                                 ]
                                   .filter(Boolean)
                                   .join(' · ')}

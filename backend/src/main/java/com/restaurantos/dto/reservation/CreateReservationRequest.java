@@ -43,6 +43,7 @@ public record CreateReservationRequest(
 
         @Size(max = 1000, message = "Ghi chú tối đa 1000 ký tự")
         String notes,
+        String source,
 
         UUID createdBy
 ) {

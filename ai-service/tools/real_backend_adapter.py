@@ -222,6 +222,7 @@ class RealBackendAdapter:
             "reservationTime": iso_time,
             "depositAmount": 0, # Quyết định §0: cọc qua chat = 0 VND
             "notes": note or "",
+            "source": "AI_CHAT",
         }
         headers = {
             "Content-Type": "application/json",

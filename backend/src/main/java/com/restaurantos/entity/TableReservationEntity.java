@@ -71,6 +71,9 @@ public class TableReservationEntity {
     @Column(columnDefinition = "TEXT")
     private String notes;
 
+    @Column(name = "source", length = 20)
+    private String source;
+
     @Column(name = "created_by")
     private UUID createdBy;
 

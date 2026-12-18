@@ -126,6 +126,7 @@ public class ReservationServiceImpl implements ReservationService {
                 .depositMethod(depositMethod)
                 .status(ReservationStatus.CONFIRMED)
                 .notes(normalizeBlankToNull(request.notes()))
+                .source(normalizeBlankToNull(request.source()) != null ? normalizeBlankToNull(request.source()) : (currentUserId != null ? "STAFF" : "WEB_FORM"))
                 .createdBy(request.createdBy())
                 .idempotencyKey(normalizedKey)
                 .build();
@@ -580,6 +581,7 @@ public class ReservationServiceImpl implements ReservationService {
                 entity.getDepositMethod(),
                 entity.getStatus(),
                 entity.getNotes(),
+                entity.getSource(),
                 entity.getCreatedBy(),
                 entity.getCheckedInAt(),
                 entity.getCancelledAt(),
