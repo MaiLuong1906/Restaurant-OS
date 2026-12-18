@@ -965,6 +965,26 @@ class ChatEngine:
             }
 
         has_prior_booking_context = any(k in prior_slots for k in booking_slot_keys)
+        if (
+            has_prior_booking_context
+            and not current_slots.get("name")
+            and not prior_slots.get("name")
+            and not current_slots.get("phone")
+            and not re.search(r"\d", message)
+            and "?" not in message
+            and 1 <= len(message.strip().split()) <= 5
+            and not self._is_cancel_intent(msg)
+            and not self._is_reschedule_booking_intent(msg)
+            and not self._is_any_table_phrase(msg)
+            and not self._is_availability_check_intent(msg)
+            and not any(kw in msg for kw in ["đặt bàn", "dat ban", "book", "menu", "thực đơn", "thuc don", "xin chào", "hello", "hi", "ok", "đồng ý", "có", "không"])
+        ):
+            inferred_name = self._strip_name_segment(message)
+            if inferred_name:
+                current_slots["name"] = inferred_name
+                merged_slots["name"] = inferred_name
+                if session_id and update_state:
+                    self._session_slots.setdefault(session_id, {})["name"] = inferred_name
         has_current_booking_slots = any(k in current_slots for k in booking_slot_keys) or is_party_delta or is_time_shift
 
         if session_id and update_state and has_current_booking_slots:
@@ -1979,7 +1999,7 @@ class ChatEngine:
                         "Khi báo lỗi đặt bàn/hệ thống, CHỈ nêu đúng nguyên nhân, khung giờ và tên bàn có trong kết quả hệ thống; "
                         "tuyệt đối KHÔNG tự bịa khung giờ hay tên bàn khác không có trong dữ liệu"
                     )
-                guards.append("tuyệt đối KHÔNG in code hay lời gọi hàm kỹ thuật (như create_booking(...)) ra tin nhắn")
+                guards.append("tuyệt đối KHÔNG in code hay lời gọi hàm kỹ thuật (như create_booking(...)), KHÔNG xin phép khách kích hoạt tool, và KHÔNG nhắc tên hàm nội bộ (create_booking, cancel_booking, redeem_voucher) ra tin nhắn")
                 booking_guard = f" ({'; '.join(guards)})"
                 messages.append({
                     "role": "user",
