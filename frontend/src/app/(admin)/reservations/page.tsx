@@ -181,16 +181,18 @@ export default function AdminReservationsPage() {
   }, [filteredItems, todayKey]);
 
   const duplicateIds = useMemo(() => {
-    const seen = new Map<string, string[]>();
+    const byPhone = new Map<string, string[]>();
+    const byName = new Map<string, string[]>();
     for (const item of filteredItems) {
       if (item.status === 'CANCELLED' || item.status === 'NO_SHOW') continue;
-      const slotKey = `${item.customerPhone}|${getVnDateKey(item.reservationTime)}|${formatDateTimeVn(item.reservationTime).slice(-5)}`;
-      const arr = seen.get(slotKey) ?? [];
-      arr.push(item.id);
-      seen.set(slotKey, arr);
+      const slot = `${getVnDateKey(item.reservationTime)}|${formatDateTimeVn(item.reservationTime).slice(-5)}`;
+      const phoneKey = `${item.customerPhone.trim()}|${slot}`;
+      const nameKey = `${item.customerName.trim().toLowerCase()}|${slot}`;
+      byPhone.set(phoneKey, [...(byPhone.get(phoneKey) ?? []), item.id]);
+      byName.set(nameKey, [...(byName.get(nameKey) ?? []), item.id]);
     }
     const dup = new Set<string>();
-    for (const ids of seen.values()) {
+    for (const ids of [...byPhone.values(), ...byName.values()]) {
       if (ids.length > 1) ids.forEach((id) => dup.add(id));
     }
     return dup;

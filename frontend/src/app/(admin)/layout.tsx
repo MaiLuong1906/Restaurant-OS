@@ -15,6 +15,7 @@ import {
   ClipboardCheck,
   Tag,
   Calendar,
+  CalendarCheck,
   DollarSign,
   ShieldCheck,
   BarChart3,
@@ -51,6 +52,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { label: 'Tổng quan KPI', href: '/dashboard', icon: LayoutDashboard },
       { label: 'Sơ đồ bàn ăn', href: '/tables', icon: LayoutGrid },
+      { label: 'Đặt bàn', href: '/reservations', icon: CalendarCheck },
       { label: 'Quản lý Hóa đơn', href: '/bills', icon: FileText },
       { label: 'Két tiền & Chốt ca', href: '/cash', icon: Receipt },
     ],
