@@ -2615,3 +2615,18 @@ def test_relative_date_uses_asia_ho_chi_minh_at_0357_vn(monkeypatch):
     slots_tomorrow = engine._extract_slots_from_message("đặt bàn ngày mai lúc 20:00")
     assert slots_today.get("date") == "2026-12-19"
     assert slots_tomorrow.get("date") == "2026-12-20"
+
+
+def test_location_card_emitted_only_when_address_present():
+    """Asking address emits exactly 1 location_card with fixed payload; unrelated query emits 0."""
+    import json
+    from services.chat_engine import ChatEngine, LOCATION_CARD_PAYLOAD
+
+    engine = ChatEngine(force_mock_llm=True)
+    ev_addr = list(engine.process_chat_stream(str(uuid.uuid4()), "quán ở đâu"))
+    loc_events = [e for e in ev_addr if e["event"] == "location_card"]
+    assert len(loc_events) == 1
+    assert json.loads(loc_events[0]["data"]) == LOCATION_CARD_PAYLOAD
+
+    ev_other = list(engine.process_chat_stream(str(uuid.uuid4()), "xin chào"))
+    assert [e for e in ev_other if e["event"] == "location_card"] == []

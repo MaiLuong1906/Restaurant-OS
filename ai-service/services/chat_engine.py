@@ -4,6 +4,12 @@ from zoneinfo import ZoneInfo
 
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
+LOCATION_CARD_PAYLOAD: Dict[str, str] = {
+    "name": "Phố Cổ",
+    "address": "12 Hàng Bè, Hoàn Kiếm, Hà Nội",
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=12+H%C3%A0ng+B%C3%A8%2C+Ho%C3%A0n+Ki%E1%BA%BFm%2C+H%C3%A0+N%E1%BB%99i",
+}
+
 
 def _today_vn() -> datetime.date:
     return datetime.datetime.now(VN_TZ).date()
@@ -3744,4 +3750,6 @@ class ChatEngine:
         self.chat_logger.log_message(
             session_id, "assistant", final_text or "Response finished", tool_calls=executed_tools, latency_ms=latency_ms
         )
+        if final_text and "12 hàng bè" in final_text.lower():
+            yield {"event": "location_card", "data": json.dumps(LOCATION_CARD_PAYLOAD, ensure_ascii=False)}
         yield {"event": "done", "data": json.dumps({"status": "completed", "session_id": session_id})}

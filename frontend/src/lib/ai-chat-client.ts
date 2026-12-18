@@ -6,6 +6,7 @@ import {
   DishCardData,
   BookingCardData,
   VoucherCardData,
+  LocationCardData,
 } from './ai-chat-contract';
 import { mockAiChatService } from './ai-chat-mock';
 
@@ -72,6 +73,18 @@ function mapVoucherPayload(raw: Record<string, unknown>): VoucherCardData {
   };
 }
 
+function mapLocationPayload(raw: Record<string, unknown>): LocationCardData {
+  return {
+    name: String(raw.name || 'Phố Cổ'),
+    address: String(raw.address || '12 Hàng Bè, Hoàn Kiếm, Hà Nội'),
+    mapsUrl: String(
+      raw.maps_url ||
+        raw.mapsUrl ||
+        'https://www.google.com/maps/search/?api=1&query=12+H%C3%A0ng+B%C3%A8%2C+Ho%C3%A0n+Ki%E1%BA%BFm%2C+H%C3%A0+N%E1%BB%99i'
+    ),
+  };
+}
+
 /**
  * Phân tích và chuyển đổi một SSE block (event + data) thành ChatStreamEvent
  */
@@ -134,6 +147,15 @@ export function parseSseBlock(block: string): ChatStreamEvent | null {
     }
   }
 
+  if (eventType === 'location_card') {
+    try {
+      const parsedJson = JSON.parse(rawData);
+      return { type: 'location_card', location: mapLocationPayload(parsedJson) };
+    } catch {
+      return null;
+    }
+  }
+
   // Fallback nếu không có event header rõ ràng nhưng data có JSON type
   try {
     const parsed = JSON.parse(rawData);
@@ -145,6 +167,9 @@ export function parseSseBlock(block: string): ChatStreamEvent | null {
     }
     if (parsed.type === 'voucher_card' && parsed.voucher) {
       return { type: 'voucher_card', voucher: mapVoucherPayload(parsed.voucher) };
+    }
+    if (parsed.type === 'location_card' && parsed.location) {
+      return { type: 'location_card', location: mapLocationPayload(parsed.location) };
     }
     if (parsed.type === 'done') {
       return { type: 'done' };

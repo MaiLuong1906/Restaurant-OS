@@ -2,12 +2,13 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { MessageCircle, X, Send, Calendar, Users, Clock, Tag, ThumbsUp, ThumbsDown } from 'lucide-react';
+import { MessageCircle, X, Send, Calendar, Users, Clock, Tag, ThumbsUp, ThumbsDown, MapPin } from 'lucide-react';
 import {
   ChatMessage,
   DishCardData,
   BookingCardData,
   VoucherCardData,
+  LocationCardData,
   ChatStreamEvent,
 } from '../../lib/ai-chat-contract';
 import { getAiChatService, getOrCreateSessionId } from '../../lib/ai-chat-client';
@@ -106,6 +107,31 @@ function BookingBubbleCard({ booking }: { booking: BookingCardData }) {
         {booking.tableId && <span>Bàn: {booking.tableId}</span>}
         {booking.note && <span className="italic">{booking.note}</span>}
       </div>
+    </div>
+  );
+}
+
+function LocationBubbleCard({ location }: { location: LocationCardData }) {
+  return (
+    <div className="mt-2 w-full rounded-[8px] border border-[#E9E4DC] bg-white p-3 text-[#141210] shadow-sm">
+      <div className="flex items-start gap-2.5">
+        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#8C1D2C]/10 text-[#8C1D2C]">
+          <MapPin className="h-4 w-4" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-bold text-[#141210]">{location.name}</div>
+          <div className="mt-0.5 text-xs text-[#7A6A58] break-words">{location.address}</div>
+        </div>
+      </div>
+      <a
+        href={location.mapsUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="mt-2.5 inline-flex min-h-[48px] w-full items-center justify-center gap-1.5 rounded-[8px] bg-[#8C1D2C] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#6F1623]"
+      >
+        <MapPin className="h-4 w-4" />
+        Chỉ đường
+      </a>
     </div>
   );
 }
@@ -496,6 +522,8 @@ export function AiChatWidget() {
             cardsAccumulator.push({ type: 'booking', data: event.booking });
           } else if (event.type === 'voucher_card') {
             cardsAccumulator.push({ type: 'voucher', data: event.voucher });
+          } else if (event.type === 'location_card') {
+            cardsAccumulator.push({ type: 'location', data: event.location });
           } else if (event.type === 'error') {
             textAccumulator = event.message;
           }
@@ -803,6 +831,9 @@ export function AiChatWidget() {
                         }
                         if (c.type === 'voucher') {
                           return <VoucherBubbleCard key={idx} voucher={c.data} />;
+                        }
+                        if (c.type === 'location') {
+                          return <LocationBubbleCard key={idx} location={c.data} />;
                         }
                         return null;
                       })}

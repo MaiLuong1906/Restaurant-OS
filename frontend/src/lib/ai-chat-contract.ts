@@ -12,6 +12,7 @@ export type ChatEventType =
   | 'dish_card'
   | 'booking_card'
   | 'voucher_card'
+  | 'location_card'
   | 'done'
   | 'error';
 
@@ -47,11 +48,18 @@ export interface VoucherCardData {
   isSample: boolean;
 }
 
+export interface LocationCardData {
+  name: string;
+  address: string;
+  mapsUrl: string;
+}
+
 export type ChatStreamEvent =
   | { type: 'text'; text: string }
   | { type: 'dish_card'; dish: DishCardData }
   | { type: 'booking_card'; booking: BookingCardData }
   | { type: 'voucher_card'; voucher: VoucherCardData }
+  | { type: 'location_card'; location: LocationCardData }
   | { type: 'done' }
   | { type: 'error'; message: string };
 
@@ -63,6 +71,7 @@ export interface ChatMessage {
     | { type: 'dish'; data: DishCardData }
     | { type: 'booking'; data: BookingCardData }
     | { type: 'voucher'; data: VoucherCardData }
+    | { type: 'location'; data: LocationCardData }
   )[];
 }
 
