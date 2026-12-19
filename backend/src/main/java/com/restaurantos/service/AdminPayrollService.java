@@ -7,11 +7,13 @@ import com.restaurantos.common.http.ClientIpResolver;
 import com.restaurantos.dto.admin.AdminPayrollDtos;
 import com.restaurantos.entity.AdminAuditLogEntity;
 import com.restaurantos.entity.PayslipEntity;
+import com.restaurantos.entity.StaffPayrollAdjustmentEntity;
 import com.restaurantos.entity.TipRecordEntity;
 import com.restaurantos.entity.UserEntity;
 import com.restaurantos.entity.WorkShiftEntity;
 import com.restaurantos.repository.AdminAuditLogRepository;
 import com.restaurantos.repository.PayslipRepository;
+import com.restaurantos.repository.StaffPayrollAdjustmentRepository;
 import com.restaurantos.repository.TipRecordRepository;
 import com.restaurantos.repository.UserRepository;
 import com.restaurantos.repository.WorkShiftRepository;
@@ -72,6 +74,7 @@ public class AdminPayrollService {
     private static final long DEFAULT_ALLOWANCE_STAFF_VND = 600_000L;
 
     private final PayslipRepository payslipRepository;
+    private final StaffPayrollAdjustmentRepository adjustmentRepository;
     private final TipRecordRepository tipRecordRepository;
     private final WorkShiftRepository workShiftRepository;
     private final UserRepository userRepository;
@@ -162,6 +165,11 @@ public class AdminPayrollService {
         Map<UUID, PayslipEntity> existingByStaff = existing.stream()
                 .collect(Collectors.toMap(PayslipEntity::getStaffId, p -> p, (a, b) -> a));
 
+        Map<UUID, List<StaffPayrollAdjustmentEntity>> adjustmentsByStaff = adjustmentRepository
+                .findByMonthKeyOrderByWorkDateDescCreatedAtDesc(month)
+                .stream()
+                .collect(Collectors.groupingBy(StaffPayrollAdjustmentEntity::getStaffId));
+
         List<PayslipEntity> toSave = new ArrayList<>();
         List<TipRecordEntity> tipsToSave = new ArrayList<>();
         OffsetDateTime now = OffsetDateTime.now();
@@ -174,9 +182,31 @@ public class AdminPayrollService {
             long allowance = hours > 0 ? defaultAllowance(roleCode) : 0L;
             long tipShare = tipShareByUser.getOrDefault(staff.getId(), 0L);
             long bhxh = calculateBhxhVnd(baseSalary);
-            long netSalary = Math.max(0L, baseSalary + allowance + tipShare - bhxh);
 
-            PayslipEntity entity = existingByStaff.getOrDefault(staff.getId(), new PayslipEntity());
+            PayslipEntity existingEntry = existingByStaff.get(staff.getId());
+            List<StaffPayrollAdjustmentEntity> staffLogs = adjustmentsByStaff.getOrDefault(staff.getId(), List.of());
+
+            long resolvedBonus;
+            long resolvedDeductions;
+            long resolvedAdvance;
+            String resolvedNote;
+            if (!staffLogs.isEmpty()) {
+                resolvedBonus = sumByCategories(staffLogs, Set.of("BONUS"));
+                resolvedDeductions = sumByCategories(staffLogs, Set.of("LATE_PENALTY", "VIOLATION"));
+                resolvedAdvance = sumByCategories(staffLogs, Set.of("ADVANCE"));
+                resolvedNote = buildAdjustmentSummaryNote(staffLogs);
+            } else {
+                resolvedBonus = existingEntry != null ? safeLong(existingEntry.getBonus()) : 0L;
+                resolvedDeductions = existingEntry != null ? safeLong(existingEntry.getDeductions()) : 0L;
+                resolvedAdvance = existingEntry != null ? safeLong(existingEntry.getAdvanceAmount()) : 0L;
+                resolvedNote = existingEntry != null ? existingEntry.getPaymentNote() : null;
+            }
+            long netSalary = Math.max(
+                    0L,
+                    baseSalary + allowance + resolvedBonus + tipShare - bhxh - resolvedDeductions - resolvedAdvance
+            );
+
+            PayslipEntity entity = existingEntry != null ? existingEntry : new PayslipEntity();
             entity.setStaffId(staff.getId());
             entity.setStaffName(staff.getFullName());
             entity.setMonth(month);
@@ -186,15 +216,16 @@ public class AdminPayrollService {
             entity.setPeriodLabel("01/" + String.format("%02d", ym.getMonthValue()) + " – "
                     + end.getDayOfMonth() + "/" + String.format("%02d", ym.getMonthValue()) + "/" + ym.getYear());
             entity.setPaymentDateLabel("Ngày 05 tháng kế tiếp");
+            entity.setPaymentNote(resolvedNote);
             entity.setBaseSalary(baseSalary);
             entity.setWorkedHours(hours);
             entity.setHourlyRate(hourlyRate);
             entity.setAllowance(allowance);
-            entity.setBonus(0L);
+            entity.setBonus(resolvedBonus);
             entity.setTipAmount(tipShare);
-            entity.setDeductions(0L);
+            entity.setDeductions(resolvedDeductions);
             entity.setBhxhAmount(bhxh);
-            entity.setAdvanceAmount(0L);
+            entity.setAdvanceAmount(resolvedAdvance);
             entity.setNetSalary(netSalary);
             entity.setGenerateIdempotencyKey(idempotencyKey);
             entity.setUpdatedAt(now);
@@ -359,6 +390,261 @@ public class AdminPayrollService {
     }
 
     /**
+     * Điều chỉnh Thưởng / Trừ phạt đi trễ / Tạm ứng trên từng phiếu lương đang Dự tính (PROVISIONAL).
+     */
+    @Transactional
+    public AdminPayrollDtos.AdminPayrollSummaryResponse updatePayslipAdjustment(
+            UUID payslipId,
+            AdminPayrollDtos.UpdatePayslipAdjustmentRequest request,
+            UUID actorId
+    ) {
+        PayslipEntity payslip = payslipRepository.findById(payslipId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy phiếu lương."));
+
+        if ("FINAL".equalsIgnoreCase(payslip.getStatus())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Phiếu lương tháng " + payslip.getMonth() + " đã chốt FINAL, không thể điều chỉnh.");
+        }
+
+        long bonus = request.bonus() != null ? request.bonus() : 0L;
+        long deductions = request.deductions() != null ? request.deductions() : 0L;
+        long advanceAmount = request.advanceAmount() != null ? request.advanceAmount() : 0L;
+        if (bonus < 0L || deductions < 0L || advanceAmount < 0L) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Các khoản thưởng, phạt, tạm ứng không được âm.");
+        }
+
+        long baseSalary = safeLong(payslip.getBaseSalary());
+        long allowance = safeLong(payslip.getAllowance());
+        long tipAmount = safeLong(payslip.getTipAmount());
+        long bhxh = safeLong(payslip.getBhxhAmount());
+        long netSalary = Math.max(0L, baseSalary + allowance + bonus + tipAmount - bhxh - deductions - advanceAmount);
+
+        payslip.setBonus(bonus);
+        payslip.setDeductions(deductions);
+        payslip.setAdvanceAmount(advanceAmount);
+        payslip.setNetSalary(netSalary);
+        payslip.setPaymentNote(request.note() != null && !request.note().isBlank() ? request.note().trim() : null);
+        payslip.setUpdatedAt(OffsetDateTime.now());
+        payslipRepository.save(payslip);
+
+        auditLogRepository.save(AdminAuditLogEntity.builder()
+                .id(UUID.randomUUID())
+                .actionType("PAYROLL_ADJUSTED")
+                .targetType("PAYSLIP")
+                .targetId(payslip.getId())
+                .actorId(actorId)
+                .reason("Điều chỉnh phiếu lương " + payslip.getStaffName() + " (" + payslip.getMonth() + "): Thưởng "
+                        + bonus + ", Phạt/Khấu trừ " + deductions + ", Tạm ứng " + advanceAmount
+                        + (payslip.getPaymentNote() != null ? " — " + payslip.getPaymentNote() : ""))
+                .metadata("{\"month\":\"" + payslip.getMonth() + "\",\"bonus\":" + bonus
+                        + ",\"deductions\":" + deductions + ",\"advanceAmount\":" + advanceAmount + "}")
+                .createdAt(Instant.now())
+                .build());
+
+        return getPayrollByMonth(payslip.getMonth());
+    }
+
+    private static final Set<String> VALID_ADJUSTMENT_CATEGORIES = Set.of(
+            "LATE_PENALTY", "VIOLATION", "BONUS", "ADVANCE"
+    );
+
+    @Transactional(readOnly = true)
+    public List<AdminPayrollDtos.PayrollAdjustmentItemDto> listAdjustmentsByMonth(String monthParam) {
+        String month = resolveMonth(monthParam);
+        List<StaffPayrollAdjustmentEntity> items = adjustmentRepository.findByMonthKeyOrderByWorkDateDescCreatedAtDesc(month);
+        if (items.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> staffIds = items.stream().map(StaffPayrollAdjustmentEntity::getStaffId).collect(Collectors.toSet());
+        Map<UUID, UserEntity> userMap = userRepository.findAllById(staffIds).stream()
+                .collect(Collectors.toMap(UserEntity::getId, u -> u, (a, b) -> a));
+        return items.stream().map(e -> toAdjustmentDto(e, userMap.get(e.getStaffId()))).toList();
+    }
+
+    /**
+     * Ghi nhận nhanh 1 sự kiện Thưởng / Phạt đi trễ / Vi phạm / Tạm ứng trong ca làm việc.
+     * Tự động cộng dồn ánh xạ sang phiếu lương dự tính (PROVISIONAL) của nhân viên trong tháng đó.
+     */
+    @Transactional
+    public AdminPayrollDtos.PayrollAdjustmentItemDto createAdjustment(
+            AdminPayrollDtos.CreatePayrollAdjustmentRequest request,
+            UUID actorId
+    ) {
+        UserEntity staff = userRepository.findById(request.staffId())
+                .filter(u -> u.getDeletedAt() == null)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nhân sự."));
+
+        String category = request.category() != null ? request.category().trim().toUpperCase(Locale.ROOT) : "";
+        if (!VALID_ADJUSTMENT_CATEGORIES.contains(category)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Loại ghi nhận không hợp lệ (chỉ chấp nhận LATE_PENALTY, VIOLATION, BONUS, ADVANCE).");
+        }
+        if (request.amountVnd() == null || request.amountVnd() <= 0L) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số tiền ghi nhận phải lớn hơn 0 VND.");
+        }
+        String reason = request.reason() != null ? request.reason().trim() : "";
+        if (reason.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng nhập lý do ghi nhận.");
+        }
+
+        LocalDate workDate = request.workDate();
+        String monthKey = YearMonth.from(workDate).toString();
+        assertMonthNotLocked(monthKey);
+
+        StaffPayrollAdjustmentEntity saved = adjustmentRepository.save(StaffPayrollAdjustmentEntity.builder()
+                .id(UUID.randomUUID())
+                .staffId(staff.getId())
+                .workDate(workDate)
+                .monthKey(monthKey)
+                .category(category)
+                .amountVnd(request.amountVnd())
+                .reason(reason)
+                .createdBy(actorId)
+                .createdAt(OffsetDateTime.now())
+                .build());
+
+        syncAdjustmentsToPayslip(staff.getId(), monthKey);
+
+        auditLogRepository.save(AdminAuditLogEntity.builder()
+                .id(UUID.randomUUID())
+                .actionType("PAYROLL_ADJUSTMENT_LOGGED")
+                .targetType("STAFF_PAYROLL_ADJUSTMENT")
+                .targetId(saved.getId())
+                .actorId(actorId)
+                .reason("Ghi nhận " + categoryLabelVi(category) + " cho " + staff.getFullName()
+                        + " (" + workDate + "): " + request.amountVnd() + " VND — " + reason)
+                .metadata("{\"month\":\"" + monthKey + "\",\"category\":\"" + category
+                        + "\",\"amountVnd\":" + request.amountVnd() + "}")
+                .createdAt(Instant.now())
+                .build());
+
+        return toAdjustmentDto(saved, staff);
+    }
+
+    @Transactional
+    public void deleteAdjustment(UUID adjustmentId, UUID actorId) {
+        StaffPayrollAdjustmentEntity entity = adjustmentRepository.findById(adjustmentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bản ghi thưởng/phạt."));
+        assertMonthNotLocked(entity.getMonthKey());
+
+        UUID staffId = entity.getStaffId();
+        String monthKey = entity.getMonthKey();
+        adjustmentRepository.delete(entity);
+        adjustmentRepository.flush();
+
+        syncAdjustmentsToPayslip(staffId, monthKey);
+
+        auditLogRepository.save(AdminAuditLogEntity.builder()
+                .id(UUID.randomUUID())
+                .actionType("PAYROLL_ADJUSTMENT_DELETED")
+                .targetType("STAFF_PAYROLL_ADJUSTMENT")
+                .targetId(adjustmentId)
+                .actorId(actorId)
+                .reason("Xóa bản ghi " + categoryLabelVi(entity.getCategory()) + " ngày " + entity.getWorkDate()
+                        + " (" + entity.getAmountVnd() + " VND)")
+                .metadata("{\"month\":\"" + monthKey + "\"}")
+                .createdAt(Instant.now())
+                .build());
+    }
+
+    private void assertMonthNotLocked(String monthKey) {
+        List<PayslipEntity> monthPayslips = payslipRepository.findByMonthOrderByStaffNameAsc(monthKey);
+        if (monthPayslips.stream().anyMatch(p -> "FINAL".equalsIgnoreCase(p.getStatus()))) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Bảng lương tháng " + monthKey + " đã chốt FINAL, không thể thêm hoặc xóa ghi nhận thưởng/phạt.");
+        }
+    }
+
+    private void syncAdjustmentsToPayslip(UUID staffId, String monthKey) {
+        List<PayslipEntity> monthPayslips = payslipRepository.findByMonthOrderByStaffNameAsc(monthKey);
+        PayslipEntity payslip = monthPayslips.stream()
+                .filter(p -> Objects.equals(p.getStaffId(), staffId) && !"FINAL".equalsIgnoreCase(p.getStatus()))
+                .findFirst()
+                .orElse(null);
+        if (payslip == null) {
+            return;
+        }
+        List<StaffPayrollAdjustmentEntity> staffLogs = adjustmentRepository
+                .findByMonthKeyAndStaffIdOrderByWorkDateAscCreatedAtAsc(monthKey, staffId);
+        long bonus = sumByCategories(staffLogs, Set.of("BONUS"));
+        long deductions = sumByCategories(staffLogs, Set.of("LATE_PENALTY", "VIOLATION"));
+        long advance = sumByCategories(staffLogs, Set.of("ADVANCE"));
+        String summaryNote = staffLogs.isEmpty() ? null : buildAdjustmentSummaryNote(staffLogs);
+
+        long netSalary = Math.max(
+                0L,
+                safeLong(payslip.getBaseSalary())
+                        + safeLong(payslip.getAllowance())
+                        + bonus
+                        + safeLong(payslip.getTipAmount())
+                        - safeLong(payslip.getBhxhAmount())
+                        - deductions
+                        - advance
+        );
+        payslip.setBonus(bonus);
+        payslip.setDeductions(deductions);
+        payslip.setAdvanceAmount(advance);
+        payslip.setPaymentNote(summaryNote);
+        payslip.setNetSalary(netSalary);
+        payslip.setUpdatedAt(OffsetDateTime.now());
+        payslipRepository.save(payslip);
+    }
+
+    private long sumByCategories(List<StaffPayrollAdjustmentEntity> items, Set<String> categories) {
+        return items.stream()
+                .filter(e -> e.getCategory() != null && categories.contains(e.getCategory().toUpperCase(Locale.ROOT)))
+                .mapToLong(e -> safeLong(e.getAmountVnd()))
+                .sum();
+    }
+
+    private String buildAdjustmentSummaryNote(List<StaffPayrollAdjustmentEntity> items) {
+        return items.stream()
+                .sorted(Comparator.comparing(StaffPayrollAdjustmentEntity::getWorkDate)
+                        .thenComparing(StaffPayrollAdjustmentEntity::getCreatedAt))
+                .map(e -> {
+                    String dateStr = String.format("%02d/%02d", e.getWorkDate().getDayOfMonth(), e.getWorkDate().getMonthValue());
+                    String sign = "BONUS".equalsIgnoreCase(e.getCategory()) ? "+" : "-";
+                    return dateStr + " · " + categoryLabelVi(e.getCategory()) + " (" + sign
+                            + String.format(Locale.US, "%,d", safeLong(e.getAmountVnd())).replace(',', '.') + "đ): "
+                            + e.getReason();
+                })
+                .collect(Collectors.joining("\n"));
+    }
+
+    private String categoryLabelVi(String category) {
+        return switch (category != null ? category.toUpperCase(Locale.ROOT) : "") {
+            case "LATE_PENALTY" -> "Phạt đi trễ";
+            case "VIOLATION" -> "Phạt vi phạm";
+            case "BONUS" -> "Thưởng nóng";
+            case "ADVANCE" -> "Tạm ứng";
+            default -> category;
+        };
+    }
+
+    private AdminPayrollDtos.PayrollAdjustmentItemDto toAdjustmentDto(StaffPayrollAdjustmentEntity e, UserEntity user) {
+        String staffName = user != null ? user.getFullName() : "Nhân viên";
+        String empCode = user != null ? user.getEmployeeCode() : "—";
+        String roleCode = (user != null && user.getRole() != null) ? user.getRole().getCode() : "STAFF";
+        return new AdminPayrollDtos.PayrollAdjustmentItemDto(
+                e.getId(),
+                e.getStaffId(),
+                staffName,
+                empCode,
+                roleCode,
+                e.getWorkDate(),
+                e.getMonthKey(),
+                e.getCategory(),
+                e.getAmountVnd(),
+                e.getReason(),
+                e.getCreatedBy(),
+                e.getCreatedAt()
+        );
+    }
+
+    /**
      * Thuật toán Largest-Remainder (Hamilton) chia quỹ Tip số nguyên VND đảm bảo SUM == tipPool tuyệt đối.
      */
     static Map<UUID, Long> distributeTipPoolLargestRemainder(Map<UUID, Integer> hoursByUser, long tipPool) {
@@ -419,7 +705,8 @@ public class AdminPayrollService {
                 p.getBhxhAmount(),
                 p.getAdvanceAmount(),
                 p.getNetSalary(),
-                p.getPaidAt()
+                p.getPaidAt(),
+                p.getPaymentNote()
         );
     }
 

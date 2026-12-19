@@ -11,13 +11,19 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/admin/payroll")
@@ -61,6 +67,53 @@ public class AdminPayrollController {
         return ResponseEntity.ok(ApiResponse.success(
                 adminPayrollService.approveAndLockPayroll(request, currentUser != null ? currentUser.getId() : null),
                 "Đã chốt & phát hành phiếu lương (FINAL) tới cổng nhân viên"));
+    }
+
+    @PatchMapping("/{id}/adjust")
+    @PreAuthorize("hasAuthority('HR:PAYROLL_TIP_POOL:APPROVE')")
+    @Operation(summary = "Điều chỉnh Thưởng / Trừ phạt đi trễ / Tạm ứng trên phiếu lương dự tính")
+    public ResponseEntity<ApiResponse<AdminPayrollDtos.AdminPayrollSummaryResponse>> adjustPayslip(
+            @PathVariable UUID id,
+            @Valid @RequestBody AdminPayrollDtos.UpdatePayslipAdjustmentRequest request,
+            @AuthenticationPrincipal UserEntity currentUser
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                adminPayrollService.updatePayslipAdjustment(id, request, currentUser != null ? currentUser.getId() : null),
+                "Đã cập nhật điều chỉnh phiếu lương thành công"));
+    }
+
+    @GetMapping("/adjustments")
+    @PreAuthorize("hasAnyAuthority('HR:PAYROLL_TIP_POOL:APPROVE', 'HR:ROSTER_SHIFT:CREATE_APPROVE')")
+    @Operation(summary = "Lấy sổ ghi nhận Thưởng / Phạt đi trễ / Vi phạm / Tạm ứng theo tháng")
+    public ResponseEntity<ApiResponse<List<AdminPayrollDtos.PayrollAdjustmentItemDto>>> listAdjustments(
+            @RequestParam(required = false) String month
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                adminPayrollService.listAdjustmentsByMonth(month),
+                "Lấy sổ ghi nhận thưởng phạt thành công"));
+    }
+
+    @PostMapping("/adjustments")
+    @PreAuthorize("hasAnyAuthority('HR:PAYROLL_TIP_POOL:APPROVE', 'HR:ROSTER_SHIFT:CREATE_APPROVE')")
+    @Operation(summary = "Ghi nhận nhanh Thưởng nóng / Phạt đi trễ / Vi phạm / Tạm ứng trong ca (tự động ánh xạ sang bảng lương)")
+    public ResponseEntity<ApiResponse<AdminPayrollDtos.PayrollAdjustmentItemDto>> createAdjustment(
+            @Valid @RequestBody AdminPayrollDtos.CreatePayrollAdjustmentRequest request,
+            @AuthenticationPrincipal UserEntity currentUser
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                adminPayrollService.createAdjustment(request, currentUser != null ? currentUser.getId() : null),
+                "Đã ghi nhận và tự động cập nhật sang bảng lương"));
+    }
+
+    @DeleteMapping("/adjustments/{id}")
+    @PreAuthorize("hasAnyAuthority('HR:PAYROLL_TIP_POOL:APPROVE', 'HR:ROSTER_SHIFT:CREATE_APPROVE')")
+    @Operation(summary = "Xóa một bản ghi thưởng/phạt (khi kỳ lương chưa chốt FINAL)")
+    public ResponseEntity<ApiResponse<Void>> deleteAdjustment(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserEntity currentUser
+    ) {
+        adminPayrollService.deleteAdjustment(id, currentUser != null ? currentUser.getId() : null);
+        return ResponseEntity.ok(ApiResponse.success(null, "Đã xóa bản ghi thưởng/phạt và cập nhật lại bảng lương"));
     }
 
     @PostMapping("/mark-paid")

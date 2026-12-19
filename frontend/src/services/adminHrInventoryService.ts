@@ -134,6 +134,7 @@ export interface PayrollEntryDto {
   advanceAmount: number;
   netSalary: number;
   paidAt?: string | null;
+  paymentNote?: string | null;
 }
 
 export interface AdminPayrollSummaryDto {
@@ -145,6 +146,23 @@ export interface AdminPayrollSummaryDto {
   totalTipPool: number;
   totalNetPayroll: number;
   entries: PayrollEntryDto[];
+}
+
+export type PayrollAdjustmentCategory = 'LATE_PENALTY' | 'VIOLATION' | 'BONUS' | 'ADVANCE';
+
+export interface PayrollAdjustmentItemDto {
+  id: string;
+  staffId: string;
+  staffName: string;
+  employeeCode: string;
+  roleCode: string;
+  workDate: string;
+  monthKey: string;
+  category: PayrollAdjustmentCategory;
+  amountVnd: number;
+  reason: string;
+  createdBy?: string | null;
+  createdAt: string;
 }
 
 // ─── Periodic Inventory Audit & PO Return Notes (UC_MGR_07, UC_MGR_08) ──────
@@ -336,6 +354,40 @@ export const adminHrInventoryService = {
     return fetchApi<AdminPayrollSummaryDto>('/admin/payroll/mark-paid', {
       method: 'POST',
       body: JSON.stringify({ month, note }),
+    });
+  },
+
+  adjustPayslip(
+    payslipId: string,
+    payload: { bonus: number; deductions: number; advanceAmount: number; note?: string }
+  ): Promise<AdminPayrollSummaryDto> {
+    return fetchApi<AdminPayrollSummaryDto>(`/admin/payroll/${payslipId}/adjust`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getPayrollAdjustments(month?: string): Promise<PayrollAdjustmentItemDto[]> {
+    const qs = month ? `?month=${encodeURIComponent(month)}` : '';
+    return fetchApi<PayrollAdjustmentItemDto[]>(`/admin/payroll/adjustments${qs}`);
+  },
+
+  createPayrollAdjustment(payload: {
+    staffId: string;
+    workDate: string;
+    category: PayrollAdjustmentCategory;
+    amountVnd: number;
+    reason: string;
+  }): Promise<PayrollAdjustmentItemDto> {
+    return fetchApi<PayrollAdjustmentItemDto>('/admin/payroll/adjustments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deletePayrollAdjustment(adjustmentId: string): Promise<void> {
+    return fetchApi<void>(`/admin/payroll/adjustments/${adjustmentId}`, {
+      method: 'DELETE',
     });
   },
 

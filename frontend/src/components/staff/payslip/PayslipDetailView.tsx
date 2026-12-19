@@ -11,11 +11,13 @@ export interface PayslipDetailViewProps {
 }
 
 export function PayslipDetailView({ payslip, onBack }: PayslipDetailViewProps) {
-  const incomeTotal =
-    payslip.workedHours * payslip.hourlyRate + payslip.allowance + payslip.bonus;
+  const baseSalary = payslip.baseSalary || payslip.workedHours * payslip.hourlyRate;
+  const tipAmount = payslip.tipAmount ?? 0;
+  const incomeTotal = baseSalary + payslip.allowance + payslip.bonus + tipAmount;
   const bhxhAmount = payslip.bhxhAmount ?? 0;
+  const penaltyDeductions = payslip.deductions ?? 0;
   const advanceAmount = payslip.advanceAmount ?? 0;
-  const deductionTotal = bhxhAmount + advanceAmount;
+  const deductionTotal = bhxhAmount + penaltyDeductions + advanceAmount;
 
   return (
     <div className="space-y-4">
@@ -76,19 +78,25 @@ export function PayslipDetailView({ payslip, onBack }: PayslipDetailViewProps) {
             Lương theo giờ ({payslip.workedHours} giờ × {formatVnd(payslip.hourlyRate)})
           </span>
           <span className="font-semibold text-[#141210] tabular-nums">
-            {formatVnd(payslip.workedHours * payslip.hourlyRate)}
+            {formatVnd(baseSalary)}
           </span>
         </div>
         <div className="flex justify-between py-1 border-t border-[#F6F4F0]">
-          <span className="text-[#7A6A58]">Thưởng KPI</span>
-          <span className="font-semibold text-[#141210] tabular-nums">
-            {formatVnd(payslip.bonus)}
-          </span>
-        </div>
-        <div className="flex justify-between py-1 border-t border-[#F6F4F0]">
-          <span className="text-[#7A6A58]">Phụ cấp ăn ca</span>
+          <span className="text-[#7A6A58]">Phụ cấp</span>
           <span className="font-semibold text-[#141210] tabular-nums">
             {formatVnd(payslip.allowance)}
+          </span>
+        </div>
+        <div className="flex justify-between py-1 border-t border-[#F6F4F0]">
+          <span className="text-[#7A6A58]">Thưởng</span>
+          <span className="font-semibold text-emerald-700 tabular-nums">
+            {payslip.bonus > 0 ? `+${formatVnd(payslip.bonus)}` : formatVnd(0)}
+          </span>
+        </div>
+        <div className="flex justify-between py-1 border-t border-[#F6F4F0]">
+          <span className="text-[#7A6A58]">Tiền Tip (Quỹ thưởng)</span>
+          <span className="font-semibold text-emerald-700 tabular-nums">
+            {tipAmount > 0 ? `+${formatVnd(tipAmount)}` : formatVnd(0)}
           </span>
         </div>
         <div className="flex justify-between pt-2 border-t border-[#E9E4DC] font-bold text-[#2B2118]">
@@ -103,9 +111,15 @@ export function PayslipDetailView({ payslip, onBack }: PayslipDetailViewProps) {
           Khấu trừ
         </h2>
         <div className="flex justify-between py-1">
-          <span className="text-[#7A6A58]">Bảo hiểm xã hội</span>
+          <span className="text-[#7A6A58]">Bảo hiểm xã hội (8%)</span>
           <span className="font-semibold text-[#D14B3A] tabular-nums">
             -{formatVnd(bhxhAmount)}
+          </span>
+        </div>
+        <div className="flex justify-between py-1 border-t border-[#F6F4F0]">
+          <span className="text-[#7A6A58]">Trừ phạt / Đi trễ / Khấu trừ khác</span>
+          <span className="font-semibold text-[#D14B3A] tabular-nums">
+            -{formatVnd(penaltyDeductions)}
           </span>
         </div>
         <div className="flex justify-between py-1 border-t border-[#F6F4F0]">
@@ -118,10 +132,17 @@ export function PayslipDetailView({ payslip, onBack }: PayslipDetailViewProps) {
           <span>Tổng khấu trừ</span>
           <span className="text-[#D14B3A] tabular-nums">-{formatVnd(deductionTotal)}</span>
         </div>
-        <p className="text-[11px] text-[#7A6A58] pt-1">
-          Tỷ lệ BHXH và giới hạn tạm ứng do quán quy định — số tiền trong phiếu là ví dụ.
-        </p>
       </div>
+
+      {/* Ghi chú điều chỉnh từ Quản lý */}
+      {payslip.paymentNote && (
+        <div className="bg-amber-50/70 rounded-lg border border-amber-200 p-4 shadow-xs space-y-1 text-sm">
+          <h2 className="text-xs font-semibold text-amber-900 uppercase tracking-wider">
+            Ghi chú từ Quản lý
+          </h2>
+          <p className="text-xs text-[#2B2118] whitespace-pre-line">{payslip.paymentNote}</p>
+        </div>
+      )}
 
       {/* Thanh toán */}
       <div className="bg-white rounded-lg border border-[#E9E4DC] p-4 shadow-xs space-y-2 text-sm">

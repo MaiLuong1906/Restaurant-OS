@@ -26,6 +26,7 @@ import com.restaurantos.repository.PurchaseOrderItemRepository;
 import com.restaurantos.repository.PurchaseOrderRepository;
 import com.restaurantos.repository.RawInventoryAuditRepository;
 import com.restaurantos.repository.ShiftSwapRepository;
+import com.restaurantos.repository.StaffPayrollAdjustmentRepository;
 import com.restaurantos.repository.SupplierRepository;
 import com.restaurantos.repository.TipRecordRepository;
 import com.restaurantos.repository.UserRepository;
@@ -73,6 +74,7 @@ class AdminPhase2ServiceTest {
     @Mock private ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
 
     @Mock private PayslipRepository payslipRepository;
+    @Mock private StaffPayrollAdjustmentRepository adjustmentRepository;
     @Mock private TipRecordRepository tipRecordRepository;
     @Mock private WorkShiftRepository workShiftRepository;
     @Mock private ShiftSwapRepository shiftSwapRepository;
@@ -89,7 +91,7 @@ class AdminPhase2ServiceTest {
 
     private AdminPayrollService newPayrollService() {
         return new AdminPayrollService(
-                payslipRepository, tipRecordRepository, workShiftRepository,
+                payslipRepository, adjustmentRepository, tipRecordRepository, workShiftRepository,
                 userRepository, authService, auditLogRepository);
     }
 
