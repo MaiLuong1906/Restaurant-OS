@@ -150,7 +150,7 @@ class MockBackendAdapter:
             if match:
                 results.append(d)
         if not results:
-            is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon", "món ngon", "mon ngon", "gợi ý", "goi y", "ăn gì", "an gi", "tương tự", "tuong tu", "món nào", "mon nao"])
+            is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon", "món ngon", "mon ngon", "món gì", "mon gi", "gì ngon", "gi ngon", "có món gì", "co mon gi", "món gì ngon", "mon gi ngon", "ngon không", "ngon khong", "gợi ý", "goi y", "ăn gì", "an gi", "tương tự", "tuong tu", "món nào", "mon nao"])
             results = dishes[:3] if is_browse_all else []
         return {"is_mock": False, "status": "success", "dishes": results[:3]}
 

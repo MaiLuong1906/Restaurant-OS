@@ -25,3 +25,8 @@ def test_specific_dish_name_inside_question_matches():
 def test_unknown_specific_dish_returns_empty_not_first_dishes():
     result = MockBackendAdapter().search_menu("món không tồn tại xyz giá bao nhiêu")
     assert result["dishes"] == []
+
+
+def test_generic_what_is_good_question_returns_three_dishes():
+    result = MockBackendAdapter().search_menu("Quán có món gì ngon?")
+    assert len(result["dishes"]) == 3

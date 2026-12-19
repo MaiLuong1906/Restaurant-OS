@@ -30,7 +30,7 @@ function mapDishPayload(raw: Record<string, unknown>): DishCardData {
     description:
       String(raw.description || (raw.available ? 'Đang phục vụ sẵn sàng' : 'Món ngon nổi bật')),
     imageUrl: String(raw.imageUrl || raw.image_url || FALLBACK_DISH_IMAGE),
-    badge: raw.badge ? String(raw.badge) : raw.available ? 'Bán chạy' : undefined,
+    badge: raw.badge ? String(raw.badge) : undefined,
   };
 }
 

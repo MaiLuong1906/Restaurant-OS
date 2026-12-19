@@ -75,7 +75,7 @@ class RealBackendAdapter:
 
                 # Kiểm tra match
                 match = (q in name) or (name and name in q) or (q in desc) or (q in category)
-                if diet_preference and diet_preference.lower() in (name + " " + desc):
+                if diet_preference and diet_preference.lower() == "chay" and "chay" in (name + " " + desc):
                     match = True
                 if "chay" in q and ("chay" in name or "chay" in desc):
                     match = True
@@ -99,9 +99,9 @@ class RealBackendAdapter:
             # Câu hỏi mơ hồ về thực đơn: chỉ gợi ý tối đa 3 món đại diện.
             # Hỏi món cụ thể mà không khớp: trả rỗng để trợ lý nói thật, không trả món đầu danh sách.
             if not results and available_dishes:
-                fallback = [d for d in available_dishes if not budget_max or int(d.get("price", 0)) <= budget_max]
-                is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon", "món ngon", "mon ngon", "gợi ý", "goi y", "ăn gì", "an gi", "tương tự", "tuong tu", "món nào", "mon nao"])
-                selected = fallback[:3] if is_browse_all else []
+                fallback = [d for d in available_dishes if (not budget_max or int(d.get("price", 0)) <= budget_max) and not (diet_preference and diet_preference.lower() != "chay" and diet_preference.lower() in ((d.get("name") or "") + " " + (d.get("description") or "")).lower())]
+                is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon", "món ngon", "mon ngon", "món gì", "mon gi", "gì ngon", "gi ngon", "có món gì", "co mon gi", "món gì ngon", "mon gi ngon", "ngon không", "ngon khong", "gợi ý", "goi y", "ăn gì", "an gi", "tương tự", "tuong tu", "món nào", "mon nao"])
+                selected = fallback[:3] if (is_browse_all or (diet_preference and diet_preference.lower() != "chay")) else []
                 for d in selected:
                     results.append({
                         "dish_id": str(d.get("id")),

@@ -419,7 +419,7 @@ export function AiChatWidget() {
     {
       id: 'msg-1',
       role: 'assistant',
-      text: 'Xin chào quý khách! Em là Trợ lý ẩm thực Phố Cổ. Em có thể hỗ trợ quý khách đặt bàn, gợi ý món ngon, món chay hoặc các thông tin ưu đãi hấp dẫn hôm nay.',
+      text: 'Xin chào quý khách! Em là Trợ lý ẩm thực Phố Cổ. Em có thể hỗ trợ quý khách đặt bàn, gợi ý món ngon và thông tin về quán.',
     },
   ]);
 

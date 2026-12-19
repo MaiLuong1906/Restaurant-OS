@@ -2780,6 +2780,12 @@ class ChatEngine:
                                 final_text += "\n\nOpening hours: Pho Co Restaurant is open daily from **10:00 – 22:30**."
                             else:
                                 final_text += "\n\nVề giờ mở cửa: Nhà hàng Phố Cổ mở cửa từ **10:00 – 22:30** hàng ngày ạ."
+                        if len(tables) > 3 and len(re.findall(r"Bàn \d+", final_text)) > 3 and not is_en_live:
+                            picks = ", ".join(f"{t.get('name')} ({t.get('capacity')} chỗ)" for t in tables[:3] if t.get("name"))
+                            final_text = (
+                                f"Dạ lúc {args.get('time')} quán còn bàn phù hợp cho {args.get('party_size')} người ạ. "
+                                f"Một vài lựa chọn: {picks}. Bạn cho mình xin họ tên để mình giữ bàn nhé?"
+                            )
                         if "address" in topics_live and "12 hàng bè" not in final_text.lower() and "12 hang be" not in final_text.lower():
                             if is_en_live:
                                 final_text += "\n\nAddress: Pho Co Restaurant is at **12 Hang Be, Hoan Kiem, Hanoi**."
@@ -3163,7 +3169,7 @@ class ChatEngine:
                             elif is_en_menu:
                                 final_text = f"You could try {dish_names}. How many people are dining?" if dish_names else "Sorry, I could not find a matching dish. Please contact our hotline at **0979880454** for help!"
                             else:
-                                final_text = f"Bạn thử {dish_names} nhé, toàn món đặc trưng của quán. Bạn đi mấy người để mình gợi ý sát hơn?" if dish_names else "Dạ mình chưa tìm thấy món phù hợp trong thực đơn ạ. Bạn liên hệ hotline **0979880454** để nhân viên tư vấn thêm nhé!"
+                                final_text = f"Bạn thử {dish_names} nhé. Bạn đi mấy người để mình gợi ý sát hơn?" if dish_names else "Dạ mình chưa tìm thấy món phù hợp trong thực đơn ạ. Bạn liên hệ hotline **0979880454** để nhân viên tư vấn thêm nhé!"
                         is_spicy_query = any(kw in msg_l for kw in ["có cay không", "co cay khong", "cay không", "cay khong", "độ cay", "do cay"])
                         if is_spicy_query:
                             has_spicy_info = any(
@@ -3729,6 +3735,9 @@ class ChatEngine:
                                     )
                                 else:
                                     final_text = "Chào bạn, mình là trợ lý AI Phố Cổ. Mình có thể hỗ trợ bạn xem thực đơn, kiểm tra bàn trống, đặt bàn và lấy voucher ạ!"
+                    if any(kw in msg_lower for kw in ["chỗ để xe", "cho de xe", "gửi xe", "gui xe", "đỗ xe", "do xe", "parking"]) and "xe máy" not in final_text.lower() and "50m" not in final_text.lower().replace(" ", ""):
+                        final_text = re.sub(r"[^.]*chưa có thông tin về chỗ để xe[^.]*\.", "", final_text).strip()
+                        final_text += "\n\nVề chỗ để xe: Xe máy miễn phí ngay trước cửa có bảo vệ; bãi đỗ ô tô cách nhà hàng 50m có bảo vệ trông giữ."
                     yield {"event": "text", "data": final_text}
                     break
 
