@@ -30,7 +30,7 @@ function mapDishPayload(raw: Record<string, unknown>): DishCardData {
     description:
       String(raw.description || (raw.available ? 'Đang phục vụ sẵn sàng' : 'Món ngon nổi bật')),
     imageUrl: String(raw.imageUrl || raw.image_url || FALLBACK_DISH_IMAGE),
-    badge: raw.badge ? String(raw.badge) : undefined,
+    badge: raw.badge && String(raw.badge) !== 'Bán chạy' ? String(raw.badge) : undefined,
   };
 }
 
@@ -223,7 +223,7 @@ export function getOrCreateSessionId(): string {
 export const LIVE_FIRST_TOKEN_TIMEOUT_MS = 30_000;
 
 export const LIVE_FALLBACK_NOTICE =
-  'Dạ AI trực tuyến tạm bận, em trả lời tạm bằng bản demo ạ — đặt bàn/voucher trong bản demo chỉ là mẫu, chưa phải đặt thật.\n\n';
+  'Dạ em xin lỗi, hệ thống đang bận nên em chưa trả lời được ngay ạ. Quý khách vui lòng thử lại sau ít phút hoặc gọi hotline 0979880454 để được hỗ trợ trực tiếp nhé!';
 
 /**
  * Client kết nối SSE Live (có timeout token đầu 30s + fallback mock khi chưa nhận event nào)
@@ -310,14 +310,11 @@ export const liveAiChatService: AiChatService = {
       clearFirstTokenTimeout();
 
       if (!gotEvent) {
+        // Live AI unreachable: apologize honestly, never substitute mock
+        // replies that could present sample bookings or vouchers as real.
         onEvent({ type: 'text', text: LIVE_FALLBACK_NOTICE });
-        await mockAiChatService.sendMessage({
-          sessionId,
-          message,
-          onEvent,
-          onError,
-          onDone,
-        });
+        onEvent({ type: 'done' });
+        onDone();
         return;
       }
 

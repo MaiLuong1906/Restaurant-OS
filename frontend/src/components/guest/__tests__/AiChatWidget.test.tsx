@@ -683,7 +683,7 @@ describe('AiChatWidget & AI Client Tests', () => {
       ).toBe(false);
     });
 
-    it('falls back to mock with demo notice first when live fetch rejects immediately', async () => {
+    it('apologizes with hotline and no mock reply when live fetch rejects immediately', async () => {
       vi.stubGlobal(
         'fetch',
         vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
@@ -703,17 +703,15 @@ describe('AiChatWidget & AI Client Tests', () => {
 
       expect(onError).not.toHaveBeenCalled();
       expect(onDone).toHaveBeenCalledTimes(1);
-      expect(events.length).toBeGreaterThan(2);
-      // Notice text MUST be emitted before any mock reply
-      expect(events[0]).toEqual({ type: 'text', text: LIVE_FALLBACK_NOTICE });
-      const voucherCard = events.find((e) => e.type === 'voucher_card');
-      expect(voucherCard).toBeDefined();
-      if (voucherCard && voucherCard.type === 'voucher_card') {
-        expect(voucherCard.voucher.isSample).toBe(true);
-      }
+      expect(events).toEqual([
+        { type: 'text', text: LIVE_FALLBACK_NOTICE },
+        { type: 'done' },
+      ]);
+      expect(LIVE_FALLBACK_NOTICE).toContain('0979880454');
+      expect(LIVE_FALLBACK_NOTICE).not.toContain('bản demo');
     });
 
-    it('falls back to mock with trailing blank line notice when live returns HTTP 503', async () => {
+    it('apologizes with hotline and no mock reply when live returns HTTP 503', async () => {
       vi.stubGlobal(
         'fetch',
         vi.fn().mockResolvedValue({
@@ -736,18 +734,13 @@ describe('AiChatWidget & AI Client Tests', () => {
 
       expect(onError).not.toHaveBeenCalled();
       expect(onDone).toHaveBeenCalledTimes(1);
-      expect(events[0]).toEqual({ type: 'text', text: LIVE_FALLBACK_NOTICE });
-      if (events[0] && events[0].type === 'text') {
-        expect(events[0].text.endsWith('\n\n')).toBe(true);
-      }
-      const voucherCard = events.find((e) => e.type === 'voucher_card');
-      expect(voucherCard).toBeDefined();
-      if (voucherCard && voucherCard.type === 'voucher_card') {
-        expect(voucherCard.voucher.isSample).toBe(true);
-      }
+      expect(events).toEqual([
+        { type: 'text', text: LIVE_FALLBACK_NOTICE },
+        { type: 'done' },
+      ]);
     });
 
-    it('aborts hanging live fetch after 30s timeout and falls back to mock', async () => {
+    it('aborts hanging live fetch after 30s timeout and apologizes without mock', async () => {
       vi.useFakeTimers();
 
       const mockSpy = vi
@@ -788,9 +781,9 @@ describe('AiChatWidget & AI Client Tests', () => {
       expect(LIVE_FIRST_TOKEN_TIMEOUT_MS).toBe(30_000);
       expect(onError).not.toHaveBeenCalled();
       expect(onDone).toHaveBeenCalledTimes(1);
-      expect(mockSpy).toHaveBeenCalledTimes(1);
+      expect(mockSpy).not.toHaveBeenCalled();
       expect(events[0]).toEqual({ type: 'text', text: LIVE_FALLBACK_NOTICE });
-      expect(events[1]).toEqual({ type: 'text', text: 'Mock reply after timeout' });
+      expect(events[1]).toEqual({ type: 'done' });
     });
 
     it('does NOT fallback to mock if error happens after at least 1 event was streamed', async () => {
