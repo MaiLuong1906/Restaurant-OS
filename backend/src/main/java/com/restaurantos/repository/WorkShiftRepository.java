@@ -16,5 +16,11 @@ public interface WorkShiftRepository extends JpaRepository<WorkShiftEntity, UUID
 
     List<WorkShiftEntity> findByUserIdAndShiftDateBetween(UUID userId, LocalDate from, LocalDate to);
 
+    List<WorkShiftEntity> findByUserIdAndShiftDateBetweenOrderByShiftDateAscStartTimeAsc(UUID userId, LocalDate from, LocalDate to);
+
+    List<WorkShiftEntity> findByUserIdAndShiftDateOrderByStartTimeAsc(UUID userId, LocalDate shiftDate);
+
     Optional<WorkShiftEntity> findFirstByUserIdAndShiftDate(UUID userId, LocalDate shiftDate);
+
+    Optional<WorkShiftEntity> findFirstByUserIdAndShiftDateAndShiftType(UUID userId, LocalDate shiftDate, String shiftType);
 }

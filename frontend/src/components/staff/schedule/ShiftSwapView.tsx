@@ -141,11 +141,12 @@ export function ShiftSwapView({
             ) : (
               <div className="space-y-2">
                 {filteredPeers.map((peer) => {
-                  const isSelected = peer.staffId === selectedPeerId;
+                  const candidateId = peer.shiftId || peer.staffId;
+                  const isSelected = candidateId === selectedPeerId;
                   return (
                     <div
-                      key={peer.staffId}
-                      onClick={() => onSelectPeer(peer.staffId)}
+                      key={candidateId}
+                      onClick={() => onSelectPeer(candidateId)}
                       className={`p-3 rounded-lg border min-h-[56px] flex items-center justify-between cursor-pointer transition-all ${
                         isSelected
                           ? 'bg-red-50/60 border-[#8C1D2C]'
@@ -164,7 +165,7 @@ export function ShiftSwapView({
                         type="radio"
                         name="b8-peer"
                         checked={isSelected}
-                        onChange={() => onSelectPeer(peer.staffId)}
+                        onChange={() => onSelectPeer(candidateId)}
                         className="w-4 h-4 accent-[#8C1D2C]"
                       />
                     </div>

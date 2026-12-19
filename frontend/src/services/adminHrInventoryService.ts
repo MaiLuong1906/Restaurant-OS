@@ -22,6 +22,7 @@ export interface StaffRosterRowDto {
   roleDisplayName: string;
   department: string;
   shiftsByDate: Record<string, WorkShiftCellDto>;
+  shiftsListByDate?: Record<string, WorkShiftCellDto[]>;
 }
 
 export interface AdminLeaveDto {
@@ -168,6 +169,18 @@ export const adminHrInventoryService = {
   }): Promise<WorkShiftCellDto | null> {
     return fetchApi<WorkShiftCellDto | null>('/admin/roster/shifts', {
       method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  setDayShifts(payload: {
+    userId: string;
+    shiftDate: string;
+    shiftTypes: string[];
+    roleInShift?: string;
+  }): Promise<WorkShiftCellDto[]> {
+    return fetchApi<WorkShiftCellDto[]>('/admin/roster/shifts/day', {
+      method: 'PUT',
       body: JSON.stringify(payload),
     });
   },

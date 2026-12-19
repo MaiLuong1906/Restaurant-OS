@@ -78,8 +78,9 @@ public class AdminRosterService {
             String dept = resolveDepartment(roleCode);
 
             Map<String, AdminRosterDtos.WorkShiftCellDto> byDate = new LinkedHashMap<>();
+            Map<String, List<AdminRosterDtos.WorkShiftCellDto>> listByDate = new LinkedHashMap<>();
             for (WorkShiftEntity ws : shiftsByUser.getOrDefault(u.getId(), List.of())) {
-                byDate.put(ws.getShiftDate().toString(), new AdminRosterDtos.WorkShiftCellDto(
+                AdminRosterDtos.WorkShiftCellDto cell = new AdminRosterDtos.WorkShiftCellDto(
                         ws.getId(),
                         ws.getShiftDate(),
                         ws.getShiftType(),
@@ -88,7 +89,10 @@ public class AdminRosterService {
                         ws.getRoleInShift(),
                         ws.getStatus(),
                         Boolean.TRUE.equals(ws.getIsPublished())
-                ));
+                );
+                String dateKey = ws.getShiftDate().toString();
+                byDate.putIfAbsent(dateKey, cell);
+                listByDate.computeIfAbsent(dateKey, k -> new ArrayList<>()).add(cell);
             }
             return new AdminRosterDtos.StaffRosterRowDto(
                     u.getId(),
@@ -97,7 +101,8 @@ public class AdminRosterService {
                     roleCode,
                     roleName,
                     dept,
-                    byDate
+                    byDate,
+                    listByDate
             );
         }).toList();
 
@@ -285,6 +290,170 @@ public class AdminRosterService {
         );
     }
 
+    /**
+     * Gán đồng bộ danh sách nhiều ca rời trong cùng 1 ngày cho 1 nhân sự (Hướng 2 — Multi-Shift).
+     * - Kiểm tra chống chồng lấn khung giờ (startA < endB && endA > startB).
+     * - Giới hạn tổng giờ làm việc trong ngày <= 14 giờ.
+     */
+    @Transactional
+    public List<AdminRosterDtos.WorkShiftCellDto> setDayShifts(
+            AdminRosterDtos.SetDayShiftsRequest request,
+            UUID actorId
+    ) {
+        UserEntity staff = userRepository.findById(request.userId())
+                .filter(u -> u.getDeletedAt() == null)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nhân sự."));
+
+        if (request.shiftDate() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ngày làm việc không được để trống.");
+        }
+        LocalDate today = LocalDate.now(RESTAURANT_ZONE);
+        if (request.shiftDate().isBefore(today)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Không thể chỉnh sửa ca làm việc trong quá khứ (" + request.shiftDate() + ").");
+        }
+
+        List<String> normalizedTypes = (request.shiftTypes() == null ? List.<String>of() : request.shiftTypes())
+                .stream()
+                .filter(Objects::nonNull)
+                .map(s -> s.trim().toUpperCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty() && !"OFF".equals(s))
+                .distinct()
+                .toList();
+
+        for (String t : normalizedTypes) {
+            if (!VALID_SHIFT_TYPES.contains(t) || "OFF".equals(t)) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Loại ca không hợp lệ: " + t + " (chỉ chấp nhận MORNING, AFTERNOON, NIGHT, SPLIT).");
+            }
+        }
+
+        // Validate chống chồng lấn khung giờ & giới hạn tổng giờ làm <= 14h/ngày
+        long totalHours = 0L;
+        for (int i = 0; i < normalizedTypes.size(); i++) {
+            String typeA = normalizedTypes.get(i);
+            LocalTime startA = defaultStartTime(typeA);
+            LocalTime endA = defaultEndTime(typeA);
+            totalHours += Math.max(0L, Duration.between(startA, endA).toHours());
+            for (int j = i + 1; j < normalizedTypes.size(); j++) {
+                String typeB = normalizedTypes.get(j);
+                LocalTime startB = defaultStartTime(typeB);
+                LocalTime endB = defaultEndTime(typeB);
+                if (startA.isBefore(endB) && endA.isAfter(startB)) {
+                    throw new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST,
+                            "Khung giờ ca " + shiftLabelVi(typeA) + " và ca " + shiftLabelVi(typeB)
+                                    + " bị chồng lấn, không thể xếp cùng ngày.");
+                }
+            }
+        }
+        if (totalHours > 14L) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Tổng giờ làm việc trong ngày (" + totalHours + "h) vượt quá giới hạn 14 giờ/ngày.");
+        }
+
+        List<WorkShiftEntity> existingList = workShiftRepository
+                .findByUserIdAndShiftDateOrderByStartTimeAsc(request.userId(), request.shiftDate());
+        Map<String, WorkShiftEntity> existingByType = existingList.stream()
+                .collect(Collectors.toMap(
+                        ws -> ws.getShiftType().toUpperCase(Locale.ROOT),
+                        ws -> ws,
+                        (a, b) -> a));
+
+        Set<String> desiredSet = new java.util.LinkedHashSet<>(normalizedTypes);
+        Instant now = Instant.now();
+        boolean hadPublishedChange = false;
+
+        List<WorkShiftEntity> toDelete = existingList.stream()
+                .filter(ws -> !desiredSet.contains(ws.getShiftType().toUpperCase(Locale.ROOT)))
+                .toList();
+        if (!toDelete.isEmpty()) {
+            hadPublishedChange = toDelete.stream().anyMatch(ws -> Boolean.TRUE.equals(ws.getIsPublished()));
+            workShiftRepository.deleteAll(toDelete);
+            workShiftRepository.flush();
+        }
+
+        String roleInShift = (request.roleInShift() != null && !request.roleInShift().isBlank())
+                ? request.roleInShift().trim().toUpperCase(Locale.ROOT)
+                : (staff.getRole() != null ? staff.getRole().getCode() : "STAFF");
+
+        List<WorkShiftEntity> toSave = new ArrayList<>();
+        for (String type : desiredSet) {
+            WorkShiftEntity existing = existingByType.get(type);
+            if (existing != null) {
+                if ("ON_LEAVE".equalsIgnoreCase(existing.getStatus())) {
+                    existing.setStatus("SCHEDULED");
+                    existing.setUpdatedAt(now);
+                    toSave.add(existing);
+                }
+            } else {
+                toSave.add(WorkShiftEntity.builder()
+                        .id(UUID.randomUUID())
+                        .userId(staff.getId())
+                        .shiftDate(request.shiftDate())
+                        .shiftType(type)
+                        .startTime(defaultStartTime(type))
+                        .endTime(defaultEndTime(type))
+                        .roleInShift(roleInShift)
+                        .status("SCHEDULED")
+                        .isPublished(false)
+                        .createdAt(now)
+                        .updatedAt(now)
+                        .build());
+            }
+        }
+        if (!toSave.isEmpty()) {
+            workShiftRepository.saveAll(toSave);
+        }
+
+        if (hadPublishedChange) {
+            auditLogRepository.save(AdminAuditLogEntity.builder()
+                    .id(UUID.randomUUID())
+                    .actionType("ROSTER_SHIFT_CHANGED")
+                    .targetType("WORK_SHIFT")
+                    .targetId(staff.getId())
+                    .actorId(actorId)
+                    .reason("Điều chỉnh danh sách ca ngày " + request.shiftDate() + " của " + staff.getFullName()
+                            + " -> " + (desiredSet.isEmpty() ? "OFF" : String.join("+", desiredSet)))
+                    .createdAt(now)
+                    .build());
+        }
+
+        return workShiftRepository.findByUserIdAndShiftDateOrderByStartTimeAsc(request.userId(), request.shiftDate())
+                .stream()
+                .map(ws -> new AdminRosterDtos.WorkShiftCellDto(
+                        ws.getId(),
+                        ws.getShiftDate(),
+                        ws.getShiftType(),
+                        ws.getStartTime(),
+                        ws.getEndTime(),
+                        ws.getRoleInShift(),
+                        ws.getStatus(),
+                        Boolean.TRUE.equals(ws.getIsPublished())
+                ))
+                .toList();
+    }
+
+    private static String shiftLabelVi(String code) {
+        return switch (code) {
+            case "MORNING" -> "Sáng (08:00–14:00)";
+            case "AFTERNOON" -> "Chiều (14:00–22:00)";
+            case "NIGHT" -> "Tối (17:00–23:00)";
+            case "SPLIT" -> "Gãy (10:00–21:00)";
+            default -> code;
+        };
+    }
+
+    private static boolean shiftsOverlap(WorkShiftEntity a, WorkShiftEntity b) {
+        if (a.getStartTime() == null || a.getEndTime() == null || b.getStartTime() == null || b.getEndTime() == null) {
+            return true;
+        }
+        return a.getStartTime().isBefore(b.getEndTime()) && a.getEndTime().isAfter(b.getStartTime());
+    }
+
     @Transactional
     public AdminRosterDtos.PublishRosterResult publishWeeklyRoster(LocalDate weekStartParam, UUID publisherId) {
         LocalDate today = LocalDate.now(RESTAURANT_ZONE);
@@ -407,21 +576,29 @@ public class AdminRosterService {
             tgtShift.setStatus("SWAPPED");
             tgtShift.setUpdatedAt(now);
         } else {
-            // Đổi ca KHÁC ngày: kiểm tra không ai đã có ca khác vào ngày đổi sang trước khi hoán đổi userId
-            workShiftRepository.findFirstByUserIdAndShiftDate(swap.getRequesterId(), tgtShift.getShiftDate())
-                    .filter(other -> !Objects.equals(other.getId(), reqShift.getId()))
-                    .ifPresent(other -> {
-                        throw new ResponseStatusException(
-                                HttpStatus.CONFLICT,
-                                "Nhân sự yêu cầu đã có ca làm việc khác vào ngày " + tgtShift.getShiftDate() + ".");
-                    });
-            workShiftRepository.findFirstByUserIdAndShiftDate(swap.getTargetUserId(), reqShift.getShiftDate())
-                    .filter(other -> !Objects.equals(other.getId(), tgtShift.getId()))
-                    .ifPresent(other -> {
-                        throw new ResponseStatusException(
-                                HttpStatus.CONFLICT,
-                                "Đồng nghiệp nhận đổi đã có ca làm việc khác vào ngày " + reqShift.getShiftDate() + ".");
-                    });
+            // Đổi ca KHÁC ngày: cho phép nhiều ca rời/ngày nhưng kiểm tra không trùng loại ca hoặc chồng lấn giờ
+            for (WorkShiftEntity other : workShiftRepository.findByUserIdAndShiftDateOrderByStartTimeAsc(
+                    swap.getRequesterId(), tgtShift.getShiftDate())) {
+                if (Objects.equals(other.getId(), reqShift.getId()) || "ON_LEAVE".equalsIgnoreCase(other.getStatus())) {
+                    continue;
+                }
+                if (other.getShiftType().equalsIgnoreCase(tgtShift.getShiftType()) || shiftsOverlap(other, tgtShift)) {
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "Nhân sự yêu cầu đã có ca bị trùng giờ vào ngày " + tgtShift.getShiftDate() + ".");
+                }
+            }
+            for (WorkShiftEntity other : workShiftRepository.findByUserIdAndShiftDateOrderByStartTimeAsc(
+                    swap.getTargetUserId(), reqShift.getShiftDate())) {
+                if (Objects.equals(other.getId(), tgtShift.getId()) || "ON_LEAVE".equalsIgnoreCase(other.getStatus())) {
+                    continue;
+                }
+                if (other.getShiftType().equalsIgnoreCase(reqShift.getShiftType()) || shiftsOverlap(other, reqShift)) {
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "Đồng nghiệp nhận đổi đã có ca bị trùng giờ vào ngày " + reqShift.getShiftDate() + ".");
+                }
+            }
 
             UUID originalReqUser = reqShift.getUserId();
             reqShift.setUserId(tgtShift.getUserId());

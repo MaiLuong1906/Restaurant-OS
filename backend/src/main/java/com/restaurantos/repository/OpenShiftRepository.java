@@ -15,6 +15,7 @@ import java.util.UUID;
 @Repository
 public interface OpenShiftRepository extends JpaRepository<OpenShiftEntity, UUID> {
     List<OpenShiftEntity> findByDateKey(LocalDate dateKey);
+    List<OpenShiftEntity> findByDateKeyBetween(LocalDate from, LocalDate to);
 
     // Khóa dòng dữ liệu ca làm việc trong suốt giao dịch đăng ký/hủy (chống Race Condition/Overselling)
     @Lock(LockModeType.PESSIMISTIC_WRITE)
