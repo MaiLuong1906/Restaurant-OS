@@ -36,6 +36,99 @@ VOUCHER_HIDDEN_REPLY_EN = "We don't have a voucher program at the moment. Please
 
 HOTLINE_NUMBER = "0979880454"
 
+_ABBREV_MAP = {"j": "gi", "ko": "khong", "k": "khong", "kh": "khong", "dc": "duoc", "mk": "minh", "bn": "bao nhieu"}
+
+
+def normalize_vn_text(text: str) -> str:
+    """Bỏ dấu + mở rộng từ tắt phổ biến (j->gì, ko/k->không) để khớp ý định."""
+    s = unicodedata.normalize("NFD", (text or "").lower().replace("đ", "d"))
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    return " ".join(_ABBREV_MAP.get(tok, tok) for tok in s.split())
+
+
+def is_dish_suggestion_intent(message: str) -> bool:
+    """Khách hỏi gợi ý món (kể cả không dấu/viết tắt): 'quan co mon j ngon ko'."""
+    norm = normalize_vn_text(message)
+    return any(kw in norm for kw in [
+        "mon gi ngon", "mon ngon", "co mon gi", "goi y mon", "goi y", "an gi",
+        "mon nao ngon", "mon nao", "thuc don", "menu", "recommend", "suggestion",
+        "what dishes", "what should i eat", "what should i order", "best dishes",
+        "signature dish", "popular dishes",
+    ])
+
+
+_UUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+
+
+def strip_booking_uuid_from_text(text: str) -> str:
+    """Gỡ UUID mã đặt bàn khỏi text khách (thẻ đặt bàn vẫn giữ nguyên mã)."""
+    if not text or not _UUID_RE.search(text):
+        return text
+    out = _UUID_RE.sub("", text)
+    out = re.sub(r"\(\s*mã đặt bàn:\s*\**\s*\)", "", out)
+    out = re.sub(r"mã\s*\**\s*,\s*", "", out)
+    out = re.sub(r"(?:Mã đặt bàn của bạn là|Your booking code is)\s*\**\s*\.?\s*", "", out)
+    out = re.sub(r"\*\*\s*\*\*", "", out)
+    out = re.sub(r"\(\s*\)", "", out)
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    out = re.sub(r"\s+([.,!?])", r"\1", out)
+    return out.strip()
+
+
+def append_policy_topics_text(final_text: str, topics, is_english: bool) -> str:
+    """Câu hai ý (thông tin quán + gợi ý món): bổ sung ý thông tin quán còn thiếu."""
+    if not final_text or not topics:
+        return final_text
+    low = final_text.lower()
+    parts = []
+    if "opening_hours" in topics and "10:00" not in final_text and "22:30" not in final_text:
+        parts.append("Opening hours: Pho Co Restaurant is open daily from **10:00 – 22:30**." if is_english
+                     else "Về giờ mở cửa: Nhà hàng Phố Cổ mở cửa từ **10:00 – 22:30** hàng ngày ạ.")
+    if "address" in topics and "12 hàng bè" not in low and "12 hang be" not in low:
+        parts.append("Address: Pho Co Restaurant is at **12 Hang Be, Hoan Kiem, Hanoi**." if is_english
+                     else "Về địa chỉ: Nhà hàng Phố Cổ ở **12 Hàng Bè, Hoàn Kiếm, Hà Nội** ạ.")
+    if "parking" in topics and "xe máy" not in low and "50m" not in low:
+        parts.append("Parking: Free motorbike parking in front with security; car parking is 50m away with security." if is_english
+                     else "Về chỗ để xe: Xe máy miễn phí ngay trước cửa có bảo vệ; bãi đỗ ô tô cách nhà hàng 50m có bảo vệ trông giữ.")
+    if "wifi" in topics and "phoco2026" not in low:
+        parts.append("Wi-Fi: Free high-speed Wi-Fi is available throughout the restaurant (password: `phoco2026`)." if is_english
+                     else "Về Wifi: Quán có Wifi miễn phí tốc độ cao (mật khẩu: `phoco2026`).")
+    if parts:
+        final_text = final_text.rstrip() + "\n\n" + "\n".join(parts)
+    return final_text
+
+
+def strip_party_size_question(text: str) -> str:
+    """Bỏ câu hỏi lại số người khi khách đã nói số người hoặc hỏi món cụ thể."""
+    if not text:
+        return text
+    patterns = ["đi mấy người", "mấy người để", "bao nhiêu người", "how many people", "how many guests", "how many are dining"]
+    sentences = re.split(r"(?<=[.!?])\s+", text.replace("\n", " "))
+    kept = [s for s in sentences if not any(p in s.lower() for p in patterns)]
+    return " ".join(kept).strip() or text
+
+
+def dish_mentioned_in_message(dish, message: str) -> bool:
+    """Khách nhắc tên món cụ thể (khớp không dấu, hoặc 2 từ đầu của tên món)."""
+    name_norm = normalize_vn_text(str(dish.get("name") or ""))
+    msg_norm = normalize_vn_text(message)
+    if not name_norm or not msg_norm:
+        return False
+    if name_norm in msg_norm:
+        return True
+    head = " ".join(name_norm.split()[:2])
+    return len(head.split()) == 2 and head in msg_norm
+
+
+def is_abandon_booking_request(message: str) -> bool:
+    """Khách dừng yêu cầu đặt bàn đang dở: 'không đặt nữa', 'thôi không đặt'..."""
+    norm = normalize_vn_text(message)
+    return any(kw in norm for kw in [
+        "khong dat nua", "thoi khong dat", "khong muon dat", "huy yeu cau",
+        "bo yeu cau", "dung dat ban", "khong can dat ban", "khong dat ban nua",
+        "cancel my request", "never mind",
+    ])
+
 
 def apply_final_text_guards(user_message: str, final_text: str) -> str:
     """Chốt chặn cuối cho câu trả lời khách: bỏ heading markdown,
@@ -45,6 +138,8 @@ def apply_final_text_guards(user_message: str, final_text: str) -> str:
     text = re.sub(r"(?m)^\s{0,3}#{1,6}\s+.*(?:\n|$)", "", final_text)
     text = re.sub(r"[^.!?\n]*(?:chưa phải đặt thật|chỉ là mẫu|bản demo)[^.!?\n]*[.!?]?", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    if not any(kw in (user_message or "").lower() for kw in ["mã đặt bàn", "ma dat ban", "booking code"]):
+        text = strip_booking_uuid_from_text(text)
     msg = (user_message or "").lower()
     asks_phone = any(
         kw in msg
@@ -1280,21 +1375,52 @@ class ChatEngine:
             and current_slots.get("time")
             and current_slots.get("party_size")
         )
-        if ("wifi" in msg or "mạng" in msg) and not has_full_new_booking_in_msg:
+        if ("wifi" in msg or "mạng" in msg) and not has_full_new_booking_in_msg and not is_dish_suggestion_intent(msg):
             return None
         if "quản lý" in msg or "quan ly" in msg or "gặp ai" in msg:
             return None
         if ("đặt tiệc" in msg or "dat tiec" in msg or "30 người" in msg or "50 người" in msg) and not has_full_new_booking_in_msg:
             return None
-        if "opening_hours" in extra_policy_topics and not has_full_new_booking_in_msg:
+        if "opening_hours" in extra_policy_topics and not has_full_new_booking_in_msg and not is_dish_suggestion_intent(msg):
             return None
-        if "parking" in extra_policy_topics and not has_full_new_booking_in_msg:
+        if "parking" in extra_policy_topics and not has_full_new_booking_in_msg and not is_dish_suggestion_intent(msg):
             return None
 
         # BD4: Số khách không hợp lệ (<= 0 người) -> từ chối rõ và hỏi lại, không gọi tool
         if current_slots.get("invalid_party_size") is not None:
             if session_id and update_state:
                 self._session_slots.setdefault(session_id, {})["invalid_party_size"] = current_slots["invalid_party_size"]
+            return None
+
+
+        # Khách dừng yêu cầu đặt bàn đang dở (chưa CONFIRMED): xác nhận đã dừng, không đòi mã/SĐT
+        has_active_confirmed_booking = bool(prior_slots.get("last_booking_code")) and not prior_slots.get("last_booking_cancelled", False)
+        has_in_progress_booking = any(
+            prior_slots.get(k) for k in (
+                "date", "time", "party_size", "table_id", "name",
+                "last_available_tables", "selected_table_name", "pending_extra_booking",
+                "missing_name_for_booking", "missing_phone_for_booking",
+            )
+        )
+        explicit_booking_code = self._extract_booking_code_from_message(message)
+        if (
+            not has_active_confirmed_booking
+            and not explicit_booking_code
+            and not self._is_cancel_and_rebook_intent(msg)
+            and (
+                is_abandon_booking_request(msg)
+                or (self._is_cancel_intent(msg) and has_in_progress_booking)
+            )
+        ):
+            if session_id and update_state:
+                slot_ref = self._session_slots.setdefault(session_id, {})
+                for _k in (
+                    "date", "time", "party_size", "table_id", "name", "area_preference", "note",
+                    "last_available_tables", "selected_table_name", "pending_extra_booking",
+                    "missing_name_for_booking", "missing_phone_for_booking", "confirm_extra_booking_prompt",
+                ):
+                    slot_ref.pop(_k, None)
+                slot_ref["abandoned_booking_request"] = True
             return None
 
         # Nhóm 4 & 10: Hủy bàn (nếu kết hợp "hủy ... và đặt lại lúc ..." có booking trong phiên -> chạy luồng sửa bên dưới)
@@ -2213,7 +2339,7 @@ class ChatEngine:
                         executed_tools.append({"tool": "cancel_booking", "args": cancel_args, "result": cancel_res})
                         if cancel_res.get("status") != "success":
                             final_text = (
-                                f"Dạ hiện chưa thể hủy đơn đặt bàn cũ **{reschedule_cancel_code}** để đổi giờ ạ. "
+                                "Dạ hiện chưa thể hủy đơn đặt bàn cũ để đổi giờ ạ. "
                                 "Bạn vui lòng kiểm tra lại mã đặt bàn hoặc liên hệ hotline **0979880454** để được hỗ trợ đổi giờ nhé!"
                             )
                             yield {"event": "text", "data": final_text}
@@ -2278,14 +2404,12 @@ class ChatEngine:
                         elif is_en_book_reply:
                             final_text = (
                                 f"Pho Co Restaurant has confirmed your reservation at table {booking.get('table_id')} "
-                                f"for {booking.get('party_size')} guests at {booking.get('time')} on {booking.get('date')}! "
-                                f"Your booking code is {booking.get('booking_code')}."
+                                f"for {booking.get('party_size')} guests at {booking.get('time')} on {booking.get('date')}!"
                             )
                         else:
                             final_text = (
                                 f"Nhà hàng Phố Cổ đã xác nhận giữ bàn {booking.get('table_id')} thành công "
-                                f"cho {booking.get('party_size')} người vào lúc {booking.get('time')} ngày {booking.get('date')}! "
-                                f"Mã đặt bàn của bạn là {booking.get('booking_code')}."
+                                f"cho {booking.get('party_size')} người vào lúc {booking.get('time')} ngày {booking.get('date')}!"
                             )
                         if "voucher_hidden" in booking_topics and not VOUCHER_ENABLED:
                             final_text += "\n\n" + (VOUCHER_HIDDEN_REPLY_EN if is_en_book_reply else VOUCHER_HIDDEN_REPLY_VI)
@@ -2742,6 +2866,7 @@ class ChatEngine:
                                 final_text += "\n\nPet policy: Sorry, our system currently does not have specific information about bringing pets. Please contact our hotline at **0979880454** for confirmation!"
                             else:
                                 final_text += "\n\nVề thú cưng: Dạ hiện tại hệ thống chưa có thông tin quy định về việc mang thú cưng vào quán ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận giúp nhé!"
+                        final_text = strip_booking_uuid_from_text(final_text)
                         yield {"event": "text", "data": final_text}
                         break
                     elif tool_name == "create_booking":
@@ -3362,6 +3487,28 @@ class ChatEngine:
                             final_text += "\n\n" + (
                                 VOUCHER_HIDDEN_REPLY_EN if self._is_english_message(msg_l) else VOUCHER_HIDDEN_REPLY_VI
                             )
+                        # Đã biết số người hoặc khách hỏi món cụ thể thì không hỏi lại số người
+                        party_match = re.search(r"(\d+)\s*(?:người|nguoi|khách|khach|people|guests|persons?)\b", msg_l)
+                        known_party = int(party_match.group(1)) if party_match else session_slots.get("party_size")
+                        specific_dishes = [d for d in dishes if dish_mentioned_in_message(d, user_message)]
+                        if known_party or specific_dishes:
+                            final_text = strip_party_size_question(final_text)
+                        if known_party and dishes and str(known_party) not in final_text:
+                            lead_party = (
+                                f"Here are some picks for {known_party} guests. "
+                                if is_en_final else f"Dạ mình gợi ý cho {known_party} người ạ. "
+                            )
+                            final_text = lead_party + final_text
+                        if specific_dishes:
+                            sd = specific_dishes[0]
+                            desc = str(sd.get("description") or "").strip()
+                            if desc and desc[:40].lower() not in final_text.lower():
+                                summary = desc if len(desc) <= 180 else desc[:177].rstrip() + "..."
+                                final_text = final_text.rstrip() + f"\n\n{sd.get('name')}: {summary}"
+                        # Câu hai ý: bổ sung thông tin quán (giờ/địa chỉ/để xe/wifi) còn thiếu
+                        final_text = append_policy_topics_text(
+                            final_text, tool_call.get("extra_policy_topics") or [], is_en_final
+                        )
                         yield {"event": "text", "data": final_text}
                         break
                     elif tool_name == "redeem_voucher":
@@ -3399,14 +3546,15 @@ class ChatEngine:
                             final_text = live_reply
                         elif tool_result.get("status") == "success":
                             if self._is_english_message(user_message.lower()):
-                                final_text = f"Your reservation **{args.get('booking_code')}** has been cancelled, and the table has been released back to the system."
+                                final_text = "Your reservation has been cancelled, and the table has been released back to the system."
                             else:
-                                final_text = f"Đã ghi nhận yêu cầu hủy đặt bàn {args.get('booking_code')}. Bàn đã được hoàn lại vào hệ thống ạ."
+                                final_text = "Dạ mình đã hủy đặt bàn của bạn rồi ạ. Bàn đã được hoàn lại vào hệ thống ạ."
                         else:
                             final_text = tool_result.get("message") or (
-                                f"Dạ hiện chưa thể hủy đặt bàn {args.get('booking_code')} ạ. "
+                                "Dạ hiện chưa thể hủy đặt bàn ạ. "
                                 "Bạn vui lòng kiểm tra lại mã đặt bàn và số điện thoại giúp mình nhé!"
                             )
+                        final_text = strip_booking_uuid_from_text(final_text)
                         yield {"event": "text", "data": final_text}
                         break
                 else:
@@ -3449,6 +3597,19 @@ class ChatEngine:
                             f"(đơn gần nhất của bạn là ngày **{sess_d}** nên mình chưa hủy đơn đó). "
                             f"Nếu bạn muốn hủy đơn ngày **{req_d}**, vui lòng cung cấp **mã đặt bàn** (và số điện thoại) để mình kiểm tra giúp bạn nhé?"
                         )
+                    elif session_slots.pop("abandoned_booking_request", False):
+                        if self._is_english_message(msg_lower):
+                            final_text = (
+                                "No problem — I have stopped your in-progress reservation request. "
+                                "Nothing was confirmed yet, so there is no booking to cancel. "
+                                "Just message me whenever you would like to book again!"
+                            )
+                        else:
+                            final_text = (
+                                "Dạ mình đã dừng yêu cầu đặt bàn đang dở rồi ạ. "
+                                "Chưa có đặt bàn nào được xác nhận nên bạn không cần mã đặt bàn đâu ạ. "
+                                "Khi nào muốn đặt lại, bạn cứ nhắn mình nhé!"
+                            )
                     elif self._is_cancel_intent(msg_lower):
                         final_text = (
                             "Dạ để mình hỗ trợ kiểm tra và hủy đặt bàn, bạn vui lòng cung cấp **mã đặt bàn** "
@@ -3608,7 +3769,7 @@ class ChatEngine:
                         if re.match(r'^\d{4}-\d{2}-\d{2}$', b_date):
                             y, m, d = b_date.split("-")
                             b_date = f"{d}/{m}/{y}"
-                        keep_note = f" Đơn đặt bàn ban đầu của bạn (mã **{b_code}**, ngày **{b_date}** lúc **{snap.get('time', '')}**) vẫn được giữ nguyên ạ!" if b_code else " Đơn đặt bàn ban đầu của bạn vẫn được giữ nguyên ạ!"
+                        keep_note = f" Đơn đặt bàn ban đầu của bạn (ngày **{b_date}** lúc **{snap.get('time', '')}**) vẫn được giữ nguyên ạ!" if b_code else " Đơn đặt bàn ban đầu của bạn vẫn được giữ nguyên ạ!"
                         final_text = f"Dạ mình đã hủy yêu cầu đặt thêm bàn rồi ạ.{keep_note}"
                     elif session_slots.pop("confirm_extra_booking_prompt", False):
                         pe = session_slots.get("pending_extra_booking") or {}
@@ -3631,8 +3792,7 @@ class ChatEngine:
                         final_text = (
                             f"Dạ hệ thống ghi nhận số điện thoại **{phone_masked}** đã có đơn đặt bàn đang hoạt động "
                             f"vào lúc **{existing.get('time', '')}** ngày **{b_date}** "
-                            f"(bàn **{existing.get('table_id', '')}**, **{existing.get('party_size', '')} người**, "
-                            f"mã đặt bàn: **{existing.get('booking_code', '')}**). "
+                            f"(bàn **{existing.get('table_id', '')}**, **{existing.get('party_size', '')} người**). "
                             "Bạn muốn sửa/đổi đơn cũ hay xác nhận **đặt thêm** một bàn nữa cho cùng khung giờ này ạ?"
                         )
                     elif session_slots.pop("duplicate_booking_detected", False):
@@ -3643,7 +3803,7 @@ class ChatEngine:
                             b_date = f"{d}/{m}/{y}"
                         final_text = (
                             f"Dạ bạn vừa đặt thành công **{snap.get('table_id', 'bàn')}** cho **{snap.get('party_size', '')} người** "
-                            f"vào lúc **{snap.get('time', '')}** ngày **{b_date}** (mã đặt bàn: **{snap.get('booking_code', '')}**). "
+                            f"vào lúc **{snap.get('time', '')}** ngày **{b_date}**. "
                             "Bạn có chắc muốn đặt thêm một bàn nữa cho cùng khung giờ này không ạ?"
                         )
                     elif self._is_any_table_phrase(msg_lower) and session_slots.get("selected_table_name"):

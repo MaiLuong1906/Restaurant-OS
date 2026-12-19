@@ -1,7 +1,28 @@
 import datetime
 import json
 import logging
+import re
+import unicodedata
 import uuid
+
+_ABBREV_MAP = {"j": "gi", "ko": "khong", "k": "khong", "kh": "khong", "dc": "duoc", "mk": "minh", "bn": "bao nhieu"}
+
+
+def normalize_vn_text(text: str) -> str:
+    """Bỏ dấu + mở rộng từ tắt (j->gì, ko/k->không) để khớp câu không dấu."""
+    s = unicodedata.normalize("NFD", (text or "").lower().replace("đ", "d"))
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    return " ".join(_ABBREV_MAP.get(tok, tok) for tok in s.split())
+
+
+BROWSE_ALL_KEYWORDS = [
+    "thuc don", "menu", "tat ca mon", "cac mon", "mon ngon", "mon gi", "gi ngon",
+    "co mon gi", "mon gi ngon", "ngon khong", "goi y", "an gi", "tuong tu",
+    "mon nao", "recommend", "recommendation", "suggest", "what dishes",
+    "popular dishes", "signature dish", "what should i eat", "what should i order",
+    "best dishes",
+]
+
 from typing import Dict, Any, List, Optional
 import httpx
 import psycopg
@@ -62,27 +83,33 @@ class RealBackendAdapter:
             available_dishes = [d for d in raw_dishes if d.get("isAvailable", False)]
 
             q = query.lower()
+            q_norm = normalize_vn_text(query)
             results = []
             for d in available_dishes:
                 name = d.get("name", "").lower()
                 desc = (d.get("description") or "").lower()
                 category = (d.get("category") or "").lower()
                 price = int(d.get("price", 0))
+                name_norm = normalize_vn_text(name)
+                desc_norm = normalize_vn_text(desc)
 
                 # Lọc budget nếu có
                 if budget_max and price > budget_max:
                     continue
 
-                # Kiểm tra match
-                match = (q in name) or (name and name in q) or (q in desc) or (q in category)
+                # Kiểm tra match (cả có dấu lẫn không dấu/viết tắt)
+                match = (
+                    (q in name) or (name and name in q) or (q in desc) or (q in category)
+                    or (name_norm and name_norm in q_norm)
+                )
                 if diet_preference and diet_preference.lower() == "chay" and "chay" in (name + " " + desc):
                     match = True
-                if "chay" in q and ("chay" in name or "chay" in desc):
+                if "chay" in q_norm and ("chay" in name_norm or "chay" in desc_norm):
                     match = True
-                
+
                 # Tìm kiếm từng từ khóa món ăn phổ biến
-                for kw in ["phở", "bún", "nem", "lẩu", "cà phê", "trà", "rượu"]:
-                    if kw in q and kw in name:
+                for kw in ["pho", "bun", "nem", "lau", "ca phe", "tra", "ruou"]:
+                    if re.search(r"\b" + re.escape(kw) + r"\b", q_norm) and kw in name_norm:
                         match = True
 
                 if match:
@@ -100,7 +127,7 @@ class RealBackendAdapter:
             # Hỏi món cụ thể mà không khớp: trả rỗng để trợ lý nói thật, không trả món đầu danh sách.
             if not results and available_dishes:
                 fallback = [d for d in available_dishes if (not budget_max or int(d.get("price", 0)) <= budget_max) and not (diet_preference and diet_preference.lower() != "chay" and diet_preference.lower() in ((d.get("name") or "") + " " + (d.get("description") or "")).lower())]
-                is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon", "món ngon", "mon ngon", "món gì", "mon gi", "gì ngon", "gi ngon", "có món gì", "co mon gi", "món gì ngon", "mon gi ngon", "ngon không", "ngon khong", "gợi ý", "goi y", "ăn gì", "an gi", "tương tự", "tuong tu", "món nào", "mon nao", "recommend", "recommendation", "suggest", "what dishes", "popular dishes", "signature dish", "what should i eat", "what should i order", "best dishes"])
+                is_browse_all = any(kw in q_norm for kw in BROWSE_ALL_KEYWORDS)
                 selected = fallback[:3] if (is_browse_all or (diet_preference and diet_preference.lower() != "chay")) else []
                 for d in selected:
                     results.append({

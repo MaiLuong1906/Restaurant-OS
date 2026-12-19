@@ -117,3 +117,75 @@ def test_shrimp_paste_allergy_also_excludes_shrimp_dishes():
     assert dish_contains_allergen({"name": "Bánh Tôm Hồ Tây", "description": "Tôm tươi chiên giòn"}, "mắm tôm")
     assert dish_contains_allergen({"name": "Nộm Bò Khô", "description": "lạc rang"}, "đậu phộng")
     assert not dish_contains_allergen({"name": "Bánh Cuốn", "description": "hành phi"}, "đậu phộng")
+
+
+from services.chat_engine import (
+    append_policy_topics_text,
+    dish_mentioned_in_message,
+    is_abandon_booking_request,
+    is_dish_suggestion_intent,
+    normalize_vn_text,
+    strip_booking_uuid_from_text,
+    strip_party_size_question,
+)
+
+FAKE_UUID = "123e4567-e89b-12d3-a456-426614174000"
+
+
+def test_normalize_vn_text_expands_abbreviations():
+    assert normalize_vn_text("quan co mon j ngon ko") == "quan co mon gi ngon khong"
+    assert normalize_vn_text("Quán có món gì ngon không") == "quan co mon gi ngon khong"
+
+
+def test_dish_suggestion_intent_no_diacritics_and_two_intents():
+    assert is_dish_suggestion_intent("quan co mon j ngon ko")
+    assert is_dish_suggestion_intent("Quán mở cửa đến mấy giờ và có món gì ngon?")
+    assert not is_dish_suggestion_intent("Quán mở cửa đến mấy giờ?")
+
+
+def test_no_diacritic_abbrev_question_returns_three_dishes():
+    result = MockBackendAdapter().search_menu("quan co mon j ngon ko")
+    assert len(result["dishes"]) == 3
+
+
+def test_append_policy_topics_adds_opening_hours_once():
+    reply = append_policy_topics_text(
+        "Bạn thử Bánh Cuốn nhé.", ["opening_hours"], False
+    )
+    assert "10:00" in reply and "22:30" in reply
+    again = append_policy_topics_text(reply, ["opening_hours"], False)
+    assert again.count("10:00") == 1
+
+
+def test_strip_booking_uuid_from_confirm_and_cancel_text():
+    confirm = strip_booking_uuid_from_text(
+        f"Đã xác nhận giữ bàn lúc 19:00 ngày 21/12/2026! Mã đặt bàn của bạn là {FAKE_UUID}."
+    )
+    assert FAKE_UUID not in confirm and "19:00" in confirm
+    cancel = strip_booking_uuid_from_text(f"Đã hủy đặt bàn {FAKE_UUID}. Bàn đã được hoàn lại.")
+    assert FAKE_UUID not in cancel and "Đã hủy" in cancel
+    guard = apply_final_text_guards(
+        "Hủy đặt bàn giúp mình", f"Đã hủy đặt bàn **{FAKE_UUID}** rồi ạ."
+    )
+    assert FAKE_UUID not in guard
+
+
+def test_strip_party_size_question():
+    reply = strip_party_size_question(
+        "Bạn thử Bánh Cuốn, Bánh Tôm nhé. Bạn đi mấy người để mình gợi ý sát hơn?"
+    )
+    assert "mấy người" not in reply and "Bánh Cuốn" in reply
+
+
+def test_dish_mentioned_in_message_specific_dish():
+    dish = {"name": "Bún Chả Hà Nội", "description": "Chả nướng than hoa"}
+    assert dish_mentioned_in_message(dish, "Bún chả còn không?")
+    assert dish_mentioned_in_message(dish, "bun cha ha noi the nao")
+    assert not dish_mentioned_in_message(dish, "Quán có món gì ngon?")
+
+
+def test_abandon_booking_request_intent():
+    assert is_abandon_booking_request("Thôi không đặt nữa")
+    assert is_abandon_booking_request("không đặt nữa đâu")
+    assert is_abandon_booking_request("hủy yêu cầu giúp mình")
+    assert not is_abandon_booking_request("Đặt bàn tối nay cho 4 người")

@@ -11,7 +11,7 @@ import json
 import uuid
 
 from config import get_settings
-from services.chat_engine import ChatEngine
+from services.chat_engine import ChatEngine, apply_final_text_guards
 from services.logger import ChatLogger
 
 logger = logging.getLogger(__name__)
@@ -132,6 +132,10 @@ async def chat_stream(req: ChatRequest):
                 "event": "error",
                 "data": RATE_LIMIT_ERROR_MESSAGE,
             }
+            yield {
+                "event": "done",
+                "data": json.dumps({"status": "completed", "session_id": session_key}),
+            }
         return EventSourceResponse(rate_limited_generator())
 
     async def event_generator():
@@ -139,9 +143,27 @@ async def chat_stream(req: ChatRequest):
         deadline = time.monotonic() + endpoint_timeout
         stream_iter = chat_engine.process_chat_stream(session_key, req.message)
         sentinel = object()
+        done_sent = False
+        pending_cards = []
 
         def _next_item():
             return next(stream_iter, sentinel)
+
+        def _prepare(item):
+            # Chốt chặn cuối cho text; thẻ món bỏ ảnh base64 lớn để stream nhẹ,
+            # widget tự dùng ảnh fallback khi imageUrl rỗng.
+            if item["event"] == "text":
+                return {"event": "text", "data": apply_final_text_guards(req.message, item["data"])}
+            if item["event"] == "dish_card":
+                try:
+                    dish = json.loads(item["data"])
+                    img = dish.get("imageUrl") or ""
+                    if isinstance(img, str) and img.startswith("data:") and len(img) > 20000:
+                        dish["imageUrl"] = None
+                        return {"event": "dish_card", "data": json.dumps(dish, ensure_ascii=False)}
+                except Exception:
+                    pass
+            return {"event": item["event"], "data": item["data"]}
 
         try:
             while True:
@@ -151,10 +173,20 @@ async def chat_stream(req: ChatRequest):
                 item = await asyncio.wait_for(asyncio.to_thread(_next_item), timeout=remaining)
                 if item is sentinel:
                     break
-                yield {
-                    "event": item["event"],
-                    "data": item["data"],
-                }
+                if item["event"] in ("dish_card", "booking_card", "voucher_card", "location_card"):
+                    # Phát text trước thẻ: khách thấy câu trả lời kể cả khi thẻ bị đứt giữa chừng
+                    pending_cards.append(_prepare(item))
+                    continue
+                if item["event"] == "done":
+                    for card in pending_cards:
+                        yield card
+                    pending_cards = []
+                    done_sent = True
+                yield _prepare(item)
+                if item["event"] in ("text", "error"):
+                    for card in pending_cards:
+                        yield card
+                    pending_cards = []
         except asyncio.TimeoutError:
             logger.warning("Chat endpoint timed out after %.1fs", endpoint_timeout)
             yield {
@@ -166,6 +198,15 @@ async def chat_stream(req: ChatRequest):
             yield {
                 "event": "error",
                 "data": GENERIC_ERROR_MESSAGE,
+            }
+        # Luôn kết thúc bằng done (kể cả timeout/lỗi) để client không treo trạng thái chờ.
+        # Không dùng finally+yield: khi client ngắt kết nối, yield trong finally gây RuntimeError.
+        if not done_sent:
+            for card in pending_cards:
+                yield card
+            yield {
+                "event": "done",
+                "data": json.dumps({"status": "completed", "session_id": session_key}),
             }
 
     return EventSourceResponse(event_generator())

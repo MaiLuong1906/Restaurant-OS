@@ -1,7 +1,28 @@
 from typing import Protocol, Dict, Any, List, Optional
 import json
 import os
+import re
+import unicodedata
 import uuid
+
+_ABBREV_MAP = {"j": "gi", "ko": "khong", "k": "khong", "kh": "khong", "dc": "duoc", "mk": "minh", "bn": "bao nhieu"}
+
+
+def normalize_vn_text(text: str) -> str:
+    """Bỏ dấu + mở rộng từ tắt (j->gì, ko/k->không) để khớp câu không dấu."""
+    s = unicodedata.normalize("NFD", (text or "").lower().replace("đ", "d"))
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    return " ".join(_ABBREV_MAP.get(tok, tok) for tok in s.split())
+
+
+BROWSE_ALL_KEYWORDS = [
+    "thuc don", "menu", "tat ca mon", "cac mon", "mon ngon", "mon gi", "gi ngon",
+    "co mon gi", "mon gi ngon", "ngon khong", "goi y", "an gi", "tuong tu",
+    "mon nao", "recommend", "recommendation", "suggest", "what dishes",
+    "popular dishes", "signature dish", "what should i eat", "what should i order",
+    "best dishes",
+]
+
 
 class BackendPort(Protocol):
     def check_table_availability(self, date: str, time: str, party_size: int, area_preference: Optional[str] = None) -> Dict[str, Any]:
@@ -142,15 +163,21 @@ class MockBackendAdapter:
     def search_menu(self, query: str, diet_preference: Optional[str] = None, budget_max: Optional[int] = None) -> Dict[str, Any]:
         dishes = self._get_dishes_data()
         q = query.lower()
+        q_norm = normalize_vn_text(query)
         results = []
         for d in dishes:
-            match = (q in d["name"].lower()) or (d["name"].lower() in q) or (diet_preference and diet_preference.lower() in d["name"].lower())
-            if "chay" in q and "chay" in d["name"].lower():
+            name_norm = normalize_vn_text(d["name"])
+            match = (
+                (q in d["name"].lower()) or (d["name"].lower() in q)
+                or (name_norm and name_norm in q_norm)
+                or (diet_preference and diet_preference.lower() in d["name"].lower())
+            )
+            if "chay" in q_norm and "chay" in name_norm:
                 match = True
             if match:
                 results.append(d)
         if not results:
-            is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon", "món ngon", "mon ngon", "món gì", "mon gi", "gì ngon", "gi ngon", "có món gì", "co mon gi", "món gì ngon", "mon gi ngon", "ngon không", "ngon khong", "gợi ý", "goi y", "ăn gì", "an gi", "tương tự", "tuong tu", "món nào", "mon nao", "recommend", "recommendation", "suggest", "what dishes", "popular dishes", "signature dish", "what should i eat", "what should i order", "best dishes"])
+            is_browse_all = any(kw in q_norm for kw in BROWSE_ALL_KEYWORDS)
             results = dishes[:3] if is_browse_all else []
         return {"is_mock": False, "status": "success", "dishes": results[:3]}
 
