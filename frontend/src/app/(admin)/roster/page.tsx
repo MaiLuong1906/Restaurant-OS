@@ -8,8 +8,8 @@ import {
   CheckCircle2,
   XCircle,
   Send,
-  RefreshCw,
   CalendarDays,
+  X,
 } from 'lucide-react';
 import { formatVND } from '@/lib/utils';
 import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
@@ -20,12 +20,33 @@ import {
 } from '@/services/adminHrInventoryService';
 
 const SHIFT_OPTIONS = [
-  { code: 'OFF', label: 'OFF', style: 'bg-stone-100 text-stone-500 border-stone-200' },
+  { code: 'OFF', label: 'Nghỉ', style: 'bg-stone-100 text-stone-500 border-stone-200' },
   { code: 'MORNING', label: 'Sáng (08–14)', style: 'bg-sky-50 text-sky-800 border-sky-200' },
   { code: 'AFTERNOON', label: 'Chiều (14–22)', style: 'bg-amber-50 text-amber-800 border-amber-200' },
   { code: 'NIGHT', label: 'Tối (17–23)', style: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
   { code: 'SPLIT', label: 'Gãy (10–21)', style: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
 ];
+
+const DEPT_LABELS: Record<string, string> = {
+  ALL: 'Tất cả',
+  BOH: 'Bếp',
+  FOH: 'Phục vụ',
+  Cashier: 'Thu ngân',
+  Management: 'Quản lý',
+};
+
+const ROLE_LABELS_VI: Record<string, string> = {
+  OWNER: 'Chủ quán',
+  MANAGER: 'Quản lý',
+  CASHIER: 'Thu ngân',
+  WAITER: 'Phục vụ',
+  CHEF: 'Đầu bếp',
+  STAFF: 'Nhân viên',
+};
+
+function formatShiftTypeVi(code: string): string {
+  return SHIFT_OPTIONS.find((o) => o.code === code)?.label ?? code;
+}
 
 const DAY_LABELS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 
@@ -47,24 +68,19 @@ export default function AdminRosterPage() {
   const [weekStart, setWeekStart] = React.useState<string>(() => getMondayIso());
   const [roster, setRoster] = React.useState<WeeklyRosterDto | null>(null);
   const [deptFilter, setDeptFilter] = React.useState<string>('ALL');
-  const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [aiPreview, setAiPreview] = React.useState<AiRosterSuggestionDto | null>(null);
   const { toastMsg, showToast } = useAdminToast(3500);
 
   const loadRoster = React.useCallback(async () => {
-    setLoading(true);
     setErrorMsg(null);
     try {
       const data = await adminHrInventoryService.getWeeklyRoster(weekStart);
       setRoster(data);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể tải lịch phân ca.');
-    } finally {
-      setLoading(false);
-    }
-  }, [weekStart]);
+    }  }, [weekStart]);
 
   React.useEffect(() => {
     void loadRoster();
@@ -181,40 +197,35 @@ export default function AdminRosterPage() {
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Lịch Phân Ca Tuần & Phê Duyệt Nhân Sự</h1>
-          <p className="text-sm text-ops-muted mt-0.5">
-            Xếp lịch tuần trực tiếp trên DB, duyệt đơn nghỉ phép / đổi ca (UC_MGR_09) & gợi ý phân ca tuần heuristic (UC_OWN_09)
-          </p>
-        </div>
+        <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Lịch Phân Ca Tuần &amp; Phê Duyệt Nhân Sự</h1>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             disabled={busy}
             onClick={() => void handleAiOptimizePreview()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Zap className="h-3.5 w-3.5" />
-            Gợi Ý Tối Ưu Lịch Tuần
+            Gợi Ý Lịch Tuần
           </button>
           <button
             type="button"
             disabled={busy}
             onClick={() => void handlePublish()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Send className="h-3.5 w-3.5" />
-            {roster?.allPublished ? 'Đã Ban Hành' : 'Ban Hành Lịch Tuần'}
+            {roster?.allPublished ? 'Đã Ban Hành' : 'Ban Hành Lịch'}
           </button>
         </div>
       </div>
 
       {/* KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard title="Tổng Nhân Sự Hoạt Động" value={String(roster?.staffRows.length ?? 0)} />
+        <KpiCard title="Nhân Sự Hoạt Động" value={String(roster?.staffRows.length ?? 0)} />
         <KpiCard
-          title="Tổng Ca Đã Xếp Trong Tuần"
+          title="Ca Đã Xếp Trong Tuần"
           value={String(roster?.totalAssignedShifts ?? 0)}
           badge={{
             text: roster?.allPublished ? 'Đã ban hành' : 'Bản nháp',
@@ -224,12 +235,18 @@ export default function AdminRosterPage() {
         <KpiCard
           title="Đơn Xin Nghỉ Chờ Duyệt"
           value={String(roster?.pendingLeavesCount ?? 0)}
-          badge={{ text: 'UC_MGR_09', variant: (roster?.pendingLeavesCount ?? 0) > 0 ? 'danger' : 'success' }}
+          badge={{
+            text: (roster?.pendingLeavesCount ?? 0) > 0 ? 'Chờ duyệt' : 'Đã xử lý',
+            variant: (roster?.pendingLeavesCount ?? 0) > 0 ? 'danger' : 'success',
+          }}
         />
         <KpiCard
           title="Yêu Cầu Đổi Ca Chờ Duyệt"
           value={String(roster?.pendingSwapsCount ?? 0)}
-          badge={{ text: 'Shift Swap', variant: (roster?.pendingSwapsCount ?? 0) > 0 ? 'warning' : 'success' }}
+          badge={{
+            text: (roster?.pendingSwapsCount ?? 0) > 0 ? 'Chờ duyệt' : 'Đã xử lý',
+            variant: (roster?.pendingSwapsCount ?? 0) > 0 ? 'warning' : 'success',
+          }}
         />
       </div>
 
@@ -259,44 +276,33 @@ export default function AdminRosterPage() {
             >
               <ChevronRight className="h-4 w-4" />
             </button>
-            <button
-              type="button"
-              onClick={() => void loadRoster()}
-              className="p-1.5 border border-ops-border rounded-lg hover:bg-ops-bg cursor-pointer"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            </button>
           </div>
 
-          <div className="flex items-center gap-1.5 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
             {['ALL', 'BOH', 'FOH', 'Cashier', 'Management'].map((d) => (
               <button
                 key={d}
                 type="button"
                 onClick={() => setDeptFilter(d)}
-                className={`px-2.5 py-1 rounded-lg font-semibold border cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg font-semibold border whitespace-nowrap cursor-pointer ${
                   deptFilter === d
                     ? 'bg-ops-ink text-white border-ops-ink'
                     : 'bg-white text-ops-muted border-ops-border hover:bg-ops-bg'
                 }`}
               >
-                {d === 'ALL' ? 'Tất cả' : d}
+                {DEPT_LABELS[d] ?? d}
               </button>
             ))}
           </div>
         </div>
 
-        <p className="text-[11px] text-ops-muted">
-          Nhấn trực tiếp vào từng ô ngày để xoay vòng ca làm việc (OFF → Sáng → Chiều → Tối → Gãy).
-        </p>
-
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs min-w-[820px]">
+          <table className="w-full table-fixed text-left border-collapse text-xs min-w-[920px]">
             <thead>
               <tr className="border-b border-ops-border text-ops-muted font-mono text-[11px]">
-                <th className="py-2.5 px-3 w-52">Nhân sự</th>
+                <th className="py-2.5 px-3 w-48">Nhân sự</th>
                 {weekDates.map((d, i) => (
-                  <th key={d} className="py-2.5 px-2 text-center">
+                  <th key={d} className="py-2.5 px-1.5 text-center w-[108px]">
                     <div className="font-bold text-ops-ink">{DAY_LABELS[i]}</div>
                     <div className="text-[10px]">{d.slice(5)}</div>
                   </th>
@@ -307,9 +313,9 @@ export default function AdminRosterPage() {
               {filteredStaff.map((row) => (
                 <tr key={row.userId} className="hover:bg-ops-bg/40">
                   <td className="py-2.5 px-3">
-                    <div className="font-bold text-ops-ink">{row.fullName}</div>
-                    <div className="text-[11px] text-ops-muted">
-                      {row.roleDisplayName} · {row.department}
+                    <div className="font-bold text-ops-ink truncate">{row.fullName}</div>
+                    <div className="text-[11px] text-ops-muted truncate">
+                      {row.roleDisplayName} · {DEPT_LABELS[row.department] ?? row.department}
                     </div>
                   </td>
                   {weekDates.map((dateStr) => {
@@ -317,11 +323,11 @@ export default function AdminRosterPage() {
                     const opt =
                       SHIFT_OPTIONS.find((o) => o.code === (cell?.shiftType ?? 'OFF')) ?? SHIFT_OPTIONS[0];
                     return (
-                      <td key={dateStr} className="py-2 px-1.5 text-center">
+                      <td key={dateStr} className="py-2 px-1 text-center">
                         <button
                           type="button"
                           onClick={() => void handleCycleShift(row.userId, dateStr, cell?.shiftType)}
-                          className={`w-full py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold transition-opacity hover:opacity-80 cursor-pointer ${opt.style}`}
+                          className={`w-full py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold whitespace-nowrap transition-opacity hover:opacity-80 cursor-pointer ${opt.style}`}
                         >
                           {opt.label}
                         </button>
@@ -443,35 +449,37 @@ export default function AdminRosterPage() {
       {aiPreview && (
         <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-center justify-center p-4">
           <div className="bg-white border border-ops-border rounded-xl shadow-2xl w-full max-w-2xl p-6 space-y-4 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-ops-border pb-3">
-              <div>
-                <h3 className="font-bold text-ops-ink">Xem Trước Gợi Ý Phân Ca Tuần ({aiPreview.weekStart})</h3>
-                <p className="text-xs text-ops-muted mt-0.5">{aiPreview.strategySummary}</p>
-              </div>
-              <button type="button" onClick={() => setAiPreview(null)} className="text-ops-muted cursor-pointer">
-                <XCircle className="h-5 w-5" />
+            <div className="flex items-center justify-between gap-3 border-b border-ops-border pb-3">
+              <h3 className="font-bold text-ops-ink">Xem Trước Gợi Ý Phân Ca Tuần ({aiPreview.weekStart})</h3>
+              <button
+                type="button"
+                onClick={() => setAiPreview(null)}
+                aria-label="Đóng"
+                className="p-1 rounded-lg text-ops-muted hover:bg-ops-bg hover:text-ops-ink shrink-0 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-lg text-xs text-indigo-900 flex items-center justify-between">
-              <span>Tổng số ca dự kiến bổ sung/điều chỉnh (không ghi đè ca đã ban hành):</span>
-              <strong className="font-mono">
+            <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-lg text-xs text-indigo-900 flex items-center justify-between gap-3">
+              <span>Số ca dự kiến bổ sung:</span>
+              <strong className="font-mono whitespace-nowrap">
                 {aiPreview.suggestions.length} ca · Tiết kiệm dự kiến {formatVND(aiPreview.estimatedLaborSavingsVnd)}
               </strong>
             </div>
             <div className="max-h-64 overflow-y-auto border border-ops-border rounded-lg divide-y divide-ops-border text-xs">
               {aiPreview.suggestions.length === 0 ? (
                 <div className="p-4 text-center text-ops-muted">
-                  Không có ca nháp nào cần bổ sung cho tuần này (các ca tương lai đã được ban hành hoặc đã nghỉ phép).
+                  Không có ca nháp nào cần bổ sung cho tuần này.
                 </div>
               ) : (
                 aiPreview.suggestions.map((sg, idx) => (
                   <div key={`${sg.userId}-${sg.shiftDate}-${idx}`} className="px-3 py-2 flex items-center justify-between gap-2">
                     <div>
                       <span className="font-semibold text-ops-ink">{sg.fullName}</span>
-                      <span className="text-ops-muted ml-1.5">({sg.roleCode})</span>
+                      <span className="text-ops-muted ml-1.5">({ROLE_LABELS_VI[sg.roleCode] ?? sg.roleCode})</span>
                     </div>
-                    <div className="font-mono text-ops-ink">
-                      {sg.shiftDate} · <strong className="text-indigo-700">{sg.shiftType}</strong>
+                    <div className="font-mono text-ops-ink whitespace-nowrap">
+                      {sg.shiftDate} · <strong className="text-indigo-700">{formatShiftTypeVi(sg.shiftType)}</strong>
                     </div>
                   </div>
                 ))

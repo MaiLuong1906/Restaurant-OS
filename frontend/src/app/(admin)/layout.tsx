@@ -24,7 +24,6 @@ import {
   Menu,
   X,
   KeyRound,
-  Bell,
   LogOut,
   User,
   ChevronDown,
@@ -50,7 +49,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     groupTitle: '1.0 Vận hành tại quán',
     items: [
-      { label: 'Tổng quan KPI', href: '/dashboard', icon: LayoutDashboard },
+      { label: 'Tổng quan vận hành', href: '/dashboard', icon: LayoutDashboard },
       { label: 'Sơ đồ bàn ăn', href: '/tables', icon: LayoutGrid },
       { label: 'Đặt bàn', href: '/reservations', icon: CalendarCheck },
       { label: 'Quản lý Hóa đơn', href: '/bills', icon: FileText },
@@ -58,12 +57,12 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    groupTitle: '2.0 Thực đơn & Kho BOM',
+    groupTitle: '2.0 Thực đơn & Kho hàng',
     items: [
-      { label: 'Master Menu & BOM', href: '/menu-bom', icon: UtensilsCrossed },
-      { label: 'Khuyến mãi & Happy Hour', href: '/promotions', icon: Tag },
-      { label: 'Tồn kho & Nhập PO', href: '/inventory', icon: Boxes },
-      { label: 'Đơn mua hàng (PO)', href: '/inventory/purchase-orders', icon: ClipboardList },
+      { label: 'Thực đơn & Định lượng', href: '/menu-bom', icon: UtensilsCrossed },
+      { label: 'Khuyến mãi & Giờ vàng', href: '/promotions', icon: Tag },
+      { label: 'Tồn kho & Nhập hàng', href: '/inventory', icon: Boxes },
+      { label: 'Đơn mua hàng', href: '/inventory/purchase-orders', icon: ClipboardList },
       { label: 'Kiểm kê & Trả hàng NCC', href: '/inventory/audits', icon: ClipboardCheck },
     ],
   },
@@ -71,17 +70,16 @@ const NAV_GROUPS: NavGroup[] = [
     groupTitle: '3.0 Nhân sự & Phân quyền',
     items: [
       { label: 'Lịch ca & Phê duyệt', href: '/roster', icon: Calendar },
-      { label: 'Bảng lương & Quỹ Tip', href: '/payroll', icon: DollarSign },
+      { label: 'Bảng lương & Quỹ thưởng', href: '/payroll', icon: DollarSign },
       { label: 'Tài khoản & Phân quyền', href: '/users', icon: ShieldCheck },
     ],
   },
   {
-    groupTitle: '4.0 Tài chính & AI Hub',
-    badge: 'Phố Cổ',
+    groupTitle: '4.0 Tài chính & Tự động hóa',
     items: [
-      { label: 'Báo cáo P&L', href: '/pnl', icon: BarChart3 },
-      { label: 'Ma trận BCG', href: '/bcg', icon: Grid3X3 },
-      { label: 'AI Hub & Cấu hình', href: '/ai-hub', icon: Cpu },
+      { label: 'Báo cáo Lãi lỗ', href: '/pnl', icon: BarChart3 },
+      { label: 'Phân tích Thực đơn', href: '/bcg', icon: Grid3X3 },
+      { label: 'Tự động hóa & Cấu hình', href: '/ai-hub', icon: Cpu },
     ],
   },
 ];
@@ -356,16 +354,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 Mã PIN Quản Lý
               </span>
               <span className="font-mono text-xs uppercase font-bold md:hidden">PIN</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => showToast('Hệ thống hoạt động ổn định · 0 cảnh báo khẩn.')}
-              className="relative w-9 h-9 flex items-center justify-center bg-white border border-stone-200 hover:bg-stone-100 transition-colors text-stone-700 hover:text-stone-900 rounded-lg shadow-2xs cursor-pointer"
-              title="Thông báo"
-            >
-              <Bell className="h-4.5 w-4.5" />
-              <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-ops-brand ring-2 ring-white" />
             </button>
 
             {/* User Profile Card & Interactive Dropdown Menu */}

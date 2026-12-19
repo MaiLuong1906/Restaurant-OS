@@ -6,10 +6,10 @@ import {
   CalendarCheck,
   Check,
   Copy,
-  RefreshCw,
   Search,
 } from 'lucide-react';
 import { fetchApi } from '@/lib/api-client';
+import { AdminPagination, useClientPagination } from '@/components/admin';
 
 interface ReservationItem {
   id: string;
@@ -165,11 +165,13 @@ export default function AdminReservationsPage() {
     return items;
   }, [items, dateFilter, quickRange, todayKey]);
 
+  const reservationsPagination = useClientPagination(filteredItems, 10);
+
   const grouped = useMemo(() => {
     const today: ReservationItem[] = [];
     const upcoming: ReservationItem[] = [];
     const past: ReservationItem[] = [];
-    for (const item of filteredItems) {
+    for (const item of reservationsPagination.pageItems) {
       const k = getVnDateKey(item.reservationTime);
       if (k === todayKey) today.push(item);
       else if (k > todayKey) upcoming.push(item);
@@ -180,7 +182,7 @@ export default function AdminReservationsPage() {
       { key: 'upcoming', title: 'Sắp tới', items: upcoming },
       { key: 'past', title: 'Đã qua', items: past },
     ].filter((g) => g.items.length > 0);
-  }, [filteredItems, todayKey]);
+  }, [reservationsPagination.pageItems, todayKey]);
 
   const { dupPhoneIds, dupNameIds } = useMemo(() => {
     const byPhone = new Map<string, string[]>();
@@ -354,19 +356,11 @@ export default function AdminReservationsPage() {
             <div>
               <h1 className="text-xl font-bold text-[#141210]">Danh sách đặt bàn</h1>
               <p className="text-xs text-[#6F6659]">
-                Tổng: {filteredItems.length} đơn · AI chat: {sourceCounts['AI chat']} · Web form:{' '}
+                Tổng: {filteredItems.length} đơn · Trợ lý ảo: {sourceCounts['AI chat']} · Trực tuyến:{' '}
                 {sourceCounts['Web form']} · Nhân viên nhập: {sourceCounts['Nhân viên nhập']}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => void fetchReservations()}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#E9E4DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#2B2118] hover:bg-[#E9E4DC]/40"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Làm mới
-          </button>
         </div>
       </header>
 
@@ -569,6 +563,16 @@ export default function AdminReservationsPage() {
             </section>
           ))
         )}
+
+        <AdminPagination
+          page={reservationsPagination.page}
+          totalPages={reservationsPagination.totalPages}
+          totalItems={reservationsPagination.totalItems}
+          pageSize={reservationsPagination.pageSize}
+          onPageChange={reservationsPagination.setPage}
+          onPageSizeChange={reservationsPagination.setPageSize}
+          itemLabel="đơn đặt bàn"
+        />
       </div>
 
       {assigningItem && (

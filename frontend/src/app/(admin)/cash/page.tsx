@@ -17,7 +17,7 @@ import { formatVND, generateIdempotencyKey } from '@/lib/utils';
 import { ApiError } from '@/lib/api-client';
 import { createStaffStompClient } from '@/lib/stomp';
 import { useAuthStore } from '@/stores/useAuthStore';
-import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
+import { AdminToast, useAdminToast, KpiCard, AdminPagination, useClientPagination } from '@/components/admin';
 import { DenominationSummaryBadges } from '@/components/pos/CashDenominationCalculator';
 import {
   ReceiptImageUploader,
@@ -300,6 +300,9 @@ export default function AdminCashPage() {
       ? parsedActualCash - (currentShift.expectedCashInDrawer ?? 0)
       : 0;
 
+  const payoutsPagination = useClientPagination(filteredPayouts, 10);
+  const historyPagination = useClientPagination(history, 10);
+
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       {/* Header */}
@@ -510,14 +513,14 @@ export default function AdminCashPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-ops-border">
-                    {filteredPayouts.length === 0 ? (
+                    {payoutsPagination.pageItems.length === 0 ? (
                       <tr>
                         <td colSpan={7} className="py-8 text-center text-ops-muted">
                           Chưa có phiếu chi khẩn cấp nào trong ca này.
                         </td>
                       </tr>
                     ) : (
-                      filteredPayouts.map((p) => (
+                      payoutsPagination.pageItems.map((p) => (
                         <tr key={p.id} className="hover:bg-ops-bg/60">
                           <td className="py-3 px-3 font-mono text-ops-muted">{formatTimeVn(p.createdAt)}</td>
                           <td className="py-3 px-3 font-medium text-ops-ink">{p.note}</td>
@@ -573,6 +576,15 @@ export default function AdminCashPage() {
                   </tbody>
                 </table>
               </div>
+              <AdminPagination
+                page={payoutsPagination.page}
+                totalPages={payoutsPagination.totalPages}
+                totalItems={payoutsPagination.totalItems}
+                pageSize={payoutsPagination.pageSize}
+                onPageChange={payoutsPagination.setPage}
+                onPageSizeChange={payoutsPagination.setPageSize}
+                itemLabel="phiếu chi"
+              />
             </div>
             {/* Bảng kê mệnh giá & Nhật ký mở két */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -632,14 +644,14 @@ export default function AdminCashPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-ops-border">
-              {history.length === 0 ? (
+              {historyPagination.pageItems.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-ops-muted">
                     Chưa có lịch sử ca thu ngân nào.
                   </td>
                 </tr>
               ) : (
-                history.map((s) => (
+                historyPagination.pageItems.map((s) => (
                   <tr key={s.id} className="hover:bg-ops-bg/60">
                     <td className="py-3 px-3 font-mono text-ops-muted">
                       {formatTimeVn(s.startTime)} → {formatTimeVn(s.endTime)}
@@ -712,6 +724,15 @@ export default function AdminCashPage() {
               )}
             </tbody>
           </table>
+          <AdminPagination
+            page={historyPagination.page}
+            totalPages={historyPagination.totalPages}
+            totalItems={historyPagination.totalItems}
+            pageSize={historyPagination.pageSize}
+            onPageChange={historyPagination.setPage}
+            onPageSizeChange={historyPagination.setPageSize}
+            itemLabel="ca thu ngân"
+          />
         </div>
       )}
 

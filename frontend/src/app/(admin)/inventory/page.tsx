@@ -17,7 +17,7 @@ import {
   InventoryItemStock,
   validateStockInInput,
 } from '@/services/inventory';
-import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
+import { AdminToast, useAdminToast, KpiCard, AdminPagination, useClientPagination } from '@/components/admin';
 
 export default function AdminInventoryPage() {
   const [stockItems, setStockItems] = React.useState<InventoryItemStock[]>([]);
@@ -186,6 +186,7 @@ export default function AdminInventoryPage() {
   ).length;
 
   const filteredItems = filterInventoryItems(stockItems, searchQuery);
+  const stockPagination = useClientPagination(filteredItems, 10);
 
   return (
     <div className="w-full">
@@ -275,6 +276,7 @@ export default function AdminInventoryPage() {
               <p className="text-sm font-semibold text-rose-700">{errorMessage}</p>
             </div>
           ) : (
+            <>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse min-w-[980px]">
                 <thead>
@@ -290,14 +292,14 @@ export default function AdminInventoryPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-200 font-mono text-sm">
-                  {filteredItems.length === 0 ? (
+                  {stockPagination.pageItems.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-10 text-center text-stone-500 font-sans text-sm">
                         Không tìm thấy nguyên vật liệu nào phù hợp.
                       </td>
                     </tr>
                   ) : (
-                    filteredItems.map((item) => (
+                    stockPagination.pageItems.map((item) => (
                     <tr key={item.id} className="hover:bg-stone-50/80 transition-colors">
                       <td className="py-4 px-4 font-sans">
                         <div>
@@ -350,6 +352,18 @@ export default function AdminInventoryPage() {
                 </tbody>
               </table>
             </div>
+            <div className="px-4 pb-4">
+              <AdminPagination
+                page={stockPagination.page}
+                totalPages={stockPagination.totalPages}
+                totalItems={stockPagination.totalItems}
+                pageSize={stockPagination.pageSize}
+                onPageChange={stockPagination.setPage}
+                onPageSizeChange={stockPagination.setPageSize}
+                itemLabel="nguyên liệu"
+              />
+            </div>
+            </>
           )}
         </div>
       </div>

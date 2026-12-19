@@ -5,12 +5,11 @@ import {
   ClipboardCheck,
   Undo2,
   AlertTriangle,
-  RefreshCw,
   Plus,
   X,
 } from 'lucide-react';
 import { formatVND, generateIdempotencyKey } from '@/lib/utils';
-import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
+import { AdminToast, useAdminToast, KpiCard, AdminPagination, useClientPagination } from '@/components/admin';
 import {
   adminHrInventoryService,
   PoReturnNoteDto,
@@ -41,7 +40,6 @@ export default function AdminInventoryAuditsPage() {
   const [pos, setPos] = React.useState<PurchaseOrder[]>([]);
   const [audits, setAudits] = React.useState<RawAuditDto[]>([]);
   const [returns, setReturns] = React.useState<PoReturnNoteDto[]>([]);
-  const [loading, setLoading] = React.useState(true);
   const [submitting, setSubmitting] = React.useState(false);
   const { toastMsg, showToast } = useAdminToast(3500);
 
@@ -63,7 +61,6 @@ export default function AdminInventoryAuditsPage() {
   const [returnKey, setReturnKey] = React.useState('');
 
   const loadAll = React.useCallback(async () => {
-    setLoading(true);
     try {
       const [invRes, poRes, auditRes, rtnRes] = await Promise.all([
         apiInventoryService.getItems(),
@@ -77,10 +74,7 @@ export default function AdminInventoryAuditsPage() {
       setReturns(rtnRes);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể tải dữ liệu kiểm kê kho.');
-    } finally {
-      setLoading(false);
-    }
-  }, [showToast]);
+    }  }, [showToast]);
 
   React.useEffect(() => {
     void loadAll();
@@ -184,25 +178,15 @@ export default function AdminInventoryAuditsPage() {
 
   const totalDebtOffset = returns.reduce((sum, r) => sum + r.debtOffsetVnd, 0);
   const flaggedCount = audits.filter((a) => a.status === 'FLAGGED').length;
+  const auditsPagination = useClientPagination(audits, 10);
+  const returnsPagination = useClientPagination(returns, 10);
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Kiểm Kê Kho Định Kỳ & Trả Hàng Nhà Cung Cấp</h1>
-          <p className="text-sm text-ops-muted mt-0.5">
-            Đối chiếu tồn thực tế vs tồn lý thuyết BOM (ngưỡng cảnh báo 2% — UC_MGR_08) & biên bản trả hàng cấn trừ công nợ (UC_MGR_07)
-          </p>
-        </div>
+        <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Kiểm Kê Kho &amp; Trả Hàng Nhà Cung Cấp</h1>
 
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => void loadAll()}
-            className="p-2 bg-white border border-ops-border rounded-lg hover:bg-ops-bg cursor-pointer"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -213,10 +197,10 @@ export default function AdminInventoryAuditsPage() {
               }
               setAuditModalOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
-            Kiểm Kê Nguyên Liệu
+            Kiểm Kê Kho
           </button>
           <button
             type="button"
@@ -229,10 +213,10 @@ export default function AdminInventoryAuditsPage() {
               }
               setReturnModalOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Undo2 className="h-3.5 w-3.5" />
-            Lập Biên Bản Trả Hàng PO
+            Trả Hàng NCC
           </button>
         </div>
       </div>
@@ -290,14 +274,14 @@ export default function AdminInventoryAuditsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-ops-border">
-              {audits.length === 0 ? (
+              {auditsPagination.pageItems.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-10 text-center text-ops-muted">
                     Chưa có phiên kiểm kê kho nguyên liệu nào.
                   </td>
                 </tr>
               ) : (
-                audits.map((a) => (
+                auditsPagination.pageItems.map((a) => (
                   <tr key={a.id} className="hover:bg-ops-bg/50">
                     <td className="py-3 px-3">
                       <div className="font-mono font-bold text-ops-ink">{a.auditCode}</div>
@@ -341,6 +325,15 @@ export default function AdminInventoryAuditsPage() {
               )}
             </tbody>
           </table>
+          <AdminPagination
+            page={auditsPagination.page}
+            totalPages={auditsPagination.totalPages}
+            totalItems={auditsPagination.totalItems}
+            pageSize={auditsPagination.pageSize}
+            onPageChange={auditsPagination.setPage}
+            onPageSizeChange={auditsPagination.setPageSize}
+            itemLabel="phiên kiểm kê"
+          />
         </div>
       ) : (
         <div className="bg-white border border-ops-border rounded-xl p-5 overflow-x-auto">
@@ -356,14 +349,14 @@ export default function AdminInventoryAuditsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-ops-border">
-              {returns.length === 0 ? (
+              {returnsPagination.pageItems.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-10 text-center text-ops-muted">
                     Chưa có biên bản trả hàng nhà cung cấp nào.
                   </td>
                 </tr>
               ) : (
-                returns.map((r) => (
+                returnsPagination.pageItems.map((r) => (
                   <tr key={r.id} className="hover:bg-ops-bg/50">
                     <td className="py-3 px-3">
                       <div className="font-mono font-bold text-ops-ink">{r.returnCode}</div>
@@ -384,6 +377,15 @@ export default function AdminInventoryAuditsPage() {
               )}
             </tbody>
           </table>
+          <AdminPagination
+            page={returnsPagination.page}
+            totalPages={returnsPagination.totalPages}
+            totalItems={returnsPagination.totalItems}
+            pageSize={returnsPagination.pageSize}
+            onPageChange={returnsPagination.setPage}
+            onPageSizeChange={returnsPagination.setPageSize}
+            itemLabel="biên bản trả hàng"
+          />
         </div>
       )}
 

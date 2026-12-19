@@ -15,7 +15,7 @@ import {
   validateCreatePurchaseOrderInput,
   validateReceivePurchaseOrderInput,
 } from '@/services/inventory';
-import { AdminToast, useAdminToast } from '@/components/admin';
+import { AdminToast, useAdminToast, AdminPagination, useClientPagination } from '@/components/admin';
 
 function formatVndCurrency(amount: number): string {
   return `${new Intl.NumberFormat('vi-VN').format(Math.round(amount))}đ`;
@@ -401,6 +401,8 @@ export default function PurchaseOrdersPage() {
     }
   };
 
+  const poPagination = useClientPagination(orders, 10);
+
   return (
     <div className="min-h-screen bg-[#F6F4F0] text-[#2B2118] w-full">
       <AdminToast message={toastMsg} />
@@ -481,6 +483,7 @@ export default function PurchaseOrdersPage() {
               Chưa có đơn mua hàng nào
             </div>
           ) : (
+            <>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse min-w-[780px]">
                 <thead>
@@ -493,7 +496,7 @@ export default function PurchaseOrdersPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E9E4DC] text-sm">
-                  {orders.map((po) => {
+                  {poPagination.pageItems.map((po) => {
                     const badge = getStatusBadge(po.status);
                     return (
                       <tr
@@ -526,6 +529,18 @@ export default function PurchaseOrdersPage() {
                 </tbody>
               </table>
             </div>
+            <div className="px-4 pb-4">
+              <AdminPagination
+                page={poPagination.page}
+                totalPages={poPagination.totalPages}
+                totalItems={poPagination.totalItems}
+                pageSize={poPagination.pageSize}
+                onPageChange={poPagination.setPage}
+                onPageSizeChange={poPagination.setPageSize}
+                itemLabel="đơn mua hàng"
+              />
+            </div>
+            </>
           )}
         </div>
       </div>

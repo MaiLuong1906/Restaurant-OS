@@ -6,7 +6,6 @@ import {
   Plus,
   Trash2,
   X,
-  RefreshCw,
 } from 'lucide-react';
 import { formatVND } from '@/lib/utils';
 import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
@@ -14,6 +13,28 @@ import {
   adminFinancePromoService,
   PnlReportDto,
 } from '@/services/adminFinancePromoService';
+
+function formatPnlLabelVi(label: string): string {
+  return label
+    .replace(/\s*\(Net Revenue\)/gi, '')
+    .replace(/\s*\(COGS\)/gi, '')
+    .replace(/\s*\(Labor\s*-\s*FINAL\)/gi, '')
+    .replace(/\s*\(Labor\s*-\s*PROVISIONAL\)/gi, ' (Tạm tính)')
+    .replace(/\bF&B\b/g, 'nhà hàng')
+    .replace(/\bBOM\b/g, 'định lượng')
+    .replace(/\bQuỹ Tip\b/g, 'Quỹ thưởng');
+}
+
+function formatPnlStatusVi(status: string): string {
+  switch (status.trim().toUpperCase()) {
+    case 'BENCHMARK':
+      return 'Mốc chuẩn';
+    case 'TỐT (DƯỚI TARGET)':
+      return 'Tốt (Dưới định mức)';
+    default:
+      return status.replace(/TARGET/gi, 'định mức');
+  }
+}
 
 function getCurrentMonth(): string {
   const now = new Date();
@@ -23,7 +44,6 @@ function getCurrentMonth(): string {
 export default function AdminPnlPage() {
   const [period, setPeriod] = React.useState<'month' | 'quarter' | 'year'>('month');
   const [report, setReport] = React.useState<PnlReportDto | null>(null);
-  const [loading, setLoading] = React.useState(true);
   const [expenseModal, setExpenseModal] = React.useState(false);
   const [expMonth, setExpMonth] = React.useState(() => getCurrentMonth());
   const [expCategory, setExpCategory] = React.useState('RENT');
@@ -34,16 +54,12 @@ export default function AdminPnlPage() {
   const { toastMsg, showToast } = useAdminToast(3500);
 
   const loadReport = React.useCallback(async () => {
-    setLoading(true);
     try {
       const data = await adminFinancePromoService.getPnlReport(period);
       setReport(data);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể tải báo cáo P&L.');
-    } finally {
-      setLoading(false);
-    }
-  }, [period, showToast]);
+    }  }, [period, showToast]);
 
   React.useEffect(() => {
     void loadReport();
@@ -99,16 +115,11 @@ export default function AdminPnlPage() {
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Báo Cáo Tài Chính P&L & Food Cost %</h1>
-          <p className="text-sm text-ops-muted mt-0.5">
-            Tổng hợp Doanh thu thực, Giá vốn BOM, Hao hụt bếp, Lương nhân sự & EBITDA ({report?.periodLabel ?? 'Kỳ hiện tại'} — UC_OWN_06)
-          </p>
-        </div>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Báo Cáo Lãi Lỗ &amp; Giá Vốn</h1>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex bg-white border border-ops-border rounded-lg p-1 text-xs font-semibold">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <div className="inline-flex bg-white border border-ops-border rounded-lg p-1 text-xs font-semibold shrink-0">
             {(
               [
                 { id: 'month', label: 'Tháng này' },
@@ -120,7 +131,7 @@ export default function AdminPnlPage() {
                 key={p.id}
                 type="button"
                 onClick={() => setPeriod(p.id)}
-                className={`px-3 py-1.5 rounded-md cursor-pointer ${
+                className={`px-3 py-1.5 rounded-md whitespace-nowrap cursor-pointer ${
                   period === p.id ? 'bg-ops-brand text-white' : 'text-ops-muted hover:text-ops-ink'
                 }`}
               >
@@ -131,7 +142,7 @@ export default function AdminPnlPage() {
           <button
             type="button"
             onClick={() => setExpenseModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-ops-border hover:bg-ops-bg rounded-lg text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-ops-border hover:bg-ops-bg rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
             Chi phí cố định
@@ -139,17 +150,10 @@ export default function AdminPnlPage() {
           <button
             type="button"
             onClick={() => void handleExport()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
             Xuất CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => void loadReport()}
-            className="p-2 bg-white border border-ops-border rounded-lg hover:bg-ops-bg cursor-pointer"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
@@ -157,13 +161,13 @@ export default function AdminPnlPage() {
       {/* KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
-          title="Doanh Thu Thuần (Net Revenue)"
+          title="Doanh Thu Thuần"
           value={formatVND(report?.netRevenueVnd ?? 0)}
           badge={{ text: `${report?.completedBillsCount ?? 0} hóa đơn`, variant: 'success' }}
           subtext={`Gộp: ${formatVND(report?.grossRevenueVnd ?? 0)} · Giảm giá: ${formatVND(report?.discountTotalVnd ?? 0)}`}
         />
         <KpiCard
-          title="Giá Vốn Hàng Bán (Food Cost)"
+          title="Giá Vốn Hàng Bán"
           value={formatVND(report?.totalFoodCostVnd ?? 0)}
           badge={{
             text: `${report?.foodCostPercent ?? 0}%`,
@@ -172,12 +176,12 @@ export default function AdminPnlPage() {
           subtext={`Tỷ lệ hủy & hao hụt: ${report?.voidLossRatioPercent ?? 0}%`}
         />
         <KpiCard
-          title="Lợi Nhuận Gộp (Gross Profit)"
+          title="Lợi Nhuận Gộp"
           value={formatVND(report?.grossProfitVnd ?? 0)}
           subtext={`Chi phí nhân công: ${formatVND(report?.laborCostVnd ?? 0)} (${report?.laborCostPercent ?? 0}%)`}
         />
         <KpiCard
-          title="Lợi Nhuận Ròng (EBITDA)"
+          title="Lợi Nhuận Ròng"
           value={formatVND(report?.ebitdaVnd ?? 0)}
           badge={{
             text: `${report?.ebitdaPercent ?? 0}%`,
@@ -187,9 +191,9 @@ export default function AdminPnlPage() {
         />
       </div>
 
-      {/* Waterfall Table */}
+      {/* Bảng cấu trúc Lãi Lỗ */}
       <div className="bg-white border border-ops-border rounded-xl p-5 space-y-4">
-        <h2 className="text-base font-bold text-ops-ink">Cấu Trúc Lãi Lỗ P&L (Waterfall)</h2>
+        <h2 className="text-base font-bold text-ops-ink">Cấu Trúc Lãi Lỗ</h2>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs min-w-[760px]">
             <thead>
@@ -205,15 +209,15 @@ export default function AdminPnlPage() {
             <tbody className="divide-y divide-ops-border">
               {(report?.waterfall ?? []).map((line) => (
                 <tr key={line.code} className="hover:bg-ops-bg/50">
-                  <td className="py-3 px-3 font-bold text-ops-ink">{line.label}</td>
-                  <td className="py-3 px-3 text-right font-mono font-bold text-ops-ink">
+                  <td className="py-3 px-3 font-bold text-ops-ink">{formatPnlLabelVi(line.label)}</td>
+                  <td className="py-3 px-3 text-right font-mono font-bold text-ops-ink whitespace-nowrap">
                     {formatVND(line.amountVnd)}
                   </td>
-                  <td className="py-3 px-3 text-right font-mono">{line.percentOfRevenue}%</td>
-                  <td className="py-3 px-3 text-right font-mono text-ops-muted">{line.targetPercent}%</td>
-                  <td className="py-3 px-3">
+                  <td className="py-3 px-3 text-right font-mono whitespace-nowrap">{line.percentOfRevenue}%</td>
+                  <td className="py-3 px-3 text-right font-mono text-ops-muted whitespace-nowrap">{line.targetPercent}%</td>
+                  <td className="py-3 px-3 whitespace-nowrap">
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-stone-100 border border-stone-200">
-                      {line.status}
+                      {formatPnlStatusVi(line.status)}
                     </span>
                   </td>
                   <td className="py-3 px-3 text-ops-muted">{line.details}</td>
