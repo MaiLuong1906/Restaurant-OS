@@ -32,6 +32,61 @@ public class StaffScheduleController {
 
     private final StaffScheduleService staffScheduleService;
 
+    @GetMapping("/week")
+    @PreAuthorize("hasAuthority('HR:SCHEDULE_OPEN:VIEW')")
+    @Operation(summary = "Lấy lịch làm việc tuần thực tế của nhân viên đang đăng nhập",
+               description = "Đọc trực tiếp ca từ work_shifts kèm open_shifts và shift_registrations trong tuần")
+    public ResponseEntity<ApiResponse<StaffScheduleService.StaffWeekScheduleDto>> getMyWeekSchedule(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate weekStart,
+            @AuthenticationPrincipal UserEntity currentUser) {
+        if (currentUser == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Vui lòng đăng nhập để xem lịch làm việc");
+        }
+        return ResponseEntity.ok(ApiResponse.success(
+                staffScheduleService.getWeekSchedule(currentUser.getId(), weekStart),
+                "Lấy lịch làm việc tuần thành công"));
+    }
+
+    @GetMapping("/swap-peers")
+    @PreAuthorize("hasAuthority('HR:SCHEDULE_OPEN:VIEW')")
+    @Operation(summary = "Lấy danh sách đồng nghiệp và ca sắp tới có thể đổi")
+    public ResponseEntity<ApiResponse<List<StaffScheduleService.SwapPeerDto>>> getSwapPeers(
+            @AuthenticationPrincipal UserEntity currentUser) {
+        if (currentUser == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Vui lòng đăng nhập để xem danh sách đổi ca");
+        }
+        return ResponseEntity.ok(ApiResponse.success(
+                staffScheduleService.listSwapPeers(currentUser.getId()),
+                "Lấy danh sách đồng nghiệp đổi ca thành công"));
+    }
+
+    @PostMapping("/swaps")
+    @PreAuthorize("hasAuthority('HR:SHIFT_REGISTER:EXECUTE')")
+    @Operation(summary = "Gửi yêu cầu đổi ca tới Quản lý", description = "Tạo bản ghi shift_swaps trạng thái PENDING_MANAGER (idempotent) để Quản lý duyệt trên /roster")
+    public ResponseEntity<ApiResponse<StaffScheduleService.ShiftSwapResponse>> createShiftSwap(
+            @RequestBody StaffScheduleService.CreateShiftSwapRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String headerIdempotencyKey,
+            @AuthenticationPrincipal UserEntity currentUser) {
+        if (currentUser == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Vui lòng đăng nhập để gửi yêu cầu đổi ca");
+        }
+        String effectiveIdemKey = (headerIdempotencyKey != null && !headerIdempotencyKey.isBlank())
+                ? headerIdempotencyKey.trim()
+                : (request != null ? request.idempotencyKey() : null);
+        StaffScheduleService.CreateShiftSwapRequest normalizedRequest = request == null
+                ? null
+                : new StaffScheduleService.CreateShiftSwapRequest(
+                        request.requesterShiftId(),
+                        request.targetUserId(),
+                        request.targetShiftId(),
+                        request.reason(),
+                        effectiveIdemKey
+                );
+        return ResponseEntity.ok(ApiResponse.success(
+                staffScheduleService.createShiftSwap(currentUser.getId(), normalizedRequest),
+                "Đã gửi yêu cầu đổi ca tới Quản lý"));
+    }
+
     @GetMapping("/open-shifts")
     @PreAuthorize("hasAuthority('HR:SCHEDULE_OPEN:VIEW')")
     @Operation(summary = "Lấy danh sách ca mở", description = "Trả về các ca mở cho ngày được chỉ định (yyyy-MM-dd)")

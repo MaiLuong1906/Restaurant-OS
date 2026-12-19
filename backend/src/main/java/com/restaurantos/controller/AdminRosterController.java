@@ -16,12 +16,14 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -54,6 +56,18 @@ public class AdminRosterController {
         return ResponseEntity.ok(ApiResponse.success(
                 adminRosterService.upsertWorkShift(request, currentUser != null ? currentUser.getId() : null),
                 "Cập nhật ca làm việc thành công"));
+    }
+
+    @PutMapping("/shifts/day")
+    @PreAuthorize("hasAuthority('HR:ROSTER_SHIFT:CREATE_APPROVE')")
+    @Operation(summary = "Cập nhật đồng bộ danh sách nhiều ca rời trong ngày của nhân sự (chống trùng giờ)")
+    public ResponseEntity<ApiResponse<List<AdminRosterDtos.WorkShiftCellDto>>> setDayShifts(
+            @Valid @RequestBody AdminRosterDtos.SetDayShiftsRequest request,
+            @AuthenticationPrincipal UserEntity currentUser
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                adminRosterService.setDayShifts(request, currentUser != null ? currentUser.getId() : null),
+                "Cập nhật lịch ca trong ngày thành công"));
     }
 
     @PostMapping("/publish")

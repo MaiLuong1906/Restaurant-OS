@@ -44,6 +44,21 @@ const ROLE_LABELS_VI: Record<string, string> = {
   STAFF: 'Nhân viên',
 };
 
+const SHIFT_TIME_RANGES: Record<string, [number, number]> = {
+  MORNING: [8, 14],
+  AFTERNOON: [14, 22],
+  NIGHT: [17, 23],
+  SPLIT: [10, 21],
+};
+
+function doShiftCodesOverlap(a: string, b: string): boolean {
+  if (a === b) return false;
+  const ra = SHIFT_TIME_RANGES[a];
+  const rb = SHIFT_TIME_RANGES[b];
+  if (!ra || !rb) return false;
+  return ra[0] < rb[1] && ra[1] > rb[0];
+}
+
 function formatShiftTypeVi(code: string): string {
   return SHIFT_OPTIONS.find((o) => o.code === code)?.label ?? code;
 }
@@ -91,18 +106,60 @@ export default function AdminRosterPage() {
     return Array.from({ length: 7 }, (_, i) => addDays(start, i));
   }, [roster?.weekStart, weekStart]);
 
-  const handleCycleShift = async (userId: string, shiftDate: string, currentType?: string) => {
-    const currentIdx = SHIFT_OPTIONS.findIndex((o) => o.code === (currentType ?? 'OFF'));
-    const nextOption = SHIFT_OPTIONS[(currentIdx + 1) % SHIFT_OPTIONS.length];
+  const [editingDay, setEditingDay] = React.useState<{
+    userId: string;
+    fullName: string;
+    shiftDate: string;
+    selectedTypes: string[];
+  } | null>(null);
+
+  const handleOpenDayEditor = (
+    userId: string,
+    fullName: string,
+    shiftDate: string,
+    existingTypes: string[]
+  ) => {
+    setEditingDay({
+      userId,
+      fullName,
+      shiftDate,
+      selectedTypes: existingTypes.filter((t) => t !== 'OFF'),
+    });
+  };
+
+  const handleToggleDayShiftType = (code: string) => {
+    setEditingDay((prev) => {
+      if (!prev) return null;
+      if (prev.selectedTypes.includes(code)) {
+        return { ...prev, selectedTypes: prev.selectedTypes.filter((t) => t !== code) };
+      }
+      const conflicting = prev.selectedTypes.find((t) => doShiftCodesOverlap(t, code));
+      if (conflicting) {
+        showToast(
+          `Ca ${formatShiftTypeVi(code)} bị trùng khung giờ với ca ${formatShiftTypeVi(conflicting)}.`
+        );
+        return prev;
+      }
+      return { ...prev, selectedTypes: [...prev.selectedTypes, code] };
+    });
+  };
+
+  const handleSaveDayShifts = async () => {
+    if (!editingDay) return;
+    setBusy(true);
     try {
-      await adminHrInventoryService.upsertWorkShift({
-        userId,
-        shiftDate,
-        shiftType: nextOption.code,
+      await adminHrInventoryService.setDayShifts({
+        userId: editingDay.userId,
+        shiftDate: editingDay.shiftDate,
+        shiftTypes: editingDay.selectedTypes,
       });
+      setEditingDay(null);
       await loadRoster();
+      showToast('Đã cập nhật lịch ca trong ngày.');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể cập nhật ca.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -319,17 +376,45 @@ export default function AdminRosterPage() {
                     </div>
                   </td>
                   {weekDates.map((dateStr) => {
-                    const cell = row.shiftsByDate[dateStr];
-                    const opt =
-                      SHIFT_OPTIONS.find((o) => o.code === (cell?.shiftType ?? 'OFF')) ?? SHIFT_OPTIONS[0];
+                    const dayShifts =
+                      row.shiftsListByDate?.[dateStr] ??
+                      (row.shiftsByDate[dateStr] ? [row.shiftsByDate[dateStr]] : []);
+                    const hasOnLeave = dayShifts.some((s) => s.status === 'ON_LEAVE');
+                    const activeShifts = dayShifts.filter((s) => s.status !== 'ON_LEAVE');
+                    const activeTypes = activeShifts.map((s) => s.shiftType);
+
                     return (
-                      <td key={dateStr} className="py-2 px-1 text-center">
+                      <td key={dateStr} className="py-2 px-1 text-center align-top">
                         <button
                           type="button"
-                          onClick={() => void handleCycleShift(row.userId, dateStr, cell?.shiftType)}
-                          className={`w-full py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold whitespace-nowrap transition-opacity hover:opacity-80 cursor-pointer ${opt.style}`}
+                          onClick={() =>
+                            handleOpenDayEditor(row.userId, row.fullName, dateStr, activeTypes)
+                          }
+                          className="w-full space-y-1 cursor-pointer group text-left"
                         >
-                          {opt.label}
+                          {hasOnLeave ? (
+                            <span className="block w-full text-center py-1.5 px-1.5 rounded-lg border text-[11px] font-bold whitespace-nowrap bg-rose-50 text-rose-700 border-rose-200 group-hover:opacity-80">
+                              Nghỉ phép
+                            </span>
+                          ) : activeShifts.length === 0 ? (
+                            <span className="block w-full text-center py-1.5 px-1.5 rounded-lg border text-[11px] font-semibold whitespace-nowrap bg-stone-100 text-stone-500 border-stone-200 group-hover:opacity-80">
+                              Nghỉ
+                            </span>
+                          ) : (
+                            activeShifts.map((cell) => {
+                              const opt =
+                                SHIFT_OPTIONS.find((o) => o.code === cell.shiftType) ??
+                                SHIFT_OPTIONS[1];
+                              return (
+                                <span
+                                  key={cell.shiftId}
+                                  className={`block w-full text-center py-1 px-1.5 rounded-lg border text-[11px] font-semibold whitespace-nowrap group-hover:opacity-80 ${opt.style}`}
+                                >
+                                  {opt.label}
+                                </span>
+                              );
+                            })
+                          )}
                         </button>
                       </td>
                     );
@@ -503,6 +588,96 @@ export default function AdminRosterPage() {
                   {busy ? 'Đang áp dụng...' : `Xác Nhận Áp Dụng ${aiPreview.suggestions.length} Ca`}
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Chọn Nhiều Ca Trong Ngày (Multi-Shift) */}
+      {editingDay && (
+        <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-ops-border rounded-xl shadow-2xl w-full max-w-md p-5 space-y-4">
+            <div className="flex items-center justify-between gap-3 border-b border-ops-border pb-3">
+              <div>
+                <h3 className="font-bold text-ops-ink text-sm">
+                  Phân ca ngày {editingDay.shiftDate}
+                </h3>
+                <p className="text-xs text-ops-muted mt-0.5">{editingDay.fullName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingDay(null)}
+                aria-label="Đóng"
+                className="p-1 rounded-lg text-ops-muted hover:bg-ops-bg hover:text-ops-ink cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {SHIFT_OPTIONS.filter((o) => o.code !== 'OFF').map((opt) => {
+                const isSelected = editingDay.selectedTypes.includes(opt.code);
+                const conflictCode = !isSelected
+                  ? editingDay.selectedTypes.find((t) => doShiftCodesOverlap(t, opt.code))
+                  : undefined;
+                return (
+                  <label
+                    key={opt.code}
+                    className={`flex items-center justify-between gap-3 p-3 rounded-lg border text-xs transition-colors ${
+                      conflictCode
+                        ? 'bg-stone-50 border-stone-200 opacity-50 cursor-not-allowed'
+                        : isSelected
+                        ? `${opt.style} font-bold cursor-pointer`
+                        : 'bg-white border-ops-border hover:bg-ops-bg cursor-pointer'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        disabled={Boolean(conflictCode)}
+                        onChange={() => handleToggleDayShiftType(opt.code)}
+                        className="h-4 w-4 rounded accent-ops-brand"
+                      />
+                      <span>{opt.label}</span>
+                    </div>
+                    {conflictCode && (
+                      <span className="text-[11px] text-rose-600 font-medium">
+                        Trùng giờ với {formatShiftTypeVi(conflictCode)}
+                      </span>
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-ops-border">
+              <button
+                type="button"
+                onClick={() =>
+                  setEditingDay((prev) => (prev ? { ...prev, selectedTypes: [] } : null))
+                }
+                className="px-3 py-2 text-xs font-semibold text-ops-muted hover:text-ops-ink cursor-pointer"
+              >
+                Đặt Nghỉ cả ngày
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingDay(null)}
+                  className="px-3.5 py-2 border border-ops-border rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleSaveDayShifts()}
+                  className="px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {busy ? 'Đang lưu...' : 'Lưu lịch ca'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

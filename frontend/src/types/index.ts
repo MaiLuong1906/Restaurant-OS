@@ -732,6 +732,7 @@ export interface SwapPeerCandidate {
   staffId: string;
   staffName: string;
   role: StaffRole;
+  shiftId?: string;
   shiftTitle: string;
   shiftTime: string;
   shiftDate: string;

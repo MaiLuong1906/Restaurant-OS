@@ -36,8 +36,21 @@ public final class AdminRosterDtos {
             String roleCode,
             String roleDisplayName,
             String department, // BOH, FOH, Cashier, Management
-            Map<String, WorkShiftCellDto> shiftsByDate // key = yyyy-MM-dd
-    ) {}
+            Map<String, WorkShiftCellDto> shiftsByDate, // giữ tương thích ngược (ca đầu tiên trong ngày)
+            Map<String, List<WorkShiftCellDto>> shiftsListByDate // hỗ trợ N ca rời độc lập/ngày
+    ) {
+        public StaffRosterRowDto(
+                UUID userId,
+                String employeeCode,
+                String fullName,
+                String roleCode,
+                String roleDisplayName,
+                String department,
+                Map<String, WorkShiftCellDto> shiftsByDate
+        ) {
+            this(userId, employeeCode, fullName, roleCode, roleDisplayName, department, shiftsByDate, Map.of());
+        }
+    }
 
     public record ShiftSwapAdminDto(
             UUID id,
@@ -75,6 +88,16 @@ public final class AdminRosterDtos {
             String shiftType, // MORNING, AFTERNOON, NIGHT, SPLIT, OFF
             LocalTime startTime,
             LocalTime endTime,
+            String roleInShift
+    ) {}
+
+    public record SetDayShiftsRequest(
+            @NotNull(message = "userId không được để trống")
+            UUID userId,
+            @NotNull(message = "shiftDate không được để trống")
+            LocalDate shiftDate,
+            @NotNull(message = "shiftTypes không được để trống")
+            List<String> shiftTypes, // [] = Nghỉ; hoặc danh sách nhiều ca không trùng giờ VD: ["MORNING", "NIGHT"]
             String roleInShift
     ) {}
 

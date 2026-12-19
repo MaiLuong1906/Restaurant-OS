@@ -223,10 +223,15 @@ export default function SchedulePage() {
     setB8Submitting(true);
     setB8Error(null);
 
+    const selectedPeer = b8Peers.find(
+      (p) => (p.shiftId || p.staffId) === b8SelectedPeerId || p.staffId === b8SelectedPeerId
+    );
+
     try {
       const swap = await staffScheduleService.createShiftSwap({
         requesterShiftId: b8SelectedOwnShiftId,
-        peerId: b8SelectedPeerId,
+        peerId: selectedPeer?.staffId || b8SelectedPeerId,
+        peerShiftId: selectedPeer?.shiftId,
         reason: b8Reason.trim() || undefined,
         idempotencyKey: b8IdempotencyKey,
       });

@@ -72,15 +72,198 @@ function normalizeRegistration(
   };
 }
 
+interface BackendStaffShiftDto {
+  id: string;
+  dateKey: string;
+  startTime: string;
+  endTime: string;
+  role: string;
+  shiftType: string;
+  title: string;
+  zone: string;
+  status: string;
+  isPublished: boolean;
+}
+
+interface BackendStaffWeekDayDto {
+  dateKey: string;
+  myShifts: BackendStaffShiftDto[];
+  openShifts: (Partial<OpenShift> & { id: string; dateKey: string })[];
+  registrations: (Partial<ShiftRegistration> & {
+    id: string;
+    openShiftId: string;
+    dateKey: string;
+  })[];
+}
+
+interface BackendStaffWeekScheduleDto {
+  weekStart: string;
+  weekEnd: string;
+  days: BackendStaffWeekDayDto[];
+  summary: {
+    totalShifts: number;
+    totalHours: number;
+    openShiftsAvailable: number;
+    pendingRegistrations: number;
+  };
+}
+
+interface BackendSwapPeerDto {
+  peerId: string;
+  peerName: string;
+  role: string;
+  shifts: BackendStaffShiftDto[];
+}
+
+interface BackendShiftSwapResponse {
+  id: string;
+  requesterId: string;
+  requesterShiftId: string;
+  targetUserId: string;
+  targetShiftId: string;
+  reason?: string;
+  status: string;
+  createdAt: string;
+}
+
+const WEEKDAY_SHORT = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+const WEEKDAY_FULL = [
+  'Chủ Nhật',
+  'Thứ 2',
+  'Thứ 3',
+  'Thứ 4',
+  'Thứ 5',
+  'Thứ 6',
+  'Thứ 7',
+];
+
+function formatLocalDateIso(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function formatDateLabels(dateKey: string): {
+  weekdayLabel: string;
+  fullDateLabel: string;
+  dayNumber: number;
+} {
+  const parts = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(parts[0] || 2026, (parts[1] || 1) - 1, parts[2] || 1));
+  const dow = dt.getUTCDay();
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  return {
+    weekdayLabel: WEEKDAY_SHORT[dow] ?? 'T2',
+    fullDateLabel: `${WEEKDAY_FULL[dow] ?? 'Thứ 2'}, ${dd}/${mm}`,
+    dayNumber: dt.getUTCDate(),
+  };
+}
+
+function formatWeekLabel(startKey: string, endKey: string): string {
+  const s = startKey.split('-');
+  const e = endKey.split('-');
+  if (s.length !== 3 || e.length !== 3) return `${startKey} – ${endKey}`;
+  return `Tuần ${s[2]}/${s[1]} – ${e[2]}/${e[1]}/${e[0]}`;
+}
+
+function mapBackendShiftToShift(raw: BackendStaffShiftDto, staffId: string, staffName: string): Shift {
+  const upperStatus = String(raw.status || 'SCHEDULED').toUpperCase();
+  const mappedStatus: Shift['status'] =
+    upperStatus === 'COMPLETED'
+      ? 'COMPLETED'
+      : upperStatus === 'IN_PROGRESS'
+      ? 'IN_PROGRESS'
+      : upperStatus === 'ABSENT' || upperStatus === 'ON_LEAVE'
+      ? 'ABSENT'
+      : 'SCHEDULED';
+
+  return {
+    id: String(raw.id),
+    staffId,
+    staffName,
+    role: (raw.role as Shift['role']) || 'WAITER',
+    date: raw.dateKey,
+    startTime: String(raw.startTime || '08:00').slice(0, 5),
+    endTime: String(raw.endTime || '14:00').slice(0, 5),
+    zone: raw.title || raw.zone || 'Phố Cổ',
+    status: mappedStatus,
+  };
+}
+
 export class StaffScheduleService {
   private localBackendRegistrations = new Map<string, ShiftRegistration>();
+  private lastWeekSummaryByKey = new Map<string, ScheduleSummary>();
   private fetcher: ApiFetcher;
 
   constructor(fetcher: ApiFetcher = fetchApi) {
     this.fetcher = fetcher;
   }
 
+  private async fetchBackendWeek(weekStartKey?: string): Promise<BackendStaffWeekScheduleDto | null> {
+    const query = weekStartKey ? `?weekStart=${encodeURIComponent(weekStartKey)}` : '';
+    try {
+      const data = await this.fetcher<BackendStaffWeekScheduleDto>(`/staff/schedule/week${query}`);
+      if (data && Array.isArray(data.days)) {
+        return data;
+      }
+      return null;
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'NETWORK_ERROR') {
+        return null;
+      }
+      throw error;
+    }
+  }
+
   async getWeekSchedule(weekStartKey?: string): Promise<WeekSchedule> {
+    const backendWeek = await this.fetchBackendWeek(weekStartKey);
+    if (backendWeek) {
+      const staffUser = useAuthStore.getState().staffUser;
+      const staffId = resolveCurrentStaffUuid();
+      const staffName = staffUser?.fullName || 'Nhân viên';
+
+      const cacheKey = weekStartKey || backendWeek.weekStart;
+      this.lastWeekSummaryByKey.set(cacheKey, {
+        shiftsThisWeek: backendWeek.summary?.totalShifts ?? 0,
+        hoursThisWeek: backendWeek.summary?.totalHours ?? 0,
+        pendingRegistrations: backendWeek.summary?.pendingRegistrations ?? 0,
+        pendingSwaps: 0,
+        openShiftsThisWeek: backendWeek.summary?.openShiftsAvailable ?? 0,
+      });
+
+      return {
+        weekStartKey: backendWeek.weekStart,
+        weekEndKey: backendWeek.weekEnd,
+        weekLabel: formatWeekLabel(backendWeek.weekStart, backendWeek.weekEnd),
+        days: backendWeek.days.map((day) => {
+          const labels = formatDateLabels(day.dateKey);
+          const backendRegs = (day.registrations ?? []).map((r) =>
+            normalizeRegistration(r, r.idempotencyKey || r.id)
+          );
+          const extraRegs = Array.from(this.localBackendRegistrations.values()).filter(
+            (r) =>
+              r.dateKey === day.dateKey &&
+              r.status !== 'CANCELLED' &&
+              !backendRegs.some((existing) => existing.id === r.id)
+          );
+          return {
+            dateKey: day.dateKey,
+            weekdayLabel: labels.weekdayLabel,
+            fullDateLabel: labels.fullDateLabel,
+            dayNumber: labels.dayNumber,
+            myShifts: (day.myShifts ?? []).map((s) =>
+              mapBackendShiftToShift(s, staffId, staffName)
+            ),
+            openShifts: (day.openShifts ?? []).map((os) => normalizeOpenShift(os)),
+            registrations: [...backendRegs, ...extraRegs],
+            swaps: [],
+          };
+        }),
+      };
+    }
+
     const baseSchedule = await mockStaffService.getWeekSchedule(weekStartKey);
 
     if (this.localBackendRegistrations.size === 0) {
@@ -105,6 +288,23 @@ export class StaffScheduleService {
   }
 
   async getScheduleSummary(weekStartKey?: string): Promise<ScheduleSummary> {
+    if (weekStartKey && this.lastWeekSummaryByKey.has(weekStartKey)) {
+      return this.lastWeekSummaryByKey.get(weekStartKey)!;
+    }
+
+    const backendWeek = await this.fetchBackendWeek(weekStartKey);
+    if (backendWeek) {
+      const summary: ScheduleSummary = {
+        shiftsThisWeek: backendWeek.summary?.totalShifts ?? 0,
+        hoursThisWeek: backendWeek.summary?.totalHours ?? 0,
+        pendingRegistrations: backendWeek.summary?.pendingRegistrations ?? 0,
+        pendingSwaps: 0,
+        openShiftsThisWeek: backendWeek.summary?.openShiftsAvailable ?? 0,
+      };
+      this.lastWeekSummaryByKey.set(weekStartKey || backendWeek.weekStart, summary);
+      return summary;
+    }
+
     const summary = await mockStaffService.getScheduleSummary(weekStartKey);
     const activeExtraCount = Array.from(this.localBackendRegistrations.values()).filter(
       (r) => r.status === 'PENDING'
@@ -117,6 +317,39 @@ export class StaffScheduleService {
   }
 
   async getMySchedule(params?: { from?: string; to?: string }): Promise<Shift[]> {
+    const todayDate = new Date();
+    const todayIso = formatLocalDateIso(todayDate);
+    const nextWeekDate = new Date(todayDate);
+    nextWeekDate.setDate(nextWeekDate.getDate() + 7);
+    const nextWeekIso = formatLocalDateIso(nextWeekDate);
+
+    const [week1, week2] = await Promise.all([
+      this.fetchBackendWeek(params?.from || todayIso),
+      this.fetchBackendWeek(nextWeekIso),
+    ]);
+
+    if (week1 || week2) {
+      const staffUser = useAuthStore.getState().staffUser;
+      const staffId = resolveCurrentStaffUuid();
+      const staffName = staffUser?.fullName || 'Nhân viên';
+      const seen = new Set<string>();
+      const shifts: Shift[] = [];
+
+      for (const wk of [week1, week2]) {
+        if (!wk) continue;
+        for (const day of wk.days) {
+          if (day.dateKey < todayIso) continue;
+          for (const rawShift of day.myShifts ?? []) {
+            if (seen.has(rawShift.id)) continue;
+            if (String(rawShift.status || '').toUpperCase() === 'ON_LEAVE') continue;
+            seen.add(rawShift.id);
+            shifts.push(mapBackendShiftToShift(rawShift, staffId, staffName));
+          }
+        }
+      }
+      return shifts;
+    }
+
     return mockStaffService.getMySchedule(params);
   }
 
@@ -164,6 +397,7 @@ export class StaffScheduleService {
 
       const normalized = normalizeRegistration(data, idempotencyKey);
       this.localBackendRegistrations.set(normalized.id, normalized);
+      this.lastWeekSummaryByKey.clear();
       return normalized;
     } catch (error) {
       if (error instanceof ApiError && error.code === 'NETWORK_ERROR') {
@@ -185,6 +419,7 @@ export class StaffScheduleService {
         }
       );
       this.localBackendRegistrations.delete(req.registrationId);
+      this.lastWeekSummaryByKey.clear();
       try {
         await mockStaffService.cancelRegistration(req);
       } catch {
@@ -201,15 +436,75 @@ export class StaffScheduleService {
   }
 
   async listSwapPeers(): Promise<SwapPeerCandidate[]> {
-    return mockStaffService.listSwapPeers();
+    try {
+      const data = await this.fetcher<BackendSwapPeerDto[]>('/staff/schedule/swap-peers');
+      if (Array.isArray(data)) {
+        const candidates: SwapPeerCandidate[] = [];
+        for (const peer of data) {
+          for (const shift of peer.shifts ?? []) {
+            candidates.push({
+              staffId: peer.peerId,
+              staffName: peer.peerName,
+              role: (peer.role as SwapPeerCandidate['role']) || 'WAITER',
+              shiftId: shift.id,
+              shiftTitle: shift.title || 'Ca làm việc',
+              shiftTime: `${String(shift.startTime).slice(0, 5)} – ${String(shift.endTime).slice(0, 5)}`,
+              shiftDate: shift.dateKey,
+              zone: shift.zone || 'Phố Cổ',
+            });
+          }
+        }
+        return candidates;
+      }
+      return [];
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'NETWORK_ERROR') {
+        return mockStaffService.listSwapPeers();
+      }
+      throw error;
+    }
   }
 
   async createShiftSwap(req: CreateShiftSwapRequest): Promise<ShiftSwapRequest> {
     const idempotencyKey = req.idempotencyKey || generateIdempotencyKey();
-    return mockStaffService.createShiftSwap({
-      ...req,
-      idempotencyKey,
-    });
+    try {
+      const data = await this.fetcher<BackendShiftSwapResponse>('/staff/schedule/swaps', {
+        method: 'POST',
+        headers: {
+          'Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify({
+          requesterShiftId: req.requesterShiftId,
+          targetUserId: req.peerId,
+          targetShiftId: req.peerShiftId,
+          reason: req.reason,
+          idempotencyKey,
+        }),
+      });
+      if (data && data.id) {
+        return {
+          id: data.id,
+          requesterId: data.requesterId,
+          requesterShiftId: data.requesterShiftId,
+          peerId: data.targetUserId,
+          peerShiftId: data.targetShiftId,
+          dateKey: formatLocalDateIso(),
+          reason: data.reason,
+          status: 'PENDING_MANAGER',
+          createdAt: data.createdAt || new Date().toISOString(),
+          idempotencyKey,
+        };
+      }
+      throw new Error('Không nhận được phản hồi đổi ca từ máy chủ.');
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'NETWORK_ERROR') {
+        return mockStaffService.createShiftSwap({
+          ...req,
+          idempotencyKey,
+        });
+      }
+      throw error;
+    }
   }
 }
 
