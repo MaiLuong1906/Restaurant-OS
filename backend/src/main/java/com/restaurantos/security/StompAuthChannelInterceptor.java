@@ -120,7 +120,13 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
         Authentication auth = (accessor.getUser() instanceof Authentication a) ? a : null;
 
-        if (destination.startsWith("/topic/kds") || destination.startsWith("/topic/kitchen-orders")) {
+        if (destination.equals("/topic/kds/orders")) {
+            // Waiter cần nhận realtime khi bếp hoàn tất món (READY) mà không cần quyền màn hình KDS
+            requireAnyAuthority(auth, Set.of(
+                    Permission.KDS_QUEUE_VIEW.getAuthority(),
+                    Permission.ORDER_ACTIVE_VIEW.getAuthority()
+            ), destination);
+        } else if (destination.startsWith("/topic/kds") || destination.startsWith("/topic/kitchen-orders")) {
             requireAuthority(auth, Permission.KDS_QUEUE_VIEW.getAuthority(), destination);
         } else if (destination.startsWith("/topic/pos")) {
             requireAnyAuthority(auth, Set.of(
