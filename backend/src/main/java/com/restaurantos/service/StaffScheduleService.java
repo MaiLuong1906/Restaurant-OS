@@ -510,6 +510,13 @@ public class StaffScheduleService {
                     "Không thể xóa ca trống đã có nhân viên đăng ký (" + openShift.getSlotsTaken() + " người)."
             );
         }
+        List<ShiftRegistrationEntity> linkedRegistrations = shiftRegistrationRepository.findByOpenShiftId(openShiftId);
+        if (!linkedRegistrations.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Không thể xóa ca trống đã có lịch sử đăng ký của nhân viên."
+            );
+        }
         openShiftRepository.delete(openShift);
     }
 
@@ -751,7 +758,7 @@ public class StaffScheduleService {
         ShiftRegistrationEntity entity = new ShiftRegistrationEntity();
         entity.setStaffId(request.getStaffId());
         entity.setOpenShift(openShift);
-        entity.setDateKey(request.getDateKey());
+        entity.setDateKey(targetDate);
         entity.setStatus(request.getStatus() != null ? request.getStatus() : "PENDING");
         entity.setNote(request.getNote());
         entity.setIdempotencyKey(request.getIdempotencyKey());

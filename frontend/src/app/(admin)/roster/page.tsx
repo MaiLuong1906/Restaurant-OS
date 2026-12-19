@@ -516,9 +516,15 @@ export default function AdminRosterPage() {
                       <td key={dateStr} className="py-2 px-1 text-center align-top">
                         <button
                           type="button"
-                          onClick={() =>
-                            handleOpenDayEditor(row.userId, row.fullName, dateStr, activeTypes)
-                          }
+                          onClick={() => {
+                            if (hasOnLeave) {
+                              showToast(
+                                `${row.fullName} đang trong kỳ nghỉ phép đã duyệt ngày ${dateStr}, không thể chỉnh sửa ca trực tiếp.`
+                              );
+                              return;
+                            }
+                            handleOpenDayEditor(row.userId, row.fullName, dateStr, activeTypes);
+                          }}
                           className="w-full space-y-1 cursor-pointer group text-left"
                         >
                           {hasOnLeave ? (

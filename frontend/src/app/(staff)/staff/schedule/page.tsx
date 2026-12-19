@@ -62,10 +62,8 @@ export default function SchedulePage() {
     try {
       setLoading(true);
       setError(null);
-      const [sched, sum] = await Promise.all([
-        staffScheduleService.getWeekSchedule(weekStart),
-        staffScheduleService.getScheduleSummary(weekStart),
-      ]);
+      const sched = await staffScheduleService.getWeekSchedule(weekStart);
+      const sum = sched.summary ?? (await staffScheduleService.getScheduleSummary(weekStart));
       setSchedule(sched);
       setSummary(sum);
 
@@ -157,6 +155,9 @@ export default function SchedulePage() {
     if (shift.slotsTaken >= shift.slotsTotal) return false;
     const dayData = schedule?.days.find((d) => d.dateKey === dateKey);
     if (!dayData) return true;
+    if (dayData.myShifts.some((ws) => ws.status === 'ON_LEAVE')) {
+      return false;
+    }
     const overlap = (a1: string, a2: string, b1: string, b2: string) =>
       a1.slice(0, 5) < b2.slice(0, 5) && a2.slice(0, 5) > b1.slice(0, 5);
     if (

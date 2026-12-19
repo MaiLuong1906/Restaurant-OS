@@ -68,9 +68,15 @@ export function ShiftRegistrationView({
   const todayIso = getTodayLocalIso();
   const isSelectedPast = Boolean(selectedDateKey && selectedDateKey < todayIso);
   const selectedDayData = days.find((d) => d.dateKey === selectedDateKey);
+  const isSelectedOnLeave = Boolean(
+    selectedDayData?.myShifts.some((ws) => ws.status === 'ON_LEAVE')
+  );
 
   const getShiftConflictReason = (shift: OpenShift): string | null => {
     if (!selectedDayData) return null;
+    if (isSelectedOnLeave) {
+      return 'Bạn đang trong kỳ nghỉ phép ngày này';
+    }
     for (const ws of selectedDayData.myShifts) {
       if (ws.status === 'ABSENT') continue;
       if (timesOverlap(shift.startTime, shift.endTime, ws.startTime, ws.endTime)) {
@@ -201,6 +207,10 @@ export function ShiftRegistrationView({
               <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg text-center text-sm text-amber-800">
                 Không thể đăng ký ca cho ngày đã qua. Vui lòng chọn từ hôm nay trở đi.
               </div>
+            ) : isSelectedOnLeave ? (
+              <div className="p-4 bg-rose-50 border border-rose-200 rounded-lg text-center text-sm text-rose-700 font-medium">
+                Bạn đang trong kỳ nghỉ phép vào ngày này, không thể đăng ký thêm ca.
+              </div>
             ) : openShifts.length === 0 ? (
               <div className="p-4 bg-white border border-[#E9E4DC] rounded-lg text-center text-sm text-[#7A6A58]">
                 Không có ca khả dụng vào ngày đã chọn.
@@ -277,7 +287,7 @@ export function ShiftRegistrationView({
           {/* Nút gửi */}
           <button
             type="button"
-            disabled={isSelectedPast || !selectedShiftId || submitting}
+            disabled={isSelectedPast || isSelectedOnLeave || !selectedShiftId || submitting}
             onClick={onSubmit}
             className="w-full py-3 bg-[#8C1D2C] hover:bg-[#6F1623] disabled:opacity-50 text-white font-semibold rounded-lg shadow-sm min-h-[48px] flex items-center justify-center transition-colors"
           >
