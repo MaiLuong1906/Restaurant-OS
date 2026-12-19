@@ -87,6 +87,25 @@ def detect_declared_allergen(message: str):
     return None
 
 
+ALLERGEN_EXCLUSION_TERMS = {
+    "mắm tôm": ["mắm tôm", "tôm"],
+    "đậu phộng": ["đậu phộng", "lạc"],
+    "hải sản": ["hải sản", "tôm", "cua", "cá", "mực", "sò", "ốc"],
+    "tôm": ["tôm"],
+    "cua": ["cua"],
+    "cá": ["cá"],
+    "trứng": ["trứng"],
+    "sữa": ["sữa"],
+    "gluten": ["gluten"],
+    "đậu nành": ["đậu nành"],
+}
+
+
+def dish_contains_allergen(dish, allergen_vi: str) -> bool:
+    blob = (dish.get("name", "") + " " + (dish.get("description") or "")).lower()
+    return any(term in blob for term in ALLERGEN_EXCLUSION_TERMS.get(allergen_vi, [allergen_vi]))
+
+
 def allergy_safe_lead(allergen, is_english: bool) -> str:
     vi, en = allergen
     if is_english:
@@ -1608,8 +1627,18 @@ class ChatEngine:
                 if resolved_tid:
                     merged_slots["table_id"] = resolved_tid
                     current_slots["table_id"] = resolved_tid
+                    chosen_table = next(
+                        (t for t in merged_slots["last_available_tables"] if str(t.get("table_id")) == str(resolved_tid)),
+                        None,
+                    )
+                    if chosen_table:
+                        merged_slots["selected_table_name"] = chosen_table.get("name")
                     if session_id and update_state:
                         self._session_slots[session_id] = merged_slots
+                    if not name and not phone and not prior_slots.get("last_booking_code"):
+                        if session_id and update_state:
+                            self._session_slots.setdefault(session_id, {})["missing_name_for_booking"] = True
+                        return None
 
             # Xử lý "bàn nào cũng được" / "tùy quán": tự chọn bàn trống đầu tiên phù hợp
             if is_any_table and not merged_slots.get("table_id"):
@@ -2924,10 +2953,7 @@ class ChatEngine:
                         declared_allergen = detect_declared_allergen(user_message)
                         if declared_allergen:
                             allergen_vi = declared_allergen[0]
-                            unsafe_dishes = [
-                                d for d in dishes
-                                if allergen_vi in (d.get("name", "") + " " + (d.get("description") or "")).lower()
-                            ]
+                            unsafe_dishes = [d for d in dishes if dish_contains_allergen(d, allergen_vi)]
                             asked_specific_unsafe = [
                                 d for d in unsafe_dishes
                                 if d.get("name", "").lower() in user_message.lower()
@@ -2942,8 +2968,7 @@ class ChatEngine:
                                             {"query": "gợi ý món ngon", "diet_preference": allergen_vi},
                                         )
                                         for d in alt_res.get("dishes", []):
-                                            blob = (d.get("name", "") + " " + (d.get("description") or "")).lower()
-                                            if allergen_vi not in blob and all(d.get("name") != x.get("name") for x in safe_dishes):
+                                            if not dish_contains_allergen(d, allergen_vi) and all(d.get("name") != x.get("name") for x in safe_dishes):
                                                 safe_dishes.append(d)
                                     except Exception:
                                         pass
@@ -2984,10 +3009,7 @@ class ChatEngine:
                                 yield {"event": "text", "data": final_text}
                                 break
                         elif diet_pref and diet_pref != "chay":
-                            dishes = [
-                                d for d in dishes
-                                if diet_pref not in (d.get("name", "") + " " + (d.get("description") or "")).lower()
-                            ]
+                            dishes = [d for d in dishes if not dish_contains_allergen(d, diet_pref)]
                         include_ing = (tool_call.get("include_ingredient") or "").lower()
                         if include_ing:
                             dishes = [
@@ -3482,6 +3504,12 @@ class ChatEngine:
                         final_text = (
                             f"Dạ bạn muốn đặt bàn vào lúc **{opt1}** hay **{opt2}** ạ? "
                             "Bạn vui lòng chọn một khung giờ cụ thể để mình kiểm tra bàn trống giúp bạn ngay nhé?"
+                        )
+                    elif session_slots.pop("missing_name_for_booking", False):
+                        chosen_name = session_slots.get("selected_table_name") or "bàn bạn chọn"
+                        final_text = (
+                            f"Dạ mình ghi nhận bạn chọn **{chosen_name}** ạ. "
+                            "Bạn vui lòng cho mình xin **họ và tên** để mình giữ bàn nhé?"
                         )
                     elif session_slots.pop("missing_phone_for_booking", False):
                         b_name = session_slots.get("name") or "bạn"

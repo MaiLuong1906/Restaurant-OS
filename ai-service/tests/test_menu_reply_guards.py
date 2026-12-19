@@ -108,3 +108,12 @@ def test_final_guard_strips_demo_sample_claim():
     )
     assert "chưa phải đặt thật" not in reply
     assert "Bánh Cuốn" in reply
+
+
+from services.chat_engine import dish_contains_allergen
+
+
+def test_shrimp_paste_allergy_also_excludes_shrimp_dishes():
+    assert dish_contains_allergen({"name": "Bánh Tôm Hồ Tây", "description": "Tôm tươi chiên giòn"}, "mắm tôm")
+    assert dish_contains_allergen({"name": "Nộm Bò Khô", "description": "lạc rang"}, "đậu phộng")
+    assert not dish_contains_allergen({"name": "Bánh Cuốn", "description": "hành phi"}, "đậu phộng")
