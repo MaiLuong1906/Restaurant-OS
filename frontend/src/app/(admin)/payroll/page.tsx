@@ -191,9 +191,11 @@ export default function AdminPayrollPage() {
   };
 
   const handleOpenQuickLogModal = () => {
+    const todayIso = getTodayLocalIso();
+    const defaultWorkDate = todayIso.startsWith(month) ? todayIso : `${month}-01`;
     setQuickLogForm({
       staffId: entries[0]?.staffId ?? '',
-      workDate: getTodayLocalIso(),
+      workDate: defaultWorkDate,
       category: 'LATE_PENALTY',
       amountVnd: '50000',
       reason: '',
