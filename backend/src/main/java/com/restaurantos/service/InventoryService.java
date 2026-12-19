@@ -53,6 +53,11 @@ public class InventoryService {
 
     @Transactional(readOnly = true)
     public List<InventoryItemStockResponse> getInventoryItems(String status, String q) {
+        return getInventoryItems(status, q, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<InventoryItemStockResponse> getInventoryItems(String status, String q, Boolean lowStock) {
         List<InventoryItemEntity> items = inventoryItemRepository.findAll(Sort.by(Sort.Direction.ASC, "name"));
 
         Set<UUID> supplierIds = items.stream()
@@ -73,8 +78,11 @@ public class InventoryService {
                 : null;
 
         return items.stream()
-                .map(item -> toStockResponse(item, supplierNames.get(item.getPreferredSupplierId())))
+                .map(item -> toStockResponse(item, item.getPreferredSupplierId() == null
+                        ? null : supplierNames.get(item.getPreferredSupplierId())))
                 .filter(dto -> normalizedStatus == null || dto.getStatus().equals(normalizedStatus))
+                .filter(dto -> !Boolean.TRUE.equals(lowStock)
+                        || "low".equals(dto.getStatus()) || "out".equals(dto.getStatus()))
                 .filter(dto -> normalizedQuery == null || matchesQuery(dto, normalizedQuery))
                 .toList();
     }

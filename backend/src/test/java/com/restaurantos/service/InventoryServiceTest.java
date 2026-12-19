@@ -21,6 +21,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -77,6 +78,35 @@ class InventoryServiceTest {
     @AfterEach
     void clearAuth() {
         SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    @DisplayName("getInventoryItems lowStock=true chỉ trả low/out, không param trả đủ")
+    void getInventoryItems_lowStockTrue_filtersLowAndOutOnly() {
+        List<InventoryItemEntity> items = List.of(
+                inventoryItem("Rau sống", "1.800", "3.000"),
+                inventoryItem("Trà lài", "0.400", "1.000"),
+                inventoryItem("Muối biển", "0.000", "1.000"),
+                inventoryItem("Thịt bò nạm", "16.500", "5.000"));
+        when(inventoryItemRepository.findAll(any(Sort.class))).thenReturn(items);
+
+        assertThat(inventoryService.getInventoryItems(null, null, true))
+                .extracting(dto -> dto.getName() + ":" + dto.getStatus())
+                .containsExactly("Rau sống:low", "Trà lài:low", "Muối biển:out");
+        assertThat(inventoryService.getInventoryItems(null, null, null)).hasSize(4);
+        assertThat(inventoryService.getInventoryItems(null, null, false)).hasSize(4);
+    }
+
+    private InventoryItemEntity inventoryItem(String name, String stock, String threshold) {
+        return InventoryItemEntity.builder()
+                .id(UUID.randomUUID())
+                .code("NL-" + name.hashCode())
+                .name(name)
+                .unit("kg")
+                .currentStock(new BigDecimal(stock))
+                .minimumThreshold(new BigDecimal(threshold))
+                .costPerUnit(10000L)
+                .build();
     }
 
     @Test

@@ -30,8 +30,9 @@ public class InventoryController {
     @GetMapping("/items")
     public ResponseEntity<ApiResponse<List<InventoryItemStockResponse>>> getInventoryItems(
             @RequestParam(required = false) String status,
-            @RequestParam(required = false) String q) {
-        return ResponseEntity.ok(ApiResponse.success(inventoryService.getInventoryItems(status, q)));
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) Boolean lowStock) {
+        return ResponseEntity.ok(ApiResponse.success(inventoryService.getInventoryItems(status, q, lowStock)));
     }
 
     @GetMapping("/items/{id}")

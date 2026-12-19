@@ -64,7 +64,7 @@ class InventoryControllerTest {
                 item("NL-SA", "Sả cây", "kg", "5.000", "2.000", 30000L, 150000L, "ok", supplierFreshId, "Chợ Hàn — Sạp Rau Củ")
         );
 
-        when(inventoryService.getInventoryItems(null, null)).thenReturn(items);
+        when(inventoryService.getInventoryItems(null, null, null)).thenReturn(items);
 
         mockMvc.perform(get("/api/v1/inventory/items"))
                 .andExpect(status().isOk())
@@ -78,7 +78,7 @@ class InventoryControllerTest {
     @WithMockUser(authorities = "INVENTORY:STOCK:VIEW")
     void getInventoryItems_searchByCoffee_returnsOneRow() throws Exception {
         UUID supplierMeatId = UUID.fromString("11111111-1111-1111-1111-111111111001");
-        when(inventoryService.getInventoryItems(null, "cà phê")).thenReturn(List.of(
+        when(inventoryService.getInventoryItems(null, "cà phê", null)).thenReturn(List.of(
                 item("NL-CAPHE", "Cà phê Robusta", "kg", "6.000", "2.000", 180000L, 1080000L, "ok", supplierMeatId, "NCC Thực Phẩm Miền Trung")
         ));
 
@@ -86,6 +86,20 @@ class InventoryControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(1))
                 .andExpect(jsonPath("$.data[0].code").value("NL-CAPHE"));
+    }
+
+    @Test
+    @WithMockUser(authorities = "INVENTORY:STOCK:VIEW")
+    void getInventoryItems_lowStockTrue_passesFlagToService() throws Exception {
+        UUID supplierId = UUID.fromString("11111111-1111-1111-1111-111111111001");
+        when(inventoryService.getInventoryItems(null, null, true)).thenReturn(List.of(
+                item("NL-TRA-LAI", "Trà lài", "kg", "0.500", "1.000", 220000L, 110000L, "low", supplierId, "NCC")
+        ));
+
+        mockMvc.perform(get("/api/v1/inventory/items").param("lowStock", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].status").value("low"));
     }
 
     @Test
