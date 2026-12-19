@@ -11,6 +11,7 @@ import {
   CalendarDays,
   Plus,
   Trash2,
+  ClipboardPenLine,
   X,
 } from 'lucide-react';
 import { formatVND } from '@/lib/utils';
@@ -20,6 +21,7 @@ import {
   AdminShiftRegistrationDto,
   adminHrInventoryService,
   AiRosterSuggestionDto,
+  PayrollAdjustmentCategory,
   WeeklyRosterDto,
 } from '@/services/adminHrInventoryService';
 
@@ -135,6 +137,56 @@ export default function AdminRosterPage() {
   } | null>(null);
 
   const [openShiftModalOpen, setOpenShiftModalOpen] = React.useState(false);
+  const [quickLogModalOpen, setQuickLogModalOpen] = React.useState(false);
+  const [quickLogForm, setQuickLogForm] = React.useState<{
+    staffId: string;
+    workDate: string;
+    category: PayrollAdjustmentCategory;
+    amountVnd: string;
+    reason: string;
+  }>(() => ({
+    staffId: '',
+    workDate: getTodayLocalIso(),
+    category: 'LATE_PENALTY',
+    amountVnd: '50000',
+    reason: '',
+  }));
+
+  const handleOpenQuickLogModal = () => {
+    setQuickLogForm({
+      staffId: roster?.staffRows[0]?.userId ?? '',
+      workDate: getTodayLocalIso(),
+      category: 'LATE_PENALTY',
+      amountVnd: '50000',
+      reason: '',
+    });
+    setQuickLogModalOpen(true);
+  };
+
+  const handleSubmitQuickLog = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amountVnd = Number.parseInt(quickLogForm.amountVnd.replace(/\D/g, ''), 10) || 0;
+    if (!quickLogForm.staffId || amountVnd < 1000 || !quickLogForm.reason.trim()) {
+      showToast('Vui lòng chọn nhân sự, nhập số tiền (≥ 1.000đ) và lý do.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await adminHrInventoryService.createPayrollAdjustment({
+        staffId: quickLogForm.staffId,
+        workDate: quickLogForm.workDate,
+        category: quickLogForm.category,
+        amountVnd,
+        reason: quickLogForm.reason.trim(),
+      });
+      setQuickLogModalOpen(false);
+      showToast('Đã ghi nhận lỗi/thưởng trong ca & tự động ánh xạ sang bảng lương tháng.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể ghi nhận lỗi/thưởng.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // Tự động đồng bộ đơn đăng ký ca / nghỉ phép / đổi ca khi quay lại tab hoặc định kỳ 15s lúc tab đang mở
   React.useEffect(() => {
@@ -376,7 +428,16 @@ export default function AdminRosterPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Lịch Phân Ca Tuần &amp; Phê Duyệt Nhân Sự</h1>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleOpenQuickLogModal}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-ops-bg text-ops-ink border border-ops-border rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <ClipboardPenLine className="h-3.5 w-3.5" />
+            Ghi Nhận Lỗi / Thưởng
+          </button>
           <button
             type="button"
             disabled={busy}
@@ -1077,6 +1138,146 @@ export default function AdminRosterPage() {
                 className="px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 {busy ? 'Đang tạo...' : 'Tạo ca trống'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {quickLogModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => void handleSubmitQuickLog(e)}
+            className="bg-white rounded-2xl border border-ops-border max-w-md w-full p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-ops-ink">Ghi Nhận Nhanh Lỗi / Thưởng Trong Ca</h2>
+                <p className="text-xs text-ops-muted mt-0.5">
+                  Tự động cộng dồn vào cột Khấu trừ / Thưởng trên Bảng Lương tháng tương ứng.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickLogModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-ops-bg cursor-pointer"
+              >
+                <X className="h-4 w-4 text-ops-muted" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: 'Đi trễ (-50k)', category: 'LATE_PENALTY' as const, amount: '50000', reason: 'Đi trễ ca làm việc' },
+                { label: 'Vi phạm (-100k)', category: 'VIOLATION' as const, amount: '100000', reason: 'Vi phạm nội quy trong ca' },
+                { label: 'Thưởng nóng (+100k)', category: 'BONUS' as const, amount: '100000', reason: 'Thưởng nóng phục vụ tốt' },
+                { label: 'Tạm ứng (-500k)', category: 'ADVANCE' as const, amount: '500000', reason: 'Tạm ứng lương' },
+              ].map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() =>
+                    setQuickLogForm((prev) => ({
+                      ...prev,
+                      category: p.category,
+                      amountVnd: p.amount,
+                      reason: p.reason,
+                    }))
+                  }
+                  className="px-2.5 py-1 rounded-full bg-ops-bg hover:bg-stone-200/80 border border-ops-border text-[11px] font-semibold text-ops-ink cursor-pointer"
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-ops-muted mb-1">Nhân sự</label>
+              <select
+                required
+                value={quickLogForm.staffId}
+                onChange={(e) => setQuickLogForm((p) => ({ ...p, staffId: e.target.value }))}
+                className="w-full px-3 py-2 border border-ops-border rounded-lg text-xs text-ops-ink bg-white"
+              >
+                <option value="">— Chọn nhân sự —</option>
+                {(roster?.staffRows ?? []).map((s) => (
+                  <option key={s.userId} value={s.userId}>
+                    {s.fullName} ({s.roleDisplayName})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-ops-muted mb-1">Ngày phát sinh</label>
+                <input
+                  type="date"
+                  required
+                  value={quickLogForm.workDate}
+                  onChange={(e) => setQuickLogForm((p) => ({ ...p, workDate: e.target.value }))}
+                  className="w-full px-3 py-2 border border-ops-border rounded-lg text-xs text-ops-ink bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ops-muted mb-1">Phân loại</label>
+                <select
+                  value={quickLogForm.category}
+                  onChange={(e) =>
+                    setQuickLogForm((p) => ({
+                      ...p,
+                      category: e.target.value as PayrollAdjustmentCategory,
+                    }))
+                  }
+                  className="w-full px-3 py-2 border border-ops-border rounded-lg text-xs text-ops-ink bg-white"
+                >
+                  <option value="LATE_PENALTY">Phạt đi trễ</option>
+                  <option value="VIOLATION">Phạt vi phạm</option>
+                  <option value="BONUS">Thưởng nóng</option>
+                  <option value="ADVANCE">Tạm ứng</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-ops-muted mb-1">Số tiền (VND)</label>
+              <input
+                type="number"
+                required
+                min={1000}
+                step={1000}
+                value={quickLogForm.amountVnd}
+                onChange={(e) => setQuickLogForm((p) => ({ ...p, amountVnd: e.target.value }))}
+                className="w-full px-3 py-2 border border-ops-border rounded-lg font-mono text-xs text-ops-ink bg-white text-right"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-ops-muted mb-1">Lý do chi tiết</label>
+              <textarea
+                required
+                rows={2}
+                value={quickLogForm.reason}
+                onChange={(e) => setQuickLogForm((p) => ({ ...p, reason: e.target.value }))}
+                placeholder="VD: Đi trễ 20 phút ca sáng"
+                className="w-full px-3 py-2 border border-ops-border rounded-lg text-xs text-ops-ink bg-white"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-ops-border">
+              <button
+                type="button"
+                onClick={() => setQuickLogModalOpen(false)}
+                className="px-3.5 py-2 border border-ops-border rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {busy ? 'Đang lưu...' : 'Lưu ghi nhận'}
               </button>
             </div>
           </form>

@@ -13,6 +13,7 @@ import com.restaurantos.entity.PurchaseOrderItemEntity;
 import com.restaurantos.entity.RawInventoryAuditEntity;
 import com.restaurantos.entity.RoleEntity;
 import com.restaurantos.entity.ShiftSwapEntity;
+import com.restaurantos.entity.StaffPayrollAdjustmentEntity;
 import com.restaurantos.entity.SupplierEntity;
 import com.restaurantos.entity.UserEntity;
 import com.restaurantos.entity.WorkShiftEntity;
@@ -26,6 +27,7 @@ import com.restaurantos.repository.PurchaseOrderItemRepository;
 import com.restaurantos.repository.PurchaseOrderRepository;
 import com.restaurantos.repository.RawInventoryAuditRepository;
 import com.restaurantos.repository.ShiftSwapRepository;
+import com.restaurantos.repository.StaffPayrollAdjustmentRepository;
 import com.restaurantos.repository.SupplierRepository;
 import com.restaurantos.repository.TipRecordRepository;
 import com.restaurantos.repository.UserRepository;
@@ -45,6 +47,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +57,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -73,6 +77,7 @@ class AdminPhase2ServiceTest {
     @Mock private ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
 
     @Mock private PayslipRepository payslipRepository;
+    @Mock private StaffPayrollAdjustmentRepository adjustmentRepository;
     @Mock private TipRecordRepository tipRecordRepository;
     @Mock private WorkShiftRepository workShiftRepository;
     @Mock private ShiftSwapRepository shiftSwapRepository;
@@ -89,7 +94,7 @@ class AdminPhase2ServiceTest {
 
     private AdminPayrollService newPayrollService() {
         return new AdminPayrollService(
-                payslipRepository, tipRecordRepository, workShiftRepository,
+                payslipRepository, adjustmentRepository, tipRecordRepository, workShiftRepository,
                 userRepository, authService, auditLogRepository);
     }
 
@@ -493,5 +498,131 @@ class AdminPhase2ServiceTest {
         ArgumentCaptor<AdminAuditLogEntity> auditCaptor = ArgumentCaptor.forClass(AdminAuditLogEntity.class);
         verify(auditLogRepository).save(auditCaptor.capture());
         assertThat(auditCaptor.getValue().getActionType()).isEqualTo("ROSTER_PUBLISHED");
+    }
+
+    @Test
+    void updatePayslipAdjustment_recalculatesNetSalaryAndRejectsFinal() {
+        UUID payslipId = UUID.randomUUID();
+        UUID staffId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+
+        PayslipEntity provisional = new PayslipEntity();
+        provisional.setId(payslipId);
+        provisional.setStaffId(staffId);
+        provisional.setStaffName("Võ Thanh Phục Vụ");
+        provisional.setMonth("2026-12");
+        provisional.setStatus("PROVISIONAL");
+        provisional.setPaymentStatus("EXPECTED");
+        provisional.setWorkedHours(100);
+        provisional.setHourlyRate(38_000L);
+        provisional.setBaseSalary(3_800_000L);
+        provisional.setAllowance(600_000L);
+        provisional.setTipAmount(200_000L);
+        provisional.setBhxhAmount(304_000L);
+        provisional.setBonus(0L);
+        provisional.setDeductions(0L);
+        provisional.setAdvanceAmount(0L);
+        provisional.setNetSalary(4_296_000L);
+
+        when(payslipRepository.findById(payslipId)).thenReturn(Optional.of(provisional));
+        when(payslipRepository.findByMonthOrderByStaffNameAsc("2026-12")).thenReturn(List.of(provisional));
+        when(userRepository.findAllById(any())).thenReturn(List.of());
+
+        AdminPayrollService service = newPayrollService();
+        AdminPayrollDtos.AdminPayrollSummaryResponse res = service.updatePayslipAdjustment(
+                payslipId,
+                new AdminPayrollDtos.UpdatePayslipAdjustmentRequest(300_000L, 100_000L, 500_000L, "Thưởng 300k, phạt đi trễ 100k"),
+                actorId
+        );
+
+        // 3_800_000 + 600_000 + 300_000 + 200_000 - 304_000 - 100_000 - 500_000 = 3_996_000
+        assertThat(provisional.getBonus()).isEqualTo(300_000L);
+        assertThat(provisional.getDeductions()).isEqualTo(100_000L);
+        assertThat(provisional.getAdvanceAmount()).isEqualTo(500_000L);
+        assertThat(provisional.getNetSalary()).isEqualTo(3_996_000L);
+        assertThat(provisional.getPaymentNote()).isEqualTo("Thưởng 300k, phạt đi trễ 100k");
+        assertThat(res.totalNetPayroll()).isEqualTo(3_996_000L);
+
+        // Khi đã chốt FINAL thì chặn 409 CONFLICT
+        provisional.setStatus("FINAL");
+        assertThatThrownBy(() -> service.updatePayslipAdjustment(
+                payslipId,
+                new AdminPayrollDtos.UpdatePayslipAdjustmentRequest(0L, 0L, 0L, null),
+                actorId
+        ))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
+    }
+
+    @Test
+    void createAndDeleteAdjustment_autoSyncsProvisionalPayslipAndRejectsLockedMonth() {
+        UUID staffId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+        RoleEntity waiterRole = new RoleEntity();
+        waiterRole.setCode("WAITER");
+        UserEntity staff = new UserEntity();
+        staff.setId(staffId);
+        staff.setFullName("Võ Thanh Phục Vụ");
+        staff.setEmployeeCode("BP201");
+        staff.setRole(waiterRole);
+
+        PayslipEntity payslip = new PayslipEntity();
+        payslip.setId(UUID.randomUUID());
+        payslip.setStaffId(staffId);
+        payslip.setStaffName("Võ Thanh Phục Vụ");
+        payslip.setMonth("2026-12");
+        payslip.setStatus("PROVISIONAL");
+        payslip.setBaseSalary(2_000_000L);
+        payslip.setAllowance(600_000L);
+        payslip.setTipAmount(100_000L);
+        payslip.setBhxhAmount(160_000L);
+        payslip.setNetSalary(2_540_000L);
+
+        List<StaffPayrollAdjustmentEntity> stored = new ArrayList<>();
+        when(userRepository.findById(staffId)).thenReturn(Optional.of(staff));
+        when(payslipRepository.findByMonthOrderByStaffNameAsc("2026-12")).thenReturn(List.of(payslip));
+        when(adjustmentRepository.save(any())).thenAnswer(inv -> {
+            StaffPayrollAdjustmentEntity e = inv.getArgument(0);
+            stored.add(e);
+            return e;
+        });
+        when(adjustmentRepository.findByMonthKeyAndStaffIdOrderByWorkDateAscCreatedAtAsc("2026-12", staffId))
+                .thenAnswer(inv -> List.copyOf(stored));
+
+        AdminPayrollService service = newPayrollService();
+        AdminPayrollDtos.PayrollAdjustmentItemDto lateLog = service.createAdjustment(
+                new AdminPayrollDtos.CreatePayrollAdjustmentRequest(
+                        staffId, LocalDate.of(2026, 12, 19), "LATE_PENALTY", 50_000L, "Đi trễ 20 phút"
+                ),
+                actorId
+        );
+
+        assertThat(payslip.getDeductions()).isEqualTo(50_000L);
+        assertThat(payslip.getNetSalary()).isEqualTo(2_490_000L);
+        assertThat(payslip.getPaymentNote()).contains("19/12").contains("Phạt đi trễ").contains("Đi trễ 20 phút");
+
+        // Xóa bản ghi -> tự hoàn lại netSalary ban đầu
+        StaffPayrollAdjustmentEntity savedEntity = stored.get(0);
+        when(adjustmentRepository.findById(lateLog.id())).thenReturn(Optional.of(savedEntity));
+        doAnswer(inv -> {
+            stored.remove(inv.getArgument(0));
+            return null;
+        }).when(adjustmentRepository).delete(savedEntity);
+
+        service.deleteAdjustment(lateLog.id(), actorId);
+        assertThat(payslip.getDeductions()).isEqualTo(0L);
+        assertThat(payslip.getNetSalary()).isEqualTo(2_540_000L);
+        assertThat(payslip.getPaymentNote()).isNull();
+
+        // Tháng đã chốt FINAL -> chặn 409 CONFLICT
+        payslip.setStatus("FINAL");
+        assertThatThrownBy(() -> service.createAdjustment(
+                new AdminPayrollDtos.CreatePayrollAdjustmentRequest(
+                        staffId, LocalDate.of(2026, 12, 20), "BONUS", 100_000L, "Thưởng nóng"
+                ),
+                actorId
+        ))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("409");
     }
 }
