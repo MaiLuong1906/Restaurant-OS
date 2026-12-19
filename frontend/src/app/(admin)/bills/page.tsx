@@ -7,7 +7,6 @@ import {
   Ban,
   Lock,
   X,
-  RefreshCw,
   Receipt,
   Printer,
   ChevronLeft,
@@ -182,14 +181,6 @@ export default function AdminBillsPage() {
         <div>
           <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Quản Lý Hóa Đơn & Duyệt Hủy / Hoàn Tiền</h1>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadBills()}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-ops-border rounded-lg text-xs font-semibold text-ops-ink hover:bg-ops-bg cursor-pointer self-start"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Làm mới
-        </button>
       </div>
 
       {/* KPI Cards */}

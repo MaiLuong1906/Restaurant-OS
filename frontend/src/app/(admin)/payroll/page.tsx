@@ -6,7 +6,6 @@ import {
   Lock,
   CheckCircle2,
   X,
-  RefreshCw,
 } from 'lucide-react';
 import { formatVND } from '@/lib/utils';
 import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
@@ -24,7 +23,6 @@ export default function AdminPayrollPage() {
   const [month, setMonth] = React.useState<string>(() => getCurrentMonthKey());
   const [tipPoolInput, setTipPoolInput] = React.useState<string>('0');
   const [payroll, setPayroll] = React.useState<AdminPayrollSummaryDto | null>(null);
-  const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [showPinModal, setShowPinModal] = React.useState(false);
@@ -33,17 +31,13 @@ export default function AdminPayrollPage() {
   const { toastMsg, showToast } = useAdminToast(3500);
 
   const loadPayroll = React.useCallback(async () => {
-    setLoading(true);
     setErrorMsg(null);
     try {
       const data = await adminHrInventoryService.getPayroll(month);
       setPayroll(data);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể tải bảng lương.');
-    } finally {
-      setLoading(false);
-    }
-  }, [month]);
+    }  }, [month]);
 
   React.useEffect(() => {
     void loadPayroll();
@@ -102,48 +96,36 @@ export default function AdminPayrollPage() {
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Bảng Lương Tự Động & Phân Bổ Quỹ Tip</h1>
-          <p className="text-sm text-ops-muted mt-0.5">
-            Tổng hợp giờ công từ lịch ca thực tế, chia Quỹ Tip theo tỷ lệ giờ làm & phát hành phiếu lương (UC_OWN_05)
-          </p>
-        </div>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Bảng Lương &amp; Phân Bổ Quỹ Thưởng</h1>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
           <input
             type="month"
             value={month}
             onChange={(e) => setMonth(e.target.value)}
-            className="px-3 py-2 text-xs bg-white border border-ops-border rounded-lg font-mono font-bold"
+            className="px-3 py-2 text-xs bg-white border border-ops-border rounded-lg font-mono font-bold shrink-0"
           />
-          <button
-            type="button"
-            onClick={() => void loadPayroll()}
-            className="p-2 bg-white border border-ops-border rounded-lg hover:bg-ops-bg cursor-pointer"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
           {!payroll?.isLocked && (
             <>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleGenerate()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Calculator className="h-3.5 w-3.5" />
-                Tính Lương & Chia Tip
+                Tính Lương
               </button>
               {entries.length > 0 && (
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => setShowPinModal(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Lock className="h-3.5 w-3.5" />
-                  Phê Duyệt & Khóa Lương
+                  Duyệt &amp; Khóa
                 </button>
               )}
             </>
@@ -153,23 +135,20 @@ export default function AdminPayrollPage() {
               type="button"
               disabled={busy}
               onClick={() => void handleMarkPaid()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
-              Xác Nhận Đã Chi Trả
+              Đã Chi Trả
             </button>
           )}
         </div>
       </div>
 
-      {/* Tip Pool Config */}
+      {/* Cấu hình Quỹ Thưởng */}
       {!payroll?.isLocked && (
         <div className="bg-white border border-ops-border rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="text-xs">
-            <strong className="text-ops-ink">Tổng Quỹ Tip tập trung kỳ {month} (nhập tay, VND):</strong>
-            <p className="text-ops-muted">
-              Nhập số tiền quỹ Tip đã kiểm đếm trong kỳ; hệ thống phân bổ khớp 100% theo tỷ trọng giờ công thực tế (Largest-Remainder).
-            </p>
+            <strong className="text-ops-ink">Tổng Quỹ Thưởng kỳ {month} (VND)</strong>
           </div>
           <input
             type="number"
@@ -194,9 +173,9 @@ export default function AdminPayrollPage() {
           }}
         />
         <KpiCard title="Tổng Giờ Công Toàn Quán" value={`${payroll?.totalWorkedHours ?? 0} giờ`} />
-        <KpiCard title="Tổng Quỹ Tip Đã Chia" value={formatVND(payroll?.totalTipPool ?? 0)} />
+        <KpiCard title="Tổng Quỹ Thưởng Đã Chia" value={formatVND(payroll?.totalTipPool ?? 0)} />
         <KpiCard
-          title="Tổng Thực Lĩnh (Net Payroll)"
+          title="Tổng Thực Lĩnh"
           value={formatVND(payroll?.totalNetPayroll ?? 0)}
           badge={{ text: 'VND', variant: 'success' }}
         />

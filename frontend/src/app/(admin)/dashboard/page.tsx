@@ -6,7 +6,6 @@ import {
   ArrowRight,
   ShieldAlert,
   Search,
-  RefreshCw,
   Flame,
   Clock,
   Zap,
@@ -15,12 +14,36 @@ import {
 import { formatVND } from '@/lib/utils';
 import { createStaffStompClient } from '@/lib/stomp';
 import { useAuthStore } from '@/stores/useAuthStore';
-import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
+import { AdminToast, useAdminToast, KpiCard, AdminPagination, useClientPagination } from '@/components/admin';
 import {
   adminOpsService,
   DashboardSummaryDto,
   KdsSlaMonitorDto,
 } from '@/services/adminOpsService';
+
+function formatItemStatusVi(status?: string | null): string {
+  switch ((status ?? '').toUpperCase()) {
+    case 'WAITING':
+      return 'Chờ chế biến';
+    case 'COOKING':
+    case 'PREPARING':
+      return 'Đang chế biến';
+    case 'READY':
+      return 'Sẵn sàng';
+    case 'SERVED':
+      return 'Đã phục vụ';
+    default:
+      return status || '—';
+  }
+}
+
+function formatApprovalTitleVi(title: string): string {
+  return title
+    .replace(/\(ANNUAL\)/gi, '(Nghỉ phép năm)')
+    .replace(/\(SICK\)/gi, '(Nghỉ ốm)')
+    .replace(/\(UNPAID\)/gi, '(Nghỉ không lương)')
+    .replace(/\(PERSONAL\)/gi, '(Nghỉ việc riêng)');
+}
 
 function formatTimeVn(iso?: string | null): string {
   if (!iso) return '—';
@@ -38,14 +61,12 @@ export default function AdminDashboardPage() {
   const [period, setPeriod] = React.useState<'live' | 'week' | 'month'>('live');
   const [summary, setSummary] = React.useState<DashboardSummaryDto | null>(null);
   const [sla, setSla] = React.useState<KdsSlaMonitorDto | null>(null);
-  const [loading, setLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [prioritizingId, setPrioritizingId] = React.useState<string | null>(null);
   const { toastMsg, showToast } = useAdminToast(3200);
 
   const loadAll = React.useCallback(async () => {
-    setLoading(true);
     setErrorMsg(null);
     try {
       const [sumRes, slaRes] = await Promise.all([
@@ -56,10 +77,7 @@ export default function AdminDashboardPage() {
       setSla(slaRes);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể tải dữ liệu Dashboard.');
-    } finally {
-      setLoading(false);
-    }
-  }, [period]);
+    }  }, [period]);
 
   React.useEffect(() => {
     void loadAll();
@@ -115,6 +133,8 @@ export default function AdminDashboardPage() {
     );
   }, [summary, searchQuery]);
 
+  const ordersPagination = useClientPagination(filteredOrders, 10);
+
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       {/* Header & Period Switcher */}
@@ -144,14 +164,6 @@ export default function AdminDashboardPage() {
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={() => void loadAll()}
-            className="p-2 bg-white border border-ops-border rounded-lg hover:bg-ops-bg cursor-pointer"
-            title="Làm mới dữ liệu"
-          >
-            <RefreshCw className={`h-4 w-4 text-ops-ink ${loading ? 'animate-spin' : ''}`} />
-          </button>
         </div>
       </div>
 
@@ -165,12 +177,10 @@ export default function AdminDashboardPage() {
           title="Doanh Thu Thực Tế"
           value={formatVND(summary?.revenue ?? 0)}
           badge={{ text: `${summary?.orderCount ?? 0} đơn`, variant: 'success' }}
-          subtext={`Bình quân/đơn: ${formatVND(summary?.avgOrderValue ?? 0)}`}
         />
         <KpiCard
-          title="Công Suất Bàn Đang Phục Vụ"
+          title="Công Suất Bàn Phục Vụ"
           value={`${summary?.occupiedTables ?? 0} / ${summary?.totalTables ?? 0}`}
-          subtext="Đồng bộ realtime từ sơ đồ bàn POS"
         />
         <KpiCard
           title="Thất Thoát Hủy / Hoàn Tiền"
@@ -181,29 +191,25 @@ export default function AdminDashboardPage() {
           }}
         />
         <KpiCard
-          title="Hàng Chờ Cần Quản Lý Xử Lý"
+          title="Chờ Quản Lý Xử Lý"
           value={String(summary?.pendingApprovalsCount ?? 0)}
           badge={{
             text: (summary?.pendingApprovalsCount ?? 0) > 0 ? 'Cần duyệt' : 'Ổn định',
             variant: (summary?.pendingApprovalsCount ?? 0) > 0 ? 'danger' : 'success',
           }}
-          subtext="Chốt ca lệch, nghỉ phép & tồn kho thấp"
         />
       </div>
 
-      {/* Main 2-column grid: KDS SLA Monitor (UC_MGR_03) + Pending Approvals */}
+      {/* Main 2-column grid: Giám sát bếp + Trung tâm phê duyệt */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* KDS SLA Monitor */}
+        {/* Giám sát tiến độ bếp */}
         <div className="lg:col-span-7 bg-white border border-ops-border rounded-xl p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-ops-ink flex items-center gap-2">
                 <Flame className="h-4 w-4 text-ops-brand" />
-                Giám Sát SLA Bếp KDS Thời Gian Thực (UC_MGR_03)
+                Giám Sát Tiến Độ Bếp
               </h2>
-              <p className="text-xs text-ops-muted">
-                Xanh ≤ 8p · Vàng 9–14p · Đỏ ≥ 15p · TB hiện tại: <strong>{sla?.avgWaitMinutes ?? 0} phút</strong>
-              </p>
             </div>
             <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold">
               <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
@@ -250,7 +256,7 @@ export default function AdminDashboardPage() {
                     </div>
                     <div className="text-[11px] text-ops-muted flex items-center gap-2 mt-0.5">
                       <Clock className="h-3 w-3" />
-                      <span>Đã chờ {item.elapsedMinutes} phút · Trạng thái: {item.status}</span>
+                      <span>Đã chờ {item.elapsedMinutes} phút · {formatItemStatusVi(item.status)}</span>
                       {item.allergyNote && <span className="text-rose-700 font-semibold">· Dị ứng: {item.allergyNote}</span>}
                     </div>
                   </div>
@@ -295,7 +301,7 @@ export default function AdminDashboardPage() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-xs font-bold text-ops-ink truncate">{item.title}</div>
+                      <div className="text-xs font-bold text-ops-ink truncate">{formatApprovalTitleVi(item.title)}</div>
                       <div className="text-[11px] text-ops-muted mt-0.5 line-clamp-2">{item.subtitle}</div>
                     </div>
                     <ArrowRight className="h-4 w-4 text-ops-brand shrink-0 mt-0.5" />
@@ -336,14 +342,14 @@ export default function AdminDashboardPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-ops-border">
-              {filteredOrders.length === 0 ? (
+              {ordersPagination.pageItems.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-ops-muted">
                     Chưa có đơn hàng nào.
                   </td>
                 </tr>
               ) : (
-                filteredOrders.map((ord) => (
+                ordersPagination.pageItems.map((ord) => (
                   <tr key={ord.id} className="hover:bg-ops-bg/50">
                     <td className="py-3 px-3">
                       <div className="font-mono font-bold text-ops-ink">{ord.code}</div>
@@ -366,6 +372,15 @@ export default function AdminDashboardPage() {
             </tbody>
           </table>
         </div>
+        <AdminPagination
+          page={ordersPagination.page}
+          totalPages={ordersPagination.totalPages}
+          totalItems={ordersPagination.totalItems}
+          pageSize={ordersPagination.pageSize}
+          onPageChange={ordersPagination.setPage}
+          onPageSizeChange={ordersPagination.setPageSize}
+          itemLabel="đơn hàng"
+        />
       </div>
 
       <AdminToast message={toastMsg} />

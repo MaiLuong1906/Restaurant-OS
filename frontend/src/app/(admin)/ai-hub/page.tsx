@@ -7,7 +7,6 @@ import {
   MessageSquareWarning,
   Building2,
   Printer,
-  RefreshCw,
   Plus,
   Trash2,
   Send,
@@ -18,7 +17,7 @@ import {
 import { formatVND, generateIdempotencyKey } from '@/lib/utils';
 import { PERMISSIONS } from '@/lib/rbac';
 import { useAuthStore } from '@/stores/useAuthStore';
-import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
+import { AdminToast, useAdminToast, KpiCard, AdminPagination, useClientPagination } from '@/components/admin';
 import {
   adminBranchAiService,
   BranchDto,
@@ -40,7 +39,6 @@ export default function AdminAiHubPage() {
   const [sentiment, setSentiment] = React.useState<SentimentDashboardDto | null>(null);
   const [branches, setBranches] = React.useState<BranchDto[]>([]);
   const [devices, setDevices] = React.useState<PosDeviceDto[]>([]);
-  const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
 
   // Review response inline state
@@ -71,12 +69,9 @@ export default function AdminAiHubPage() {
 
   const loadAll = React.useCallback(async () => {
     if (!canViewAi && !canManageBranchDevice) {
-      setLoading(false);
       return;
     }
-    setLoading(true);
-    try {
-      const tasks: Promise<unknown>[] = [];
+    const tasks: Promise<unknown>[] = [];
       const labels: ('forecast' | 'sentiment' | 'branches' | 'devices')[] = [];
       if (canViewAi) {
         tasks.push(adminBranchAiService.getDemandForecast(factor));
@@ -104,11 +99,8 @@ export default function AdminAiHubPage() {
         }
       });
       if (failedCount > 0) {
-        showToast(`Có ${failedCount} phân hệ không thể tải dữ liệu. Vui lòng thử Đồng bộ lại.`);
+        showToast(`Có ${failedCount} phân hệ không thể tải dữ liệu. Vui lòng thử lại sau.`);
       }
-    } finally {
-      setLoading(false);
-    }
   }, [canManageBranchDevice, canViewAi, factor, showToast]);
 
   React.useEffect(() => {
@@ -261,28 +253,20 @@ export default function AdminAiHubPage() {
     }
   };
 
+  const forecastItems = React.useMemo(() => forecast?.items ?? [], [forecast]);
+  const reviewItems = React.useMemo(() => sentiment?.reviews ?? [], [sentiment]);
+  const forecastPagination = useClientPagination(forecastItems, 10);
+  const reviewsPagination = useClientPagination(reviewItems, 10);
+
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Trung Tâm Tự Động Hóa, Chi Nhánh &amp; Thiết Bị LAN</h1>
-          <p className="text-sm text-ops-muted mt-0.5">
-            Dự báo định mức BOM &amp; Auto-PO (UC_OWN_10), Phân loại phản hồi theo quy tắc &amp; Cảnh báo đỏ (UC_OWN_11), Cấu hình Chi nhánh/VietQR/ESC-POS (UC_OWN_01)
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void loadAll()}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-ops-border rounded-lg text-xs font-semibold hover:bg-ops-bg cursor-pointer self-start"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Đồng bộ dữ liệu
-        </button>
+        <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Tự Động Hóa, Chi Nhánh &amp; Thiết Bị</h1>
       </div>
 
       {!canViewAi && !canManageBranchDevice ? (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-6 text-sm text-amber-900">
-          Tài khoản của bạn chưa được cấp quyền truy cập phân hệ Tự động hóa (AI) hoặc Cấu hình Chi nhánh/Thiết bị LAN.
+          Tài khoản của bạn chưa được cấp quyền truy cập phân hệ Tự động hóa hoặc Cấu hình Chi nhánh &amp; Thiết bị.
         </div>
       ) : (
         <>
@@ -292,10 +276,10 @@ export default function AdminAiHubPage() {
           [
             ...(canViewAi
               ? ([
-                  { id: 'forecast', label: 'Dự Báo BOM & Auto-PO', icon: ShoppingCart },
+                  { id: 'forecast', label: 'Dự Báo Kho & Nhập Hàng', icon: ShoppingCart },
                   {
                     id: 'sentiment',
-                    label: `Cảm Xúc & Cảnh Báo Đỏ (${sentiment?.unresolvedRedAlertsCount ?? 0})`,
+                    label: `Phản Hồi & Cảnh Báo Đỏ (${sentiment?.unresolvedRedAlertsCount ?? 0})`,
                     icon: MessageSquareWarning,
                   },
                 ] as const)
@@ -303,7 +287,7 @@ export default function AdminAiHubPage() {
             ...(canManageBranchDevice
               ? ([
                   { id: 'branches', label: `Chi Nhánh & VietQR (${branches.length})`, icon: Building2 },
-                  { id: 'devices', label: `Thiết Bị LAN (${devices.length})`, icon: Printer },
+                  { id: 'devices', label: `Thiết Bị In (${devices.length})`, icon: Printer },
                 ] as const)
               : []),
           ]
@@ -380,7 +364,7 @@ export default function AdminAiHubPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-ops-border">
-                {(forecast?.items ?? []).map((row) => (
+                {forecastPagination.pageItems.map((row) => (
                   <tr key={row.inventoryItemId} className="hover:bg-ops-bg/50">
                     <td className="py-3 px-3">
                       <div className="font-bold text-ops-ink">{row.itemName}</div>
@@ -398,9 +382,9 @@ export default function AdminAiHubPage() {
                     <td className="py-3 px-3 text-right font-mono font-bold">
                       {formatVND(row.estimatedReorderCostVnd)}
                     </td>
-                    <td className="py-3 px-3">
+                    <td className="py-3 px-3 whitespace-nowrap">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${
                           row.urgency === 'CRITICAL'
                             ? 'bg-rose-50 text-rose-800 border-rose-200'
                             : row.urgency === 'RECOMMENDED'
@@ -408,13 +392,26 @@ export default function AdminAiHubPage() {
                             : 'bg-emerald-50 text-emerald-800 border-emerald-200'
                         }`}
                       >
-                        {row.urgency}
+                        {row.urgency === 'CRITICAL'
+                          ? 'Cần nhập gấp'
+                          : row.urgency === 'RECOMMENDED'
+                          ? 'Nên nhập thêm'
+                          : 'Đủ dùng'}
                       </span>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            <AdminPagination
+              page={forecastPagination.page}
+              totalPages={forecastPagination.totalPages}
+              totalItems={forecastPagination.totalItems}
+              pageSize={forecastPagination.pageSize}
+              onPageChange={forecastPagination.setPage}
+              onPageSizeChange={forecastPagination.setPageSize}
+              itemLabel="nguyên liệu"
+            />
           </div>
         </div>
       )}
@@ -454,7 +451,7 @@ export default function AdminAiHubPage() {
                 Chưa có đánh giá nào từ thực khách.
               </div>
             ) : (
-              sentiment!.reviews.map((rev) => (
+              reviewsPagination.pageItems.map((rev) => (
                 <div
                   key={rev.id}
                   className={`bg-white border rounded-xl p-4 space-y-2.5 ${
@@ -466,7 +463,7 @@ export default function AdminAiHubPage() {
                       {rev.isRedAlert && !rev.resolvedAt && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-700 text-white text-[10px] font-bold">
                           <AlertTriangle className="h-3 w-3" />
-                          RED ALERT
+                          CẢNH BÁO ĐỎ
                         </span>
                       )}
                       <strong className="text-ops-ink">{rev.customerName}</strong>
@@ -520,6 +517,15 @@ export default function AdminAiHubPage() {
               ))
             )}
           </div>
+          <AdminPagination
+            page={reviewsPagination.page}
+            totalPages={reviewsPagination.totalPages}
+            totalItems={reviewsPagination.totalItems}
+            pageSize={reviewsPagination.pageSize}
+            onPageChange={reviewsPagination.setPage}
+            onPageSizeChange={reviewsPagination.setPageSize}
+            itemLabel="đánh giá"
+          />
         </div>
       )}
 

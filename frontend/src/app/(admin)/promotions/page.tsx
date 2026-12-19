@@ -9,7 +9,6 @@ import {
   Power,
   X,
   Clock,
-  RefreshCw,
 } from 'lucide-react';
 import { formatVND } from '@/lib/utils';
 import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
@@ -41,7 +40,6 @@ function toDatetimeLocal(iso?: string | null): string {
 
 export default function AdminPromotionsPage() {
   const [promos, setPromos] = React.useState<PromotionDto[]>([]);
-  const [loading, setLoading] = React.useState(true);
   const [modalOpen, setModalOpen] = React.useState(false);
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
@@ -64,15 +62,11 @@ export default function AdminPromotionsPage() {
   const { toastMsg, showToast } = useAdminToast(3500);
 
   const loadPromos = React.useCallback(async () => {
-    setLoading(true);
     try {
       setPromos(await adminFinancePromoService.listPromotions());
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể tải danh sách khuyến mãi.');
-    } finally {
-      setLoading(false);
-    }
-  }, [showToast]);
+    }  }, [showToast]);
 
   React.useEffect(() => {
     void loadPromos();
@@ -196,28 +190,16 @@ export default function AdminPromotionsPage() {
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Khuyến Mãi Happy Hour &amp; Chiết Khấu Giỏ Hàng</h1>
-          <p className="text-sm text-ops-muted mt-0.5">
-            Thiết lập chiến dịch tự động theo khung giờ vàng, danh mục món, thời gian hiệu lực &amp; trần ngân sách (UC_OWN_08)
-          </p>
-        </div>
+        <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Khuyến Mãi Giờ Vàng &amp; Chiết Khấu</h1>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void loadPromos()}
-            className="p-2 bg-white border border-ops-border rounded-lg hover:bg-ops-bg cursor-pointer"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
-            Tạo Chiến Dịch Mới
+            Tạo Chiến Dịch
           </button>
         </div>
       </div>
@@ -227,9 +209,9 @@ export default function AdminPromotionsPage() {
         <KpiCard
           title="Đang Kích Hoạt"
           value={String(activeCount)}
-          badge={{ text: 'LIVE', variant: activeCount > 0 ? 'success' : 'warning' }}
+          badge={{ text: activeCount > 0 ? 'Đang chạy' : 'Tạm ngưng', variant: activeCount > 0 ? 'success' : 'warning' }}
         />
-        <KpiCard title="Tổng Trần Ngân Sách Khuyến Mãi" value={formatVND(totalBudgetCap)} />
+        <KpiCard title="Tổng Ngân Sách Khuyến Mãi" value={formatVND(totalBudgetCap)} />
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
