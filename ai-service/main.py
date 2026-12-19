@@ -11,7 +11,7 @@ import json
 import uuid
 
 from config import get_settings
-from services.chat_engine import ChatEngine, apply_final_text_guards
+from services.chat_engine import ChatEngine, prepare_stream_item
 from services.logger import ChatLogger
 
 logger = logging.getLogger(__name__)
@@ -150,20 +150,9 @@ async def chat_stream(req: ChatRequest):
             return next(stream_iter, sentinel)
 
         def _prepare(item):
-            # Chốt chặn cuối cho text; thẻ món bỏ ảnh base64 lớn để stream nhẹ,
-            # widget tự dùng ảnh fallback khi imageUrl rỗng.
-            if item["event"] == "text":
-                return {"event": "text", "data": apply_final_text_guards(req.message, item["data"])}
-            if item["event"] == "dish_card":
-                try:
-                    dish = json.loads(item["data"])
-                    img = dish.get("imageUrl") or ""
-                    if isinstance(img, str) and img.startswith("data:") and len(img) > 20000:
-                        dish["imageUrl"] = None
-                        return {"event": "dish_card", "data": json.dumps(dish, ensure_ascii=False)}
-                except Exception:
-                    pass
-            return {"event": item["event"], "data": item["data"]}
+            # Text qua chốt chặn cuối; thẻ món giữ nguyên imageUrl gốc
+            # (kể cả base64 lớn) để widget hiện ảnh món thật.
+            return prepare_stream_item(req.message, item)
 
         try:
             while True:

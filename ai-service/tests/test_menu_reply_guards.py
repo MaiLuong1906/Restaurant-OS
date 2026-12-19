@@ -189,3 +189,22 @@ def test_abandon_booking_request_intent():
     assert is_abandon_booking_request("không đặt nữa đâu")
     assert is_abandon_booking_request("hủy yêu cầu giúp mình")
     assert not is_abandon_booking_request("Đặt bàn tối nay cho 4 người")
+
+
+def test_dish_card_keeps_original_large_base64_image_url():
+    """Thẻ món phải giữ imageUrl gốc kể cả base64 >20KB, không bỏ thành None
+    (widget sẽ hiện ảnh fallback chung thay vì ảnh món thật)."""
+    import json
+
+    from services.chat_engine import prepare_stream_item
+
+    image_url = "data:image/jpeg;base64," + "A" * 30000
+    item = {
+        "event": "dish_card",
+        "data": json.dumps(
+            {"name": "Phở Bò Tái", "imageUrl": image_url}, ensure_ascii=False
+        ),
+    }
+    prepared = prepare_stream_item("Quán có món gì ngon?", item)
+    assert prepared["event"] == "dish_card"
+    assert json.loads(prepared["data"])["imageUrl"] == image_url

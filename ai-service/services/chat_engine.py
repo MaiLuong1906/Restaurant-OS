@@ -156,6 +156,14 @@ def apply_final_text_guards(user_message: str, final_text: str) -> str:
     return text
 
 
+def prepare_stream_item(user_message: str, item: dict) -> dict:
+    """Chốt chặn cuối trước khi phát SSE: text qua guard; thẻ món giữ nguyên
+    imageUrl gốc (kể cả ảnh base64 lớn) để widget hiện ảnh món thật,
+    không thay bằng ảnh fallback chung."""
+    if item["event"] == "text":
+        return {"event": "text", "data": apply_final_text_guards(user_message, item["data"])}
+    return {"event": item["event"], "data": item["data"]}
+
 
 ALLERGEN_TERMS = [
     ("mắm tôm", "shrimp paste", ["mắm tôm", "mam tom", "shrimp paste"]),
