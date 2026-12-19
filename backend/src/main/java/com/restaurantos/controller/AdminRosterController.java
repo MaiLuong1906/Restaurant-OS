@@ -1,9 +1,11 @@
 package com.restaurantos.controller;
 
 import com.restaurantos.common.dto.ApiResponse;
+import com.restaurantos.common.dto.OpenShiftDto;
 import com.restaurantos.dto.admin.AdminRosterDtos;
 import com.restaurantos.entity.UserEntity;
 import com.restaurantos.service.AdminRosterService;
+import com.restaurantos.service.StaffScheduleService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -12,6 +14,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -34,6 +37,7 @@ import java.util.UUID;
 public class AdminRosterController {
 
     private final AdminRosterService adminRosterService;
+    private final StaffScheduleService staffScheduleService;
 
     @GetMapping
     @PreAuthorize("hasAuthority('HR:ROSTER_SHIFT:CREATE_APPROVE')")
@@ -68,6 +72,70 @@ public class AdminRosterController {
         return ResponseEntity.ok(ApiResponse.success(
                 adminRosterService.setDayShifts(request, currentUser != null ? currentUser.getId() : null),
                 "Cập nhật lịch ca trong ngày thành công"));
+    }
+
+    @GetMapping("/open-shifts")
+    @PreAuthorize("hasAuthority('HR:ROSTER_SHIFT:CREATE_APPROVE')")
+    @Operation(summary = "Lấy danh sách ca trống đang mở đăng ký trong tuần")
+    public ResponseEntity<ApiResponse<List<OpenShiftDto>>> listOpenShiftsForWeek(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate weekStart
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                staffScheduleService.listOpenShiftsForWeek(weekStart),
+                "Lấy danh sách ca trống thành công"));
+    }
+
+    @PostMapping("/open-shifts")
+    @PreAuthorize("hasAuthority('HR:ROSTER_SHIFT:CREATE_APPROVE')")
+    @Operation(summary = "Quản lý mở ca trống cho nhân viên đăng ký")
+    public ResponseEntity<ApiResponse<OpenShiftDto>> createOpenShift(
+            @RequestBody StaffScheduleService.CreateOpenShiftRequest request,
+            @AuthenticationPrincipal UserEntity currentUser
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                staffScheduleService.createOpenShift(request, currentUser != null ? currentUser.getId() : null),
+                "Đã mở ca trống cho nhân viên đăng ký"));
+    }
+
+    @DeleteMapping("/open-shifts/{id}")
+    @PreAuthorize("hasAuthority('HR:ROSTER_SHIFT:CREATE_APPROVE')")
+    @Operation(summary = "Quản lý xóa ca trống chưa có nhân viên đăng ký")
+    public ResponseEntity<ApiResponse<Void>> deleteOpenShift(@PathVariable UUID id) {
+        staffScheduleService.deleteOpenShift(id);
+        return ResponseEntity.ok(ApiResponse.success(null, "Đã xóa ca trống thành công"));
+    }
+
+    @GetMapping("/shift-registrations")
+    @PreAuthorize("hasAuthority('HR:ROSTER_SHIFT:CREATE_APPROVE')")
+    @Operation(summary = "Lấy danh sách đơn đăng ký ca trống của nhân viên trong tuần")
+    public ResponseEntity<ApiResponse<List<StaffScheduleService.AdminShiftRegistrationDto>>> listShiftRegistrations(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate weekStart
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                staffScheduleService.listShiftRegistrationsForWeek(weekStart),
+                "Lấy danh sách đơn đăng ký ca trống thành công"));
+    }
+
+    @PatchMapping("/shift-registrations/{id}/approve")
+    @PreAuthorize("hasAuthority('HR:ROSTER_SHIFT:CREATE_APPROVE')")
+    @Operation(summary = "Phê duyệt đơn đăng ký ca trống và tự động thêm vào lịch tuần")
+    public ResponseEntity<ApiResponse<StaffScheduleService.AdminShiftRegistrationDto>> approveShiftRegistration(
+            @PathVariable UUID id
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                staffScheduleService.approveShiftRegistration(id),
+                "Đã phê duyệt đăng ký ca và cập nhật lên lịch tuần"));
+    }
+
+    @PatchMapping("/shift-registrations/{id}/reject")
+    @PreAuthorize("hasAuthority('HR:ROSTER_SHIFT:CREATE_APPROVE')")
+    @Operation(summary = "Từ chối đơn đăng ký ca trống và hoàn trả chỗ trống")
+    public ResponseEntity<ApiResponse<StaffScheduleService.AdminShiftRegistrationDto>> rejectShiftRegistration(
+            @PathVariable UUID id
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                staffScheduleService.rejectShiftRegistration(id),
+                "Đã từ chối đăng ký ca và hoàn trả chỗ trống"));
     }
 
     @PostMapping("/publish")

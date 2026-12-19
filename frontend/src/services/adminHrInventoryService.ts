@@ -40,6 +40,37 @@ export interface AdminLeaveDto {
   affectedShifts?: number | null;
 }
 
+export interface AdminOpenShiftDto {
+  id: string;
+  dateKey: string;
+  startTime: string;
+  endTime: string;
+  role: string;
+  title: string;
+  zone: string;
+  slotsTotal: number;
+  slotsTaken: number;
+  postedById?: string;
+  note?: string | null;
+}
+
+export interface AdminShiftRegistrationDto {
+  id: string;
+  staffId: string;
+  staffName: string;
+  staffRole: string;
+  openShiftId: string;
+  dateKey: string;
+  shiftTitle: string;
+  startTime: string;
+  endTime: string;
+  zone: string;
+  role: string;
+  status: string;
+  note?: string | null;
+  createdAt?: string | null;
+}
+
 export interface ShiftSwapAdminDto {
   id: string;
   requesterId: string;
@@ -225,6 +256,49 @@ export const adminHrInventoryService = {
 
   rejectShiftSwap(swapId: string): Promise<ShiftSwapAdminDto> {
     return fetchApi<ShiftSwapAdminDto>(`/admin/roster/shift-swaps/${swapId}/reject`, {
+      method: 'PATCH',
+    });
+  },
+
+  getOpenShifts(weekStart?: string): Promise<AdminOpenShiftDto[]> {
+    const qs = weekStart ? `?weekStart=${encodeURIComponent(weekStart)}` : '';
+    return fetchApi<AdminOpenShiftDto[]>(`/admin/roster/open-shifts${qs}`);
+  },
+
+  createOpenShift(payload: {
+    dateKey: string;
+    shiftType: string;
+    role: string;
+    title?: string;
+    zone?: string;
+    slotsTotal: number;
+    note?: string;
+  }): Promise<AdminOpenShiftDto> {
+    return fetchApi<AdminOpenShiftDto>('/admin/roster/open-shifts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteOpenShift(openShiftId: string): Promise<void> {
+    return fetchApi<void>(`/admin/roster/open-shifts/${openShiftId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  getShiftRegistrations(weekStart?: string): Promise<AdminShiftRegistrationDto[]> {
+    const qs = weekStart ? `?weekStart=${encodeURIComponent(weekStart)}` : '';
+    return fetchApi<AdminShiftRegistrationDto[]>(`/admin/roster/shift-registrations${qs}`);
+  },
+
+  approveShiftRegistration(registrationId: string): Promise<AdminShiftRegistrationDto> {
+    return fetchApi<AdminShiftRegistrationDto>(`/admin/roster/shift-registrations/${registrationId}/approve`, {
+      method: 'PATCH',
+    });
+  },
+
+  rejectShiftRegistration(registrationId: string): Promise<AdminShiftRegistrationDto> {
+    return fetchApi<AdminShiftRegistrationDto>(`/admin/roster/shift-registrations/${registrationId}/reject`, {
       method: 'PATCH',
     });
   },

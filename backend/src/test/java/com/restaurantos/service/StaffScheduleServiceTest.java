@@ -50,7 +50,7 @@ class StaffScheduleServiceTest {
     void setUp() {
         shiftId = UUID.randomUUID();
         staffId = UUID.randomUUID();
-        dateKey = LocalDate.of(2026, 11, 25);
+        dateKey = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(1);
 
         sampleOpenShift = new OpenShiftEntity(
                 shiftId,

@@ -13,5 +13,6 @@ public interface ShiftRegistrationRepository extends JpaRepository<ShiftRegistra
     Optional<ShiftRegistrationEntity> findByIdempotencyKey(String idempotencyKey);
     List<ShiftRegistrationEntity> findByStaffIdAndDateKey(UUID staffId, LocalDate dateKey);
     List<ShiftRegistrationEntity> findByStaffIdAndDateKeyBetween(UUID staffId, LocalDate from, LocalDate to);
+    List<ShiftRegistrationEntity> findByDateKeyBetween(LocalDate from, LocalDate to);
     List<ShiftRegistrationEntity> findByOpenShiftId(UUID openShiftId);
 }

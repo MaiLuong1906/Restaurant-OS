@@ -9,11 +9,15 @@ import {
   XCircle,
   Send,
   CalendarDays,
+  Plus,
+  Trash2,
   X,
 } from 'lucide-react';
 import { formatVND } from '@/lib/utils';
 import { AdminToast, useAdminToast, KpiCard } from '@/components/admin';
 import {
+  AdminOpenShiftDto,
+  AdminShiftRegistrationDto,
   adminHrInventoryService,
   AiRosterSuggestionDto,
   WeeklyRosterDto,
@@ -79,9 +83,19 @@ function getMondayIso(date = new Date()): string {
   return d.toISOString().slice(0, 10);
 }
 
+function getTodayLocalIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export default function AdminRosterPage() {
   const [weekStart, setWeekStart] = React.useState<string>(() => getMondayIso());
   const [roster, setRoster] = React.useState<WeeklyRosterDto | null>(null);
+  const [openShifts, setOpenShifts] = React.useState<AdminOpenShiftDto[]>([]);
+  const [shiftRegistrations, setShiftRegistrations] = React.useState<AdminShiftRegistrationDto[]>([]);
   const [deptFilter, setDeptFilter] = React.useState<string>('ALL');
   const [busy, setBusy] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
@@ -91,11 +105,18 @@ export default function AdminRosterPage() {
   const loadRoster = React.useCallback(async () => {
     setErrorMsg(null);
     try {
-      const data = await adminHrInventoryService.getWeeklyRoster(weekStart);
+      const [data, openList, regList] = await Promise.all([
+        adminHrInventoryService.getWeeklyRoster(weekStart),
+        adminHrInventoryService.getOpenShifts(weekStart),
+        adminHrInventoryService.getShiftRegistrations(weekStart),
+      ]);
       setRoster(data);
+      setOpenShifts(openList);
+      setShiftRegistrations(regList);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể tải lịch phân ca.');
-    }  }, [weekStart]);
+    }
+  }, [weekStart]);
 
   React.useEffect(() => {
     void loadRoster();
@@ -112,6 +133,105 @@ export default function AdminRosterPage() {
     shiftDate: string;
     selectedTypes: string[];
   } | null>(null);
+
+  const [openShiftModalOpen, setOpenShiftModalOpen] = React.useState(false);
+
+  // Tự động đồng bộ đơn đăng ký ca / nghỉ phép / đổi ca khi quay lại tab hoặc định kỳ 15s lúc tab đang mở
+  React.useEffect(() => {
+    const syncIfVisible = () => {
+      if (document.visibilityState === 'visible' && !busy && !editingDay && !openShiftModalOpen) {
+        void loadRoster();
+      }
+    };
+    window.addEventListener('focus', syncIfVisible);
+    document.addEventListener('visibilitychange', syncIfVisible);
+    const intervalId = window.setInterval(syncIfVisible, 15000);
+    return () => {
+      window.removeEventListener('focus', syncIfVisible);
+      document.removeEventListener('visibilitychange', syncIfVisible);
+      window.clearInterval(intervalId);
+    };
+  }, [loadRoster, busy, editingDay, openShiftModalOpen]);
+  const [openShiftForm, setOpenShiftForm] = React.useState<{
+    dateKey: string;
+    shiftType: string;
+    role: string;
+    slotsTotal: number;
+    zone: string;
+    note: string;
+  }>(() => ({
+    dateKey: getTodayLocalIso(),
+    shiftType: 'AFTERNOON',
+    role: 'WAITER',
+    slotsTotal: 2,
+    zone: 'Sảnh chính',
+    note: '',
+  }));
+
+  const handleOpenCreateOpenShiftModal = () => {
+    setOpenShiftForm({
+      dateKey: getTodayLocalIso(),
+      shiftType: 'AFTERNOON',
+      role: 'WAITER',
+      slotsTotal: 2,
+      zone: 'Sảnh chính',
+      note: '',
+    });
+    setOpenShiftModalOpen(true);
+  };
+
+  const handleCreateOpenShift = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await adminHrInventoryService.createOpenShift({
+        dateKey: openShiftForm.dateKey,
+        shiftType: openShiftForm.shiftType,
+        role: openShiftForm.role,
+        slotsTotal: Number(openShiftForm.slotsTotal) || 1,
+        zone: openShiftForm.zone.trim() || 'Sảnh chính',
+        note: openShiftForm.note.trim() || undefined,
+      });
+      setOpenShiftModalOpen(false);
+      await loadRoster();
+      showToast('Đã mở ca trống mới để nhân viên đăng ký.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể mở ca trống mới.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteOpenShift = async (openShiftId: string) => {
+    setBusy(true);
+    try {
+      await adminHrInventoryService.deleteOpenShift(openShiftId);
+      await loadRoster();
+      showToast('Đã xóa ca trống.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể xóa ca trống.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRegistrationAction = async (id: string, action: 'approve' | 'reject') => {
+    setBusy(true);
+    try {
+      if (action === 'approve') {
+        await adminHrInventoryService.approveShiftRegistration(id);
+        showToast('Đã phê duyệt đăng ký ca & tự động cập nhật lên lịch tuần.');
+      } else {
+        await adminHrInventoryService.rejectShiftRegistration(id);
+        showToast('Đã từ chối đăng ký ca & hoàn trả chỗ trống.');
+      }
+      await loadRoster();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Thao tác duyệt đăng ký ca thất bại.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleOpenDayEditor = (
     userId: string,
@@ -257,6 +377,15 @@ export default function AdminRosterPage() {
         <h1 className="text-2xl font-bold text-ops-ink tracking-tight">Lịch Phân Ca Tuần &amp; Phê Duyệt Nhân Sự</h1>
 
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleOpenCreateOpenShiftModal}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-ops-bg text-ops-ink border border-ops-border rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Mở Ca Trống
+          </button>
           <button
             type="button"
             disabled={busy}
@@ -424,6 +553,152 @@ export default function AdminRosterPage() {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Open Shifts Currently Published For Registration */}
+      <div className="bg-white border border-ops-border rounded-xl p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-bold text-ops-ink">
+            Ca Trống Đang Mở Đăng Ký ({openShifts.length})
+          </h2>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleOpenCreateOpenShiftModal}
+            className="inline-flex items-center gap-1 px-3 py-1.5 bg-ops-bg hover:bg-stone-200/70 text-ops-ink border border-ops-border rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Mở thêm ca
+          </button>
+        </div>
+
+        {openShifts.length === 0 ? (
+          <p className="text-xs text-ops-muted py-4 text-center">
+            Chưa có ca trống nào được mở trong tuần này.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {openShifts.map((os) => {
+              const isFull = os.slotsTaken >= os.slotsTotal;
+              const startStr = os.startTime.slice(0, 5);
+              const endStr = os.endTime.slice(0, 5);
+              return (
+                <div
+                  key={os.id}
+                  className="p-3 rounded-lg border border-ops-border bg-ops-bg/50 flex items-start justify-between gap-2 text-xs"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-mono font-bold text-ops-ink">{os.dateKey}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-white border border-ops-border font-semibold text-ops-brand text-[10px]">
+                        {ROLE_LABELS_VI[os.role] ?? os.role}
+                      </span>
+                    </div>
+                    <div className="font-bold text-ops-ink">
+                      {os.title} ({startStr}–{endStr})
+                    </div>
+                    <div className="text-[11px] text-ops-muted">
+                      {os.zone} ·{' '}
+                      <span className={isFull ? 'text-rose-600 font-bold' : 'text-emerald-700 font-bold'}>
+                        Đã đăng ký {os.slotsTaken}/{os.slotsTotal}
+                      </span>
+                    </div>
+                    {os.note && (
+                      <div className="text-[11px] text-ops-muted italic truncate" title={os.note}>
+                        “{os.note}”
+                      </div>
+                    )}
+                  </div>
+                  {os.slotsTaken === 0 && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      title="Xóa ca trống"
+                      onClick={() => void handleDeleteOpenShift(os.id)}
+                      className="p-1.5 rounded-lg text-ops-muted hover:text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Shift Registration Approvals */}
+      <div className="bg-white border border-ops-border rounded-xl p-5 space-y-3">
+        <h2 className="text-base font-bold text-ops-ink">
+          Đơn Đăng Ký Ca Trống ({shiftRegistrations.filter((r) => r.status === 'PENDING' || r.status === 'REGISTERED').length} chờ duyệt)
+        </h2>
+        {shiftRegistrations.length === 0 ? (
+          <p className="text-xs text-ops-muted py-4 text-center">
+            Chưa có nhân viên nào đăng ký ca trống trong tuần này.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-80 overflow-y-auto">
+            {shiftRegistrations.map((reg) => {
+              const isPending = reg.status === 'PENDING' || reg.status === 'REGISTERED';
+              const statusLabel = isPending
+                ? 'Chờ duyệt'
+                : reg.status === 'APPROVED'
+                  ? 'Đã duyệt'
+                  : 'Từ chối';
+              const statusClass = isPending
+                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                : reg.status === 'APPROVED'
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-rose-50 text-rose-700 border-rose-200';
+
+              return (
+                <div
+                  key={reg.id}
+                  className="p-3 rounded-lg border border-ops-border bg-ops-bg/60 space-y-2 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-ops-ink">
+                      {reg.staffName} ·{' '}
+                      <span className="font-semibold text-ops-brand">
+                        {ROLE_LABELS_VI[reg.staffRole] ?? reg.staffRole}
+                      </span>
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusClass}`}>
+                      {statusLabel}
+                    </span>
+                  </div>
+                  <div className="text-ops-muted">
+                    <span className="font-mono font-semibold text-ops-ink">{reg.dateKey}</span> ·{' '}
+                    {reg.shiftTitle} ({reg.startTime}–{reg.endTime}) · {reg.zone}
+                    {reg.note ? ` · “${reg.note}”` : ''}
+                  </div>
+                  {isPending && (
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleRegistrationAction(reg.id, 'reject')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-rose-200 text-rose-700 rounded text-[11px] font-bold cursor-pointer"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        Từ chối
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleRegistrationAction(reg.id, 'approve')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-700 text-white rounded text-[11px] font-bold cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Phê duyệt
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Approvals: Leaves & Shift Swaps */}
@@ -680,6 +955,125 @@ export default function AdminRosterPage() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {openShiftModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => void handleCreateOpenShift(e)}
+            className="bg-white rounded-2xl border border-ops-border max-w-md w-full p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-ops-ink">Mở Ca Trống Cho Nhân Viên Đăng Ký</h2>
+                <p className="text-xs text-ops-muted mt-0.5">
+                  Ca mở sẽ hiển thị ngay tại mục Đăng ký ca của nhân viên theo vai trò.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpenShiftModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-ops-bg cursor-pointer"
+              >
+                <X className="h-4 w-4 text-ops-muted" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-ops-muted mb-1">Ngày làm việc</label>
+                <input
+                  type="date"
+                  required
+                  min={getTodayLocalIso()}
+                  value={openShiftForm.dateKey}
+                  onChange={(e) => setOpenShiftForm((p) => ({ ...p, dateKey: e.target.value }))}
+                  className="w-full px-3 py-2 border border-ops-border rounded-lg text-xs text-ops-ink bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ops-muted mb-1">Khung ca</label>
+                <select
+                  value={openShiftForm.shiftType}
+                  onChange={(e) => setOpenShiftForm((p) => ({ ...p, shiftType: e.target.value }))}
+                  className="w-full px-3 py-2 border border-ops-border rounded-lg text-xs text-ops-ink bg-white"
+                >
+                  {SHIFT_OPTIONS.filter((o) => o.code !== 'OFF').map((o) => (
+                    <option key={o.code} value={o.code}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ops-muted mb-1">Vai trò cần tuyển</label>
+                <select
+                  value={openShiftForm.role}
+                  onChange={(e) => setOpenShiftForm((p) => ({ ...p, role: e.target.value }))}
+                  className="w-full px-3 py-2 border border-ops-border rounded-lg text-xs text-ops-ink bg-white"
+                >
+                  <option value="WAITER">Phục vụ</option>
+                  <option value="CASHIER">Thu ngân</option>
+                  <option value="CHEF">Đầu bếp</option>
+                  <option value="STAFF">Nhân viên chung</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ops-muted mb-1">Số lượng cần</label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={50}
+                  value={openShiftForm.slotsTotal}
+                  onChange={(e) =>
+                    setOpenShiftForm((p) => ({ ...p, slotsTotal: Math.max(1, Number(e.target.value) || 1) }))
+                  }
+                  className="w-full px-3 py-2 border border-ops-border rounded-lg text-xs text-ops-ink bg-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-ops-muted mb-1">Khu vực làm việc</label>
+              <input
+                type="text"
+                value={openShiftForm.zone}
+                onChange={(e) => setOpenShiftForm((p) => ({ ...p, zone: e.target.value }))}
+                placeholder="Ví dụ: Sảnh chính, Quầy thu ngân, Bếp nóng"
+                className="w-full px-3 py-2 border border-ops-border rounded-lg text-xs text-ops-ink bg-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-ops-muted mb-1">Ghi chú (không bắt buộc)</label>
+              <textarea
+                rows={2}
+                value={openShiftForm.note}
+                onChange={(e) => setOpenShiftForm((p) => ({ ...p, note: e.target.value }))}
+                placeholder="Ví dụ: Tăng cường cuối tuần, ưu tiên nhân sự đã quen POS"
+                className="w-full px-3 py-2 border border-ops-border rounded-lg text-xs text-ops-ink bg-white"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-ops-border">
+              <button
+                type="button"
+                onClick={() => setOpenShiftModalOpen(false)}
+                className="px-3.5 py-2 border border-ops-border rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="px-4 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {busy ? 'Đang tạo...' : 'Tạo ca trống'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

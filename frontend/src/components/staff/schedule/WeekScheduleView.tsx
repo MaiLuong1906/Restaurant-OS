@@ -193,40 +193,68 @@ export function WeekScheduleView({
             )}
           </div>
 
-          {/* Ca đang chờ duyệt (đăng ký hoặc đổi) */}
-          {(selectedDay.registrations.some((r) => r.status === 'PENDING') ||
+          {/* Trạng thái đăng ký ca & đổi ca */}
+          {(selectedDay.registrations.some((r) => r.status !== 'CANCELLED') ||
             selectedDay.swaps.some(
               (s) => s.status === 'PENDING_PEER' || s.status === 'PENDING_MANAGER'
             )) && (
             <div className="pt-2 border-t border-[#F6F4F0]">
               <h3 className="text-xs font-semibold text-[#7A6A58] uppercase tracking-wider mb-2">
-                Yêu cầu chờ duyệt
+                Trạng thái yêu cầu
               </h3>
               <div className="space-y-2">
                 {selectedDay.registrations
-                  .filter((r) => r.status === 'PENDING')
-                  .map((reg) => (
-                    <div
-                      key={reg.id}
-                      className="flex items-center justify-between p-3 rounded-lg bg-amber-50/60 border border-amber-200"
-                    >
-                      <div>
-                        <span className="inline-block px-2 py-0.5 text-[11px] font-semibold bg-amber-100 text-amber-800 rounded mb-1">
-                          Đăng ký ca · Chờ duyệt
-                        </span>
-                        <div className="text-xs text-[#7A6A58]">
-                          Ghi chú: {reg.note || 'Không có'}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onCancelRegistration(reg.id)}
-                        className="px-3 py-1.5 text-xs font-semibold text-[#D14B3A] hover:bg-red-50 rounded-md min-h-[40px] flex items-center"
+                  .filter((r) => r.status !== 'CANCELLED')
+                  .map((reg) => {
+                    const matchedOpen = selectedDay.openShifts.find((os) => os.id === reg.openShiftId);
+                    const shiftLabel = matchedOpen
+                      ? `${matchedOpen.title} (${matchedOpen.startTime}–${matchedOpen.endTime})`
+                      : 'Ca đăng ký';
+                    const isPending = reg.status === 'PENDING';
+                    const isApproved = reg.status === 'APPROVED';
+
+                    const boxStyle = isPending
+                      ? 'bg-amber-50/60 border-amber-200'
+                      : isApproved
+                        ? 'bg-emerald-50/60 border-emerald-200'
+                        : 'bg-rose-50/60 border-rose-200';
+                    const badgeStyle = isPending
+                      ? 'bg-amber-100 text-amber-800'
+                      : isApproved
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-rose-100 text-rose-800';
+                    const badgeText = isPending
+                      ? 'Đăng ký ca · Chờ duyệt'
+                      : isApproved
+                        ? 'Đăng ký ca · Đã phê duyệt'
+                        : 'Đăng ký ca · Đã từ chối';
+
+                    return (
+                      <div
+                        key={reg.id}
+                        className={`flex items-center justify-between p-3 rounded-lg border ${boxStyle}`}
                       >
-                        Hủy
-                      </button>
-                    </div>
-                  ))}
+                        <div>
+                          <span className={`inline-block px-2 py-0.5 text-[11px] font-semibold rounded mb-1 ${badgeStyle}`}>
+                            {badgeText}
+                          </span>
+                          <div className="text-xs font-semibold text-[#2B2118]">{shiftLabel}</div>
+                          {reg.note && (
+                            <div className="text-xs text-[#7A6A58] mt-0.5">Ghi chú: {reg.note}</div>
+                          )}
+                        </div>
+                        {isPending && (
+                          <button
+                            type="button"
+                            onClick={() => onCancelRegistration(reg.id)}
+                            className="px-3 py-1.5 text-xs font-semibold text-[#D14B3A] hover:bg-red-50 rounded-md min-h-[40px] flex items-center"
+                          >
+                            Hủy
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
 
                 {selectedDay.swaps
                   .filter((s) => s.status === 'PENDING_PEER' || s.status === 'PENDING_MANAGER')
