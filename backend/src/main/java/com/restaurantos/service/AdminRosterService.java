@@ -576,11 +576,16 @@ public class AdminRosterService {
             tgtShift.setStatus("SWAPPED");
             tgtShift.setUpdatedAt(now);
         } else {
-            // Đổi ca KHÁC ngày: cho phép nhiều ca rời/ngày nhưng kiểm tra không trùng loại ca hoặc chồng lấn giờ
+            // Đổi ca KHÁC ngày: cho phép nhiều ca rời/ngày nhưng chặn ngày ON_LEAVE, trùng loại ca hoặc chồng lấn giờ
             for (WorkShiftEntity other : workShiftRepository.findByUserIdAndShiftDateOrderByStartTimeAsc(
                     swap.getRequesterId(), tgtShift.getShiftDate())) {
-                if (Objects.equals(other.getId(), reqShift.getId()) || "ON_LEAVE".equalsIgnoreCase(other.getStatus())) {
+                if (Objects.equals(other.getId(), reqShift.getId())) {
                     continue;
+                }
+                if ("ON_LEAVE".equalsIgnoreCase(other.getStatus())) {
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "Nhân sự yêu cầu đang trong kỳ nghỉ phép vào ngày " + tgtShift.getShiftDate() + ".");
                 }
                 if (other.getShiftType().equalsIgnoreCase(tgtShift.getShiftType()) || shiftsOverlap(other, tgtShift)) {
                     throw new ResponseStatusException(
@@ -590,8 +595,13 @@ public class AdminRosterService {
             }
             for (WorkShiftEntity other : workShiftRepository.findByUserIdAndShiftDateOrderByStartTimeAsc(
                     swap.getTargetUserId(), reqShift.getShiftDate())) {
-                if (Objects.equals(other.getId(), tgtShift.getId()) || "ON_LEAVE".equalsIgnoreCase(other.getStatus())) {
+                if (Objects.equals(other.getId(), tgtShift.getId())) {
                     continue;
+                }
+                if ("ON_LEAVE".equalsIgnoreCase(other.getStatus())) {
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "Đồng nghiệp nhận đổi đang trong kỳ nghỉ phép vào ngày " + reqShift.getShiftDate() + ".");
                 }
                 if (other.getShiftType().equalsIgnoreCase(reqShift.getShiftType()) || shiftsOverlap(other, reqShift)) {
                     throw new ResponseStatusException(

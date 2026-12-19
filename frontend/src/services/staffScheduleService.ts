@@ -137,6 +137,13 @@ const WEEKDAY_FULL = [
   'Thứ 7',
 ];
 
+function formatLocalDateIso(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 function formatDateLabels(dateKey: string): {
   weekdayLabel: string;
   fullDateLabel: string;
@@ -310,10 +317,11 @@ export class StaffScheduleService {
   }
 
   async getMySchedule(params?: { from?: string; to?: string }): Promise<Shift[]> {
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const nextWeekDate = new Date();
+    const todayDate = new Date();
+    const todayIso = formatLocalDateIso(todayDate);
+    const nextWeekDate = new Date(todayDate);
     nextWeekDate.setDate(nextWeekDate.getDate() + 7);
-    const nextWeekIso = nextWeekDate.toISOString().slice(0, 10);
+    const nextWeekIso = formatLocalDateIso(nextWeekDate);
 
     const [week1, week2] = await Promise.all([
       this.fetchBackendWeek(params?.from || todayIso),
@@ -480,7 +488,7 @@ export class StaffScheduleService {
           requesterShiftId: data.requesterShiftId,
           peerId: data.targetUserId,
           peerShiftId: data.targetShiftId,
-          dateKey: new Date().toISOString().slice(0, 10),
+          dateKey: formatLocalDateIso(),
           reason: data.reason,
           status: 'PENDING_MANAGER',
           createdAt: data.createdAt || new Date().toISOString(),

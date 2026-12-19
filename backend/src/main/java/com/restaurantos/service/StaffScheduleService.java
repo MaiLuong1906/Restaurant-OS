@@ -22,7 +22,6 @@ import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
@@ -261,6 +260,40 @@ public class StaffScheduleService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không thể đổi ca cho ngày đã qua.");
         }
 
+        // Chặn đổi ca nếu một trong hai ca đang ON_LEAVE / ABSENT / COMPLETED
+        if (isNonSwappableShiftStatus(myShift.getStatus())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Ca làm việc của bạn không ở trạng thái có thể đổi (" + myShift.getStatus() + ").");
+        }
+        if (isNonSwappableShiftStatus(peerShift.getStatus())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Ca làm việc của đồng nghiệp không ở trạng thái có thể đổi (" + peerShift.getStatus() + ").");
+        }
+
+        // Idempotency & chống bấm đúp: nếu đã có yêu cầu đang chờ duyệt cho đúng cặp ca thì trả về bản ghi hiện có
+        var existingPending = shiftSwapRepository
+                .findFirstByRequesterIdAndRequesterShiftIdAndTargetShiftIdAndStatusIn(
+                        currentStaffId,
+                        myShift.getId(),
+                        peerShift.getId(),
+                        List.of("PENDING_MANAGER", "PENDING_PEER")
+                );
+        if (existingPending.isPresent()) {
+            ShiftSwapEntity existing = existingPending.get();
+            return new ShiftSwapResponse(
+                    existing.getId(),
+                    existing.getRequesterId(),
+                    existing.getRequesterShiftId(),
+                    existing.getTargetUserId(),
+                    existing.getTargetShiftId(),
+                    existing.getReason(),
+                    existing.getStatus(),
+                    existing.getCreatedAt() != null ? existing.getCreatedAt().toString() : Instant.now().toString()
+            );
+        }
+
         String reason = req.reason() != null && !req.reason().isBlank()
                 ? req.reason().trim()
                 : "Đề nghị đổi ca làm việc";
@@ -289,6 +322,14 @@ public class StaffScheduleService {
                 saved.getStatus(),
                 saved.getCreatedAt().toString()
         );
+    }
+
+    private static boolean isNonSwappableShiftStatus(String status) {
+        if (status == null) {
+            return false;
+        }
+        String normalized = status.trim().toUpperCase();
+        return "ON_LEAVE".equals(normalized) || "ABSENT".equals(normalized) || "COMPLETED".equals(normalized);
     }
 
     private StaffShiftDto toStaffShiftDto(WorkShiftEntity ws) {

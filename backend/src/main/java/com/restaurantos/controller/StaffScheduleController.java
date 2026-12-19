@@ -62,15 +62,28 @@ public class StaffScheduleController {
 
     @PostMapping("/swaps")
     @PreAuthorize("hasAuthority('HR:SHIFT_REGISTER:EXECUTE')")
-    @Operation(summary = "Gửi yêu cầu đổi ca tới Quản lý", description = "Tạo bản ghi shift_swaps trạng thái PENDING_MANAGER để Quản lý duyệt trên /roster")
+    @Operation(summary = "Gửi yêu cầu đổi ca tới Quản lý", description = "Tạo bản ghi shift_swaps trạng thái PENDING_MANAGER (idempotent) để Quản lý duyệt trên /roster")
     public ResponseEntity<ApiResponse<StaffScheduleService.ShiftSwapResponse>> createShiftSwap(
             @RequestBody StaffScheduleService.CreateShiftSwapRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String headerIdempotencyKey,
             @AuthenticationPrincipal UserEntity currentUser) {
         if (currentUser == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Vui lòng đăng nhập để gửi yêu cầu đổi ca");
         }
+        String effectiveIdemKey = (headerIdempotencyKey != null && !headerIdempotencyKey.isBlank())
+                ? headerIdempotencyKey.trim()
+                : (request != null ? request.idempotencyKey() : null);
+        StaffScheduleService.CreateShiftSwapRequest normalizedRequest = request == null
+                ? null
+                : new StaffScheduleService.CreateShiftSwapRequest(
+                        request.requesterShiftId(),
+                        request.targetUserId(),
+                        request.targetShiftId(),
+                        request.reason(),
+                        effectiveIdemKey
+                );
         return ResponseEntity.ok(ApiResponse.success(
-                staffScheduleService.createShiftSwap(currentUser.getId(), request),
+                staffScheduleService.createShiftSwap(currentUser.getId(), normalizedRequest),
                 "Đã gửi yêu cầu đổi ca tới Quản lý"));
     }
 
