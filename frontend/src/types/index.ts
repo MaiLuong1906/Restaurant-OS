@@ -122,7 +122,7 @@ export interface KdsPinAuthRequest {
   tabletId?: string;
 }
 
-export type ShiftStatus = 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED' | 'ABSENT' | 'SWAPPED';
+export type ShiftStatus = 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED' | 'ABSENT' | 'SWAPPED' | 'ON_LEAVE';
 
 export interface Shift {
   id: string;
@@ -726,6 +726,7 @@ export interface WeekSchedule {
   weekEndKey: string; // Sunday YYYY-MM-DD
   weekLabel: string; // Tuần 05/11 – 11/11/2026
   days: DaySchedule[];
+  summary?: ScheduleSummary;
 }
 
 export interface SwapPeerCandidate {

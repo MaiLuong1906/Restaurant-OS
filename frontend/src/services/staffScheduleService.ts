@@ -175,8 +175,12 @@ function mapBackendShiftToShift(raw: BackendStaffShiftDto, staffId: string, staf
       ? 'COMPLETED'
       : upperStatus === 'IN_PROGRESS'
       ? 'IN_PROGRESS'
-      : upperStatus === 'ABSENT' || upperStatus === 'ON_LEAVE'
+      : upperStatus === 'ON_LEAVE'
+      ? 'ON_LEAVE'
+      : upperStatus === 'ABSENT'
       ? 'ABSENT'
+      : upperStatus === 'SWAPPED'
+      ? 'SWAPPED'
       : 'SCHEDULED';
 
   return {
@@ -194,7 +198,6 @@ function mapBackendShiftToShift(raw: BackendStaffShiftDto, staffId: string, staf
 
 export class StaffScheduleService {
   private localBackendRegistrations = new Map<string, ShiftRegistration>();
-  private lastWeekSummaryByKey = new Map<string, ScheduleSummary>();
   private fetcher: ApiFetcher;
 
   constructor(fetcher: ApiFetcher = fetchApi) {
@@ -224,19 +227,19 @@ export class StaffScheduleService {
       const staffId = resolveCurrentStaffUuid();
       const staffName = staffUser?.fullName || 'Nhân viên';
 
-      const cacheKey = weekStartKey || backendWeek.weekStart;
-      this.lastWeekSummaryByKey.set(cacheKey, {
+      const summary: ScheduleSummary = {
         shiftsThisWeek: backendWeek.summary?.totalShifts ?? 0,
         hoursThisWeek: backendWeek.summary?.totalHours ?? 0,
         pendingRegistrations: backendWeek.summary?.pendingRegistrations ?? 0,
         pendingSwaps: 0,
         openShiftsThisWeek: backendWeek.summary?.openShiftsAvailable ?? 0,
-      });
+      };
 
       return {
         weekStartKey: backendWeek.weekStart,
         weekEndKey: backendWeek.weekEnd,
         weekLabel: formatWeekLabel(backendWeek.weekStart, backendWeek.weekEnd),
+        summary,
         days: backendWeek.days.map((day) => {
           const labels = formatDateLabels(day.dateKey);
           const backendRegs = (day.registrations ?? []).map((r) =>
@@ -288,21 +291,15 @@ export class StaffScheduleService {
   }
 
   async getScheduleSummary(weekStartKey?: string): Promise<ScheduleSummary> {
-    if (weekStartKey && this.lastWeekSummaryByKey.has(weekStartKey)) {
-      return this.lastWeekSummaryByKey.get(weekStartKey)!;
-    }
-
     const backendWeek = await this.fetchBackendWeek(weekStartKey);
     if (backendWeek) {
-      const summary: ScheduleSummary = {
+      return {
         shiftsThisWeek: backendWeek.summary?.totalShifts ?? 0,
         hoursThisWeek: backendWeek.summary?.totalHours ?? 0,
         pendingRegistrations: backendWeek.summary?.pendingRegistrations ?? 0,
         pendingSwaps: 0,
         openShiftsThisWeek: backendWeek.summary?.openShiftsAvailable ?? 0,
       };
-      this.lastWeekSummaryByKey.set(weekStartKey || backendWeek.weekStart, summary);
-      return summary;
     }
 
     const summary = await mockStaffService.getScheduleSummary(weekStartKey);
@@ -397,7 +394,6 @@ export class StaffScheduleService {
 
       const normalized = normalizeRegistration(data, idempotencyKey);
       this.localBackendRegistrations.set(normalized.id, normalized);
-      this.lastWeekSummaryByKey.clear();
       return normalized;
     } catch (error) {
       if (error instanceof ApiError && error.code === 'NETWORK_ERROR') {
@@ -419,7 +415,6 @@ export class StaffScheduleService {
         }
       );
       this.localBackendRegistrations.delete(req.registrationId);
-      this.lastWeekSummaryByKey.clear();
       try {
         await mockStaffService.cancelRegistration(req);
       } catch {

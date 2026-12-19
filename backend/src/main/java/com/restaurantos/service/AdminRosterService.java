@@ -357,6 +357,14 @@ public class AdminRosterService {
 
         List<WorkShiftEntity> existingList = workShiftRepository
                 .findByUserIdAndShiftDateOrderByStartTimeAsc(request.userId(), request.shiftDate());
+        boolean hasOnLeave = existingList.stream()
+                .anyMatch(ws -> "ON_LEAVE".equalsIgnoreCase(ws.getStatus()));
+        if (hasOnLeave) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Nhân sự đang trong kỳ nghỉ phép đã duyệt vào ngày " + request.shiftDate()
+                            + ", không thể chỉnh sửa hoặc ghi đè ca trực tiếp.");
+        }
         Map<String, WorkShiftEntity> existingByType = existingList.stream()
                 .collect(Collectors.toMap(
                         ws -> ws.getShiftType().toUpperCase(Locale.ROOT),
@@ -554,9 +562,43 @@ public class AdminRosterService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không thể phê duyệt đổi ca cho ngày đã qua.");
         }
 
+        // Kiểm tra chống ON_LEAVE, trùng loại ca hoặc chồng lấn giờ cho CẢ đổi ca cùng ngày và khác ngày
+        for (WorkShiftEntity other : workShiftRepository.findByUserIdAndShiftDateOrderByStartTimeAsc(
+                swap.getRequesterId(), tgtShift.getShiftDate())) {
+            if (Objects.equals(other.getId(), reqShift.getId())) {
+                continue;
+            }
+            if ("ON_LEAVE".equalsIgnoreCase(other.getStatus())) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Nhân sự yêu cầu đang trong kỳ nghỉ phép vào ngày " + tgtShift.getShiftDate() + ".");
+            }
+            if (other.getShiftType().equalsIgnoreCase(tgtShift.getShiftType()) || shiftsOverlap(other, tgtShift)) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Nhân sự yêu cầu đã có ca bị trùng giờ hoặc trùng loại ca vào ngày " + tgtShift.getShiftDate() + ".");
+            }
+        }
+        for (WorkShiftEntity other : workShiftRepository.findByUserIdAndShiftDateOrderByStartTimeAsc(
+                swap.getTargetUserId(), reqShift.getShiftDate())) {
+            if (Objects.equals(other.getId(), tgtShift.getId())) {
+                continue;
+            }
+            if ("ON_LEAVE".equalsIgnoreCase(other.getStatus())) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Đồng nghiệp nhận đổi đang trong kỳ nghỉ phép vào ngày " + reqShift.getShiftDate() + ".");
+            }
+            if (other.getShiftType().equalsIgnoreCase(reqShift.getShiftType()) || shiftsOverlap(other, reqShift)) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Đồng nghiệp nhận đổi đã có ca bị trùng giờ hoặc trùng loại ca vào ngày " + reqShift.getShiftDate() + ".");
+            }
+        }
+
         Instant now = Instant.now();
         if (Objects.equals(reqShift.getShiftDate(), tgtShift.getShiftDate())) {
-            // Đổi ca trong CÙNG ngày: hoán đổi thông tin ca thay vì userId để không vi phạm UNIQUE(user_id, shift_date)
+            // Đổi ca trong CÙNG ngày: hoán đổi thông tin ca thay vì userId
             String tmpType = reqShift.getShiftType();
             LocalTime tmpStart = reqShift.getStartTime();
             LocalTime tmpEnd = reqShift.getEndTime();
@@ -576,40 +618,6 @@ public class AdminRosterService {
             tgtShift.setStatus("SWAPPED");
             tgtShift.setUpdatedAt(now);
         } else {
-            // Đổi ca KHÁC ngày: cho phép nhiều ca rời/ngày nhưng chặn ngày ON_LEAVE, trùng loại ca hoặc chồng lấn giờ
-            for (WorkShiftEntity other : workShiftRepository.findByUserIdAndShiftDateOrderByStartTimeAsc(
-                    swap.getRequesterId(), tgtShift.getShiftDate())) {
-                if (Objects.equals(other.getId(), reqShift.getId())) {
-                    continue;
-                }
-                if ("ON_LEAVE".equalsIgnoreCase(other.getStatus())) {
-                    throw new ResponseStatusException(
-                            HttpStatus.CONFLICT,
-                            "Nhân sự yêu cầu đang trong kỳ nghỉ phép vào ngày " + tgtShift.getShiftDate() + ".");
-                }
-                if (other.getShiftType().equalsIgnoreCase(tgtShift.getShiftType()) || shiftsOverlap(other, tgtShift)) {
-                    throw new ResponseStatusException(
-                            HttpStatus.CONFLICT,
-                            "Nhân sự yêu cầu đã có ca bị trùng giờ vào ngày " + tgtShift.getShiftDate() + ".");
-                }
-            }
-            for (WorkShiftEntity other : workShiftRepository.findByUserIdAndShiftDateOrderByStartTimeAsc(
-                    swap.getTargetUserId(), reqShift.getShiftDate())) {
-                if (Objects.equals(other.getId(), tgtShift.getId())) {
-                    continue;
-                }
-                if ("ON_LEAVE".equalsIgnoreCase(other.getStatus())) {
-                    throw new ResponseStatusException(
-                            HttpStatus.CONFLICT,
-                            "Đồng nghiệp nhận đổi đang trong kỳ nghỉ phép vào ngày " + reqShift.getShiftDate() + ".");
-                }
-                if (other.getShiftType().equalsIgnoreCase(reqShift.getShiftType()) || shiftsOverlap(other, reqShift)) {
-                    throw new ResponseStatusException(
-                            HttpStatus.CONFLICT,
-                            "Đồng nghiệp nhận đổi đã có ca bị trùng giờ vào ngày " + reqShift.getShiftDate() + ".");
-                }
-            }
-
             UUID originalReqUser = reqShift.getUserId();
             reqShift.setUserId(tgtShift.getUserId());
             reqShift.setStatus("SWAPPED");

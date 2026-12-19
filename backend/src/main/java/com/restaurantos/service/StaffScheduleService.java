@@ -22,9 +22,12 @@ import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -76,6 +79,35 @@ public class StaffScheduleService {
             String peerName,
             String role,
             List<StaffShiftDto> shifts
+    ) {}
+
+    public record CreateOpenShiftRequest(
+            LocalDate dateKey,
+            String shiftType,
+            LocalTime startTime,
+            LocalTime endTime,
+            String role,
+            String title,
+            String zone,
+            Integer slotsTotal,
+            String note
+    ) {}
+
+    public record AdminShiftRegistrationDto(
+            UUID id,
+            UUID staffId,
+            String staffName,
+            String staffRole,
+            UUID openShiftId,
+            String dateKey,
+            String shiftTitle,
+            String startTime,
+            String endTime,
+            String zone,
+            String role,
+            String status,
+            String note,
+            String createdAt
     ) {}
 
     public record CreateShiftSwapRequest(
@@ -372,13 +404,293 @@ public class StaffScheduleService {
     }
 
     /**
+     * Quản lý tạo ca trống (open_shifts) để nhân viên đăng ký trên /staff/schedule.
+     */
+    @Transactional
+    public OpenShiftDto createOpenShift(CreateOpenShiftRequest req, UUID postedById) {
+        if (req == null || req.dateKey() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng chọn ngày mở ca.");
+        }
+        LocalDate today = LocalDate.now(RESTAURANT_ZONE);
+        if (req.dateKey().isBefore(today)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không thể mở ca trống cho ngày đã qua.");
+        }
+        int slotsTotal = req.slotsTotal() != null ? req.slotsTotal() : 1;
+        if (slotsTotal < 1 || slotsTotal > 50) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số lượng cần tuyển phải từ 1 đến 50.");
+        }
+
+        String normalizedType = req.shiftType() != null ? req.shiftType().trim().toUpperCase() : "MORNING";
+        LocalTime startTime = req.startTime() != null ? req.startTime() : switch (normalizedType) {
+            case "AFTERNOON" -> LocalTime.of(14, 0);
+            case "NIGHT" -> LocalTime.of(17, 0);
+            case "SPLIT" -> LocalTime.of(10, 0);
+            default -> LocalTime.of(8, 0);
+        };
+        LocalTime endTime = req.endTime() != null ? req.endTime() : switch (normalizedType) {
+            case "AFTERNOON" -> LocalTime.of(22, 0);
+            case "NIGHT" -> LocalTime.of(23, 0);
+            case "SPLIT" -> LocalTime.of(21, 0);
+            default -> LocalTime.of(14, 0);
+        };
+        if (!startTime.isBefore(endTime)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Giờ bắt đầu phải sớm hơn giờ kết thúc.");
+        }
+
+        String role = (req.role() != null && !req.role().isBlank()) ? req.role().trim().toUpperCase() : "WAITER";
+
+        // Chống mở trùng ca trống cho cùng ngày, cùng vai trò và cùng khung giờ
+        boolean duplicateExists = openShiftRepository.findByDateKey(req.dateKey()).stream()
+                .anyMatch(existing -> existing.getRole() != null
+                        && existing.getRole().equalsIgnoreCase(role)
+                        && startTime.equals(existing.getStartTime())
+                        && endTime.equals(existing.getEndTime()));
+        if (duplicateExists) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Ca trống cho vai trò này trong cùng khung giờ ngày " + req.dateKey() + " đã tồn tại. Vui lòng xóa ca cũ hoặc chọn khung giờ khác."
+            );
+        }
+
+        String defaultTitle = switch (normalizedType) {
+            case "AFTERNOON" -> "Ca Chiều";
+            case "NIGHT" -> "Ca Tối";
+            case "SPLIT" -> "Ca Gãy";
+            default -> "Ca Sáng";
+        };
+        String title = (req.title() != null && !req.title().isBlank()) ? req.title().trim() : defaultTitle;
+        String zone = (req.zone() != null && !req.zone().isBlank()) ? req.zone().trim() : "Sảnh chính";
+
+        OffsetDateTime now = OffsetDateTime.now();
+        OpenShiftEntity entity = new OpenShiftEntity();
+        entity.setDateKey(req.dateKey());
+        entity.setStartTime(startTime);
+        entity.setEndTime(endTime);
+        entity.setRole(role);
+        entity.setTitle(title);
+        entity.setZone(zone);
+        entity.setSlotsTotal(slotsTotal);
+        entity.setSlotsTaken(0);
+        entity.setPostedById(postedById != null ? postedById : UUID.randomUUID());
+        entity.setNote(req.note() != null && !req.note().isBlank() ? req.note().trim() : null);
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+
+        OpenShiftEntity saved = openShiftRepository.save(entity);
+        return toDto(saved);
+    }
+
+    /**
+     * Lấy danh sách ca trống đang mở trong tuần (phục vụ màn hình /roster của Quản lý).
+     */
+    @Transactional(readOnly = true)
+    public List<OpenShiftDto> listOpenShiftsForWeek(LocalDate weekStart) {
+        LocalDate start = weekStart != null
+                ? weekStart
+                : LocalDate.now(RESTAURANT_ZONE).with(DayOfWeek.MONDAY);
+        LocalDate end = start.plusDays(6);
+        return openShiftRepository.findByDateKeyBetween(start, end).stream()
+                .sorted(Comparator.comparing(OpenShiftEntity::getDateKey)
+                        .thenComparing(OpenShiftEntity::getStartTime)
+                        .thenComparing(OpenShiftEntity::getRole))
+                .map(this::toDto)
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * Quản lý xóa ca trống chưa có nhân viên đăng ký.
+     */
+    @Transactional
+    public void deleteOpenShift(UUID openShiftId) {
+        OpenShiftEntity openShift = openShiftRepository.findByIdWithLock(openShiftId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy ca trống."));
+        if (openShift.getSlotsTaken() != null && openShift.getSlotsTaken() > 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Không thể xóa ca trống đã có nhân viên đăng ký (" + openShift.getSlotsTaken() + " người)."
+            );
+        }
+        List<ShiftRegistrationEntity> linkedRegistrations = shiftRegistrationRepository.findByOpenShiftId(openShiftId);
+        if (!linkedRegistrations.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Không thể xóa ca trống đã có lịch sử đăng ký của nhân viên."
+            );
+        }
+        openShiftRepository.delete(openShift);
+    }
+
+    /**
+     * Lấy danh sách đơn đăng ký ca trống trong tuần cho Quản lý xem & phê duyệt trên /roster.
+     */
+    @Transactional(readOnly = true)
+    public List<AdminShiftRegistrationDto> listShiftRegistrationsForWeek(LocalDate weekStart) {
+        LocalDate start = weekStart != null
+                ? weekStart
+                : LocalDate.now(RESTAURANT_ZONE).with(DayOfWeek.MONDAY);
+        LocalDate end = start.plusDays(6);
+        List<ShiftRegistrationEntity> regs = shiftRegistrationRepository.findByDateKeyBetween(start, end);
+        if (regs.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, UserEntity> userMap = userRepository != null
+                ? userRepository.findAllById(regs.stream().map(ShiftRegistrationEntity::getStaffId).collect(Collectors.toSet()))
+                        .stream().collect(Collectors.toMap(UserEntity::getId, u -> u))
+                : Map.of();
+
+        return regs.stream()
+                .sorted(Comparator
+                        .comparingInt((ShiftRegistrationEntity r) -> isPendingRegistration(r.getStatus()) ? 0 : 1)
+                        .thenComparing(ShiftRegistrationEntity::getDateKey)
+                        .thenComparing(r -> r.getOpenShift().getStartTime()))
+                .map(r -> toAdminRegistrationDto(r, userMap.get(r.getStaffId())))
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * Quản lý phê duyệt đơn đăng ký ca trống:
+     * Chuyển status -> APPROVED và tự động thêm bản ghi work_shifts (PUBLISHED) lên ma trận lịch tuần.
+     */
+    @Transactional
+    public AdminShiftRegistrationDto approveShiftRegistration(UUID registrationId) {
+        ShiftRegistrationEntity reg = shiftRegistrationRepository.findById(registrationId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy đơn đăng ký ca."));
+        if (!isPendingRegistration(reg.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Đơn đăng ký ca này đã được xử lý trước đó.");
+        }
+
+        OpenShiftEntity openShift = reg.getOpenShift();
+        LocalDate shiftDate = reg.getDateKey();
+        LocalTime startTime = openShift.getStartTime();
+        LocalTime endTime = openShift.getEndTime();
+        String shiftType = inferShiftType(startTime, endTime);
+
+        if (workShiftRepository != null) {
+            List<WorkShiftEntity> existingDayShifts = workShiftRepository
+                    .findByUserIdAndShiftDateOrderByStartTimeAsc(reg.getStaffId(), shiftDate);
+            for (WorkShiftEntity existing : existingDayShifts) {
+                if ("ON_LEAVE".equalsIgnoreCase(existing.getStatus())) {
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "Nhân sự đang trong kỳ nghỉ phép vào ngày " + shiftDate + ", không thể phê duyệt ca này."
+                    );
+                }
+                if (shiftType.equalsIgnoreCase(existing.getShiftType())) {
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "Nhân sự đã có cùng loại ca trong ngày " + shiftDate + "."
+                    );
+                }
+                if (existing.getStartTime() != null && existing.getEndTime() != null
+                        && startTime.isBefore(existing.getEndTime())
+                        && endTime.isAfter(existing.getStartTime())) {
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "Khung giờ ca đăng ký bị trùng với ca hiện có của nhân sự trong ngày " + shiftDate + "."
+                    );
+                }
+            }
+
+            Instant now = Instant.now();
+            WorkShiftEntity ws = WorkShiftEntity.builder()
+                    .id(UUID.randomUUID())
+                    .userId(reg.getStaffId())
+                    .shiftDate(shiftDate)
+                    .shiftType(shiftType)
+                    .startTime(startTime)
+                    .endTime(endTime)
+                    .roleInShift(openShift.getRole() != null ? openShift.getRole() : "STAFF")
+                    .status("SCHEDULED")
+                    .isPublished(true)
+                    .publishedAt(now)
+                    .createdAt(now)
+                    .updatedAt(now)
+                    .build();
+            workShiftRepository.save(ws);
+        }
+
+        reg.setStatus("APPROVED");
+        reg.setUpdatedAt(OffsetDateTime.now());
+        shiftRegistrationRepository.save(reg);
+
+        UserEntity user = userRepository != null ? userRepository.findById(reg.getStaffId()).orElse(null) : null;
+        return toAdminRegistrationDto(reg, user);
+    }
+
+    /**
+     * Quản lý từ chối đơn đăng ký ca trống:
+     * Chuyển status -> REJECTED và hoàn trả 1 chỗ trống (slotsTaken - 1) trên open_shifts.
+     */
+    @Transactional
+    public AdminShiftRegistrationDto rejectShiftRegistration(UUID registrationId) {
+        ShiftRegistrationEntity reg = shiftRegistrationRepository.findById(registrationId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy đơn đăng ký ca."));
+        if (!isPendingRegistration(reg.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Đơn đăng ký ca này đã được xử lý trước đó.");
+        }
+
+        OpenShiftEntity openShift = openShiftRepository.findByIdWithLock(reg.getOpenShift().getId())
+                .orElse(reg.getOpenShift());
+        openShift.setSlotsTaken(Math.max(0, openShift.getSlotsTaken() - 1));
+        openShift.setUpdatedAt(OffsetDateTime.now());
+        openShiftRepository.save(openShift);
+
+        reg.setStatus("REJECTED");
+        reg.setUpdatedAt(OffsetDateTime.now());
+        shiftRegistrationRepository.save(reg);
+
+        UserEntity user = userRepository != null ? userRepository.findById(reg.getStaffId()).orElse(null) : null;
+        return toAdminRegistrationDto(reg, user);
+    }
+
+    private boolean isPendingRegistration(String status) {
+        return "PENDING".equalsIgnoreCase(status) || "REGISTERED".equalsIgnoreCase(status);
+    }
+
+    private String inferShiftType(LocalTime start, LocalTime end) {
+        if (LocalTime.of(8, 0).equals(start) && LocalTime.of(14, 0).equals(end)) return "MORNING";
+        if (LocalTime.of(14, 0).equals(start) && LocalTime.of(22, 0).equals(end)) return "AFTERNOON";
+        if (LocalTime.of(17, 0).equals(start) && LocalTime.of(23, 0).equals(end)) return "NIGHT";
+        if (LocalTime.of(10, 0).equals(start) && LocalTime.of(21, 0).equals(end)) return "SPLIT";
+        if (start.isBefore(LocalTime.of(12, 0))) return "MORNING";
+        if (start.isBefore(LocalTime.of(16, 0))) return "AFTERNOON";
+        return "NIGHT";
+    }
+
+    private AdminShiftRegistrationDto toAdminRegistrationDto(ShiftRegistrationEntity r, UserEntity user) {
+        OpenShiftEntity os = r.getOpenShift();
+        String staffName = user != null ? user.getFullName() : "Nhân viên";
+        String staffRole = (user != null && user.getRole() != null) ? user.getRole().getCode() : os.getRole();
+        return new AdminShiftRegistrationDto(
+                r.getId(),
+                r.getStaffId(),
+                staffName,
+                staffRole,
+                os.getId(),
+                r.getDateKey().toString(),
+                os.getTitle(),
+                os.getStartTime() != null ? os.getStartTime().toString().substring(0, 5) : "",
+                os.getEndTime() != null ? os.getEndTime().toString().substring(0, 5) : "",
+                os.getZone(),
+                os.getRole(),
+                r.getStatus(),
+                r.getNote(),
+                r.getCreatedAt() != null ? r.getCreatedAt().toString() : null
+        );
+    }
+
+    /**
      * Đăng ký một ca cho nhân viên.
-     * Kiểm tra idempotencyKey, khóa ghi Pessimistic Lock chống overselling, và chống đăng ký trùng ca.
+     * Kiểm tra ngày hợp lệ (>= hôm nay), idempotencyKey, khóa ghi Pessimistic Lock chống overselling, và chống đăng ký trùng ca.
      */
     @Transactional
     public ShiftRegistrationDto registerShift(ShiftRegistrationDto request) {
         if (request.getStaffId() == null) {
             throw new IllegalArgumentException("staffId không được để trống");
+        }
+        LocalDate today = LocalDate.now(RESTAURANT_ZONE);
+        if (request.getDateKey() != null && request.getDateKey().isBefore(today)) {
+            throw new IllegalArgumentException("Không thể đăng ký ca làm việc cho ngày đã qua");
         }
 
         // 1. Kiểm tra Idempotency
@@ -392,27 +704,62 @@ public class StaffScheduleService {
         // 2. Khóa ghi ca mở chống overselling (Pessimistic Write Lock)
         OpenShiftEntity openShift = openShiftRepository.findByIdWithLock(request.getOpenShiftId())
                 .orElseThrow(() -> new IllegalArgumentException("Ca làm việc không tồn tại"));
+        if (openShift.getDateKey() != null && openShift.getDateKey().isBefore(today)) {
+            throw new IllegalArgumentException("Không thể đăng ký ca làm việc cho ngày đã qua");
+        }
 
         // 3. Kiểm tra slot còn khả dụng
         if (openShift.getSlotsTaken() >= openShift.getSlotsTotal()) {
             throw new IllegalArgumentException("Ca làm việc đã hết chỗ khả dụng");
         }
 
-        // 4. Kiểm tra nhân viên chưa đăng ký trùng ca làm việc này
-        boolean alreadyRegistered = shiftRegistrationRepository
-                .findByStaffIdAndDateKey(request.getStaffId(), request.getDateKey())
-                .stream()
-                .anyMatch(reg -> reg.getOpenShift().getId().equals(openShift.getId()));
-        if (alreadyRegistered) {
-            throw new IllegalArgumentException("Nhân viên đã đăng ký ca làm việc này");
+        // 4. Kiểm tra nhân viên chưa đăng ký trùng ca hoặc trùng khung giờ với đơn đăng ký khác trong ngày
+        LocalDate targetDate = openShift.getDateKey() != null ? openShift.getDateKey() : request.getDateKey();
+        List<ShiftRegistrationEntity> existingRegs = shiftRegistrationRepository
+                .findByStaffIdAndDateKey(request.getStaffId(), targetDate);
+        for (ShiftRegistrationEntity reg : existingRegs) {
+            if ("REJECTED".equalsIgnoreCase(reg.getStatus()) || "CANCELLED".equalsIgnoreCase(reg.getStatus())) {
+                continue;
+            }
+            OpenShiftEntity regShift = reg.getOpenShift();
+            if (regShift != null && regShift.getId().equals(openShift.getId())) {
+                throw new IllegalArgumentException("Nhân viên đã đăng ký ca làm việc này");
+            }
+            if (regShift != null
+                    && openShift.getStartTime() != null && openShift.getEndTime() != null
+                    && regShift.getStartTime() != null && regShift.getEndTime() != null
+                    && openShift.getStartTime().isBefore(regShift.getEndTime())
+                    && openShift.getEndTime().isAfter(regShift.getStartTime())) {
+                throw new IllegalArgumentException("Khung giờ ca trống này bị trùng với một đơn đăng ký ca khác của bạn trong ngày");
+            }
+        }
+
+        // 4b. Kiểm tra không trùng khung giờ với ca hiện có (work_shifts) và không rơi vào ngày nghỉ phép (ON_LEAVE)
+        if (workShiftRepository != null && targetDate != null) {
+            List<WorkShiftEntity> existingWorkShifts = workShiftRepository
+                    .findByUserIdAndShiftDateOrderByStartTimeAsc(request.getStaffId(), targetDate);
+            for (WorkShiftEntity ws : existingWorkShifts) {
+                if ("ON_LEAVE".equalsIgnoreCase(ws.getStatus())) {
+                    throw new IllegalArgumentException("Bạn đang trong kỳ nghỉ phép vào ngày này, không thể đăng ký thêm ca");
+                }
+                if ("ABSENT".equalsIgnoreCase(ws.getStatus())) {
+                    continue;
+                }
+                if (openShift.getStartTime() != null && openShift.getEndTime() != null
+                        && ws.getStartTime() != null && ws.getEndTime() != null
+                        && openShift.getStartTime().isBefore(ws.getEndTime())
+                        && openShift.getEndTime().isAfter(ws.getStartTime())) {
+                    throw new IllegalArgumentException("Khung giờ ca trống này bị trùng với ca làm việc hiện có của bạn trong ngày");
+                }
+            }
         }
 
         // 5. Tạo bản ghi đăng ký và cập nhật slot an toàn
         ShiftRegistrationEntity entity = new ShiftRegistrationEntity();
         entity.setStaffId(request.getStaffId());
         entity.setOpenShift(openShift);
-        entity.setDateKey(request.getDateKey());
-        entity.setStatus(request.getStatus() != null ? request.getStatus() : "REGISTERED");
+        entity.setDateKey(targetDate);
+        entity.setStatus(request.getStatus() != null ? request.getStatus() : "PENDING");
         entity.setNote(request.getNote());
         entity.setIdempotencyKey(request.getIdempotencyKey());
         shiftRegistrationRepository.save(entity);
@@ -433,6 +780,12 @@ public class StaffScheduleService {
 
         if (currentUserId != null && !isManagerOrOwner && !currentUserId.equals(entity.getStaffId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bạn không có quyền hủy ca của nhân viên khác");
+        }
+        if ("APPROVED".equalsIgnoreCase(entity.getStatus()) && !isManagerOrOwner) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Đơn đăng ký ca đã được phê duyệt, không thể tự hủy. Vui lòng liên hệ quản lý hoặc gửi yêu cầu đổi ca."
+            );
         }
 
         OpenShiftEntity openShift = openShiftRepository.findByIdWithLock(entity.getOpenShift().getId())

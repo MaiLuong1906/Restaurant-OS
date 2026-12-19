@@ -62,10 +62,8 @@ export default function SchedulePage() {
     try {
       setLoading(true);
       setError(null);
-      const [sched, sum] = await Promise.all([
-        staffScheduleService.getWeekSchedule(weekStart),
-        staffScheduleService.getScheduleSummary(weekStart),
-      ]);
+      const sched = await staffScheduleService.getWeekSchedule(weekStart);
+      const sum = sched.summary ?? (await staffScheduleService.getScheduleSummary(weekStart));
       setSchedule(sched);
       setSummary(sum);
 
@@ -84,6 +82,23 @@ export default function SchedulePage() {
     loadData(currentWeekStart);
   }, [currentWeekStart, loadData]);
 
+  // Tự động đồng bộ lịch ca & kết quả duyệt khi quay lại tab hoặc định kỳ 15s lúc tab đang mở
+  React.useEffect(() => {
+    const syncIfVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void loadData(currentWeekStart);
+      }
+    };
+    window.addEventListener('focus', syncIfVisible);
+    document.addEventListener('visibilitychange', syncIfVisible);
+    const intervalId = window.setInterval(syncIfVisible, 15000);
+    return () => {
+      window.removeEventListener('focus', syncIfVisible);
+      document.removeEventListener('visibilitychange', syncIfVisible);
+      window.clearInterval(intervalId);
+    };
+  }, [currentWeekStart, loadData]);
+
   const handlePrevWeek = () => {
     setCurrentWeekStart((prev) => addDays(prev, -7));
   };
@@ -91,6 +106,32 @@ export default function SchedulePage() {
   const handleNextWeek = () => {
     setCurrentWeekStart((prev) => addDays(prev, 7));
   };
+
+  // Khi đang ở tab B7 và người dùng đổi tuần, tự đồng bộ ngày chọn & danh sách ca trống của tuần mới
+  React.useEffect(() => {
+    if (view !== 'B7' || !schedule?.days?.length) return;
+    const isInCurrentWeek = schedule.days.some((d) => d.dateKey === b7SelectedDateKey);
+    if (isInCurrentWeek) return;
+    const todayIso = getTodayLocalIso();
+    const firstValid = schedule.days.find((d) => d.dateKey >= todayIso)?.dateKey ?? schedule.days[0].dateKey;
+    setB7SelectedDateKey(firstValid);
+    setB7Error(null);
+    setB7IdempotencyKey(generateIdempotencyKey());
+    if (firstValid < todayIso) {
+      setB7OpenShifts([]);
+      setB7SelectedShiftId('');
+      return;
+    }
+    void staffScheduleService.listOpenShifts(firstValid).then((openList) => {
+      setB7OpenShifts(openList);
+      const firstAvailable = openList.find((s) => isOpenShiftSelectable(s, firstValid, openList));
+      setB7SelectedShiftId(firstAvailable ? firstAvailable.id : '');
+    }).catch(() => {
+      setB7OpenShifts([]);
+      setB7SelectedShiftId('');
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, schedule, b7SelectedDateKey]);
 
   // Chọn ca trong B7: sinh mới idempotencyKey khi đổi sang ca khác
   const handleSelectB7Shift = (shiftId: string) => {
@@ -102,9 +143,49 @@ export default function SchedulePage() {
     });
   };
 
+  const getTodayLocalIso = () => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
+  const isOpenShiftSelectable = (shift: OpenShift, dateKey: string, allOpen: OpenShift[]): boolean => {
+    if (shift.slotsTaken >= shift.slotsTotal) return false;
+    const dayData = schedule?.days.find((d) => d.dateKey === dateKey);
+    if (!dayData) return true;
+    if (dayData.myShifts.some((ws) => ws.status === 'ON_LEAVE')) {
+      return false;
+    }
+    const overlap = (a1: string, a2: string, b1: string, b2: string) =>
+      a1.slice(0, 5) < b2.slice(0, 5) && a2.slice(0, 5) > b1.slice(0, 5);
+    if (
+      dayData.myShifts.some(
+        (ws) => ws.status !== 'ABSENT' && overlap(shift.startTime, shift.endTime, ws.startTime, ws.endTime)
+      )
+    ) {
+      return false;
+    }
+    const activeRegs = dayData.registrations.filter(
+      (r) => r.status === 'PENDING' || r.status === 'APPROVED'
+    );
+    for (const reg of activeRegs) {
+      if (reg.openShiftId === shift.id) return false;
+      const matched = allOpen.find((o) => o.id === reg.openShiftId);
+      if (matched && overlap(shift.startTime, shift.endTime, matched.startTime, matched.endTime)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   // Mở màn hình B7 (Đăng ký ca): sinh key 1 lần cho phiên thao tác
   const handleOpenB7 = async (initialDateKey?: string, presetShiftId?: string) => {
-    const targetDate = initialDateKey || selectedDateKey || currentWeekStart;
+    const todayIso = getTodayLocalIso();
+    const rawTarget = initialDateKey || selectedDateKey || currentWeekStart;
+    const firstValidInWeek = schedule?.days.find((d) => d.dateKey >= todayIso)?.dateKey;
+    const targetDate = rawTarget < todayIso ? (firstValidInWeek || todayIso) : rawTarget;
     setB7SelectedDateKey(targetDate);
     setB7Note('');
     setB7SuccessReg(null);
@@ -116,10 +197,13 @@ export default function SchedulePage() {
     try {
       const openList = await staffScheduleService.listOpenShifts(targetDate);
       setB7OpenShifts(openList);
-      if (presetShiftId && openList.some((s) => s.id === presetShiftId && s.slotsTaken < s.slotsTotal)) {
+      if (
+        presetShiftId &&
+        openList.some((s) => s.id === presetShiftId && isOpenShiftSelectable(s, targetDate, openList))
+      ) {
         setB7SelectedShiftId(presetShiftId);
       } else {
-        const firstAvailable = openList.find((s) => s.slotsTaken < s.slotsTotal);
+        const firstAvailable = openList.find((s) => isOpenShiftSelectable(s, targetDate, openList));
         setB7SelectedShiftId(firstAvailable ? firstAvailable.id : '');
       }
     } catch {
@@ -129,13 +213,15 @@ export default function SchedulePage() {
 
   // Đổi ngày trong form B7: sinh mới idempotencyKey cho lựa chọn ngày/ca mới
   const handleB7ChangeDate = async (newDateKey: string) => {
+    const todayIso = getTodayLocalIso();
+    if (newDateKey < todayIso) return;
     setB7SelectedDateKey(newDateKey);
     setB7Error(null);
     setB7IdempotencyKey(generateIdempotencyKey());
     try {
       const openList = await staffScheduleService.listOpenShifts(newDateKey);
       setB7OpenShifts(openList);
-      const firstAvailable = openList.find((s) => s.slotsTaken < s.slotsTotal);
+      const firstAvailable = openList.find((s) => isOpenShiftSelectable(s, newDateKey, openList));
       setB7SelectedShiftId(firstAvailable ? firstAvailable.id : '');
     } catch {
       setB7OpenShifts([]);
@@ -316,6 +402,8 @@ export default function SchedulePage() {
         {/* ===================== B7: ĐĂNG KÝ CA ===================== */}
         {view === 'B7' && (
           <ShiftRegistrationView
+            weekLabel={schedule?.weekLabel}
+            summary={summary}
             days={schedule?.days || []}
             selectedDateKey={b7SelectedDateKey}
             openShifts={b7OpenShifts}
@@ -325,6 +413,8 @@ export default function SchedulePage() {
             successReg={b7SuccessReg}
             cancelled={b7Cancelled}
             error={b7Error}
+            onPrevWeek={handlePrevWeek}
+            onNextWeek={handleNextWeek}
             onBackToSchedule={() => setView('B6')}
             onChangeDate={handleB7ChangeDate}
             onSelectShift={handleSelectB7Shift}
