@@ -1,325 +1,668 @@
 'use client';
 
-import { useState } from 'react';
-import { ChefHat, Clock, Flame, CheckCircle2, RotateCcw, ArrowLeft, Layers } from 'lucide-react';
+import * as React from 'react';
 import Link from 'next/link';
+import { Ticket, Batch, OrderChangeAlertData } from '@/types';
+import { kdsService as mockKdsService } from '@/services/mock';
+import {
+  ApiKdsService,
+  KdsService,
+  applyKdsOrderStatusEvent,
+  deriveTicketStatus,
+  filterActiveTickets,
+  sortKdsTickets,
+} from '@/services/kds';
+import { getStompClient } from '@/lib/stomp';
+import { useAuthStore } from '@/stores/useAuthStore';
+import { useKdsStore } from '@/stores/useKdsStore';
+import { KdsTicketCard } from '@/components/kds/KdsTicketCard';
+import { KdsBatchCard } from '@/components/kds/KdsBatchCard';
+import { TicketDetailDrawer } from '@/components/kds/TicketDetailDrawer';
+import { OrderChangeAlert } from '@/components/kds/OrderChangeAlert';
+import {
+  buildKdsBatches,
+  scheduleItemCompletion,
+  scheduleTicketCompletion,
+} from './kdsCompleteTicket';
+import { toast } from '@/stores/useToastStore';
+import { AlertCircle, Bell, RefreshCw } from 'lucide-react';
 
-interface KdsItem {
-  id: string;
-  orderId: string;
-  tableNumber: string;
-  dishName: string;
-  quantity: number;
-  modifiers: string[];
-  status: 'WAITING' | 'COOKING' | 'READY';
-  elapsedMinutes: number;
+const isLiveMode = process.env.NEXT_PUBLIC_KDS_MODE === 'live';
+const kdsService: KdsService = isLiveMode ? new ApiKdsService() : mockKdsService;
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
+const PENDING_COMPLETE_KEY = 'kds_pending_complete_ticket';
+
+type PendingCompletePayload =
+  | {
+      targetType?: 'ticket';
+      ticketId: string;
+      requestId: string;
+    }
+  | {
+      targetType: 'batch';
+      itemIds: string[];
+      requestId: string;
+    }
+  | {
+      targetType: 'item';
+      ticketId: string;
+      itemId: string;
+      completesTicket: boolean;
+      requestId: string;
+    };
+
+function readPendingComplete(): PendingCompletePayload | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_COMPLETE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingCompletePayload;
+    if (!parsed?.requestId) return null;
+    if (parsed.targetType === 'batch' && Array.isArray(parsed.itemIds) && parsed.itemIds.length > 0) {
+      return parsed;
+    }
+    if (parsed.targetType === 'item' && parsed.ticketId && parsed.itemId) {
+      return parsed;
+    }
+    if ('ticketId' in parsed && parsed.ticketId) {
+      return parsed;
+    }
+  } catch {
+    // ignore storage parse error
+  }
+  return null;
 }
 
-const INITIAL_KDS_ITEMS: KdsItem[] = [
-  {
-    id: 'kds-1',
-    orderId: 'ORD-101',
-    tableNumber: 'Bàn 01',
-    dishName: 'Phở Bò Đặc Biệt',
-    quantity: 2,
-    modifiers: ['Nhiều nạm gầu', 'Hành chần riêng'],
-    status: 'WAITING',
-    elapsedMinutes: 4,
-  },
-  {
-    id: 'kds-2',
-    orderId: 'ORD-102',
-    tableNumber: 'Bàn 03',
-    dishName: 'Bún Chả Hà Nội',
-    quantity: 1,
-    modifiers: ['Không ớt cay'],
-    status: 'WAITING',
-    elapsedMinutes: 12,
-  },
-  {
-    id: 'kds-3',
-    orderId: 'ORD-103',
-    tableNumber: 'Bàn 02',
-    dishName: 'Phở Bò Đặc Biệt',
-    quantity: 1,
-    modifiers: [],
-    status: 'COOKING',
-    elapsedMinutes: 8,
-  },
-  {
-    id: 'kds-4',
-    orderId: 'ORD-100',
-    tableNumber: 'Bàn 04',
-    dishName: 'Nem Lụi Nướng Sả',
-    quantity: 2,
-    modifiers: ['Thêm nước chấm'],
-    status: 'READY',
-    elapsedMinutes: 16,
-  },
-];
+function writePendingComplete(payload: PendingCompletePayload | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (payload) {
+      window.sessionStorage.setItem(PENDING_COMPLETE_KEY, JSON.stringify(payload));
+    } else {
+      window.sessionStorage.removeItem(PENDING_COMPLETE_KEY);
+    }
+  } catch {
+    // ignore storage error
+  }
+}
+
+function flushPendingCompleteKeepalive(): Promise<void> | null {
+  const pending = readPendingComplete();
+  if (!pending) return null;
+  writePendingComplete(null);
+
+  if (!isLiveMode) {
+    if (pending.targetType === 'batch') {
+      return kdsService.completeBatch(pending.itemIds, pending.requestId).then(() => undefined).catch(() => undefined);
+    }
+    if (pending.targetType === 'item') {
+      return kdsService
+        .updateItemStatus(pending.ticketId, pending.itemId, 'READY', pending.requestId)
+        .then(() => undefined)
+        .catch(() => undefined);
+    }
+    return kdsService.updateTicketStatus(pending.ticketId, 'READY', pending.requestId).then(() => undefined).catch(() => undefined);
+  }
+
+  const token = useAuthStore.getState().getAccessToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Request-ID': pending.requestId,
+  };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  if (pending.targetType === 'batch') {
+    return fetch(`${API_BASE_URL}/kds/batches/complete`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ itemIds: pending.itemIds }),
+      keepalive: true,
+    })
+      .then(() => undefined)
+      .catch(() => undefined);
+  }
+
+  if (pending.targetType === 'item') {
+    return fetch(`${API_BASE_URL}/kds/items/${pending.itemId}/status`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ status: 'READY' }),
+      keepalive: true,
+    })
+      .then(() => undefined)
+      .catch(() => undefined);
+  }
+
+  return fetch(`${API_BASE_URL}/kds/tickets/${pending.ticketId}/complete`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({}),
+    keepalive: true,
+  })
+    .then(() => undefined)
+    .catch(() => undefined);
+}
 
 export default function KitchenDisplayScreen() {
-  const [items, setItems] = useState<KdsItem[]>(INITIAL_KDS_ITEMS);
-  const [viewMode, setViewMode] = useState<'COLUMNS' | 'BATCH'>('COLUMNS');
+  const tickets = useKdsStore((s) => s.tickets);
+  const setTickets = useKdsStore((s) => s.setTickets);
+  const [alerts, setAlerts] = React.useState<OrderChangeAlertData[]>([]);
+  const [activeAlertId, setActiveAlertId] = React.useState<string | null>(null);
+  const [loading, setLoading] = React.useState<boolean>(true);
+  const [error, setError] = React.useState<string | null>(null);
+  const [viewMode, setViewMode] = React.useState<'ticket' | 'batch'>('ticket');
+  const [selectedTicketId, setSelectedTicketId] = React.useState<string | null>(null);
+  const [completingBatchId, setCompletingBatchId] = React.useState<string | null>(null);
 
-  const updateStatus = (itemId: string, newStatus: 'WAITING' | 'COOKING' | 'READY') => {
-    setItems((prev) =>
-      prev.map((it) => (it.id === itemId ? { ...it, status: newStatus } : it))
-    );
+  // Quản lý Toast và Hoàn tác 5 giây
+  const [undoToast, setUndoToast] = React.useState<{
+    id: string;
+    message: string;
+    targetType: 'ticket' | 'batch' | 'item';
+    targetId: string;
+    snapshot: Ticket[];
+  } | null>(null);
+  const undoTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
+
+  const fetchTickets = React.useCallback(async (silent = false) => {
+    try {
+      if (!silent) {
+        setLoading(true);
+      }
+      setError(null);
+      const [ticketsData, alertsData] = await Promise.all([
+        kdsService.getTickets(),
+        kdsService.getPendingOrderChanges(),
+      ]);
+      setTickets(ticketsData);
+      setAlerts(alertsData);
+      if (alertsData.length > 0) {
+        setActiveAlertId(alertsData[0].id);
+      }
+    } catch (err) {
+      setError((err as Error).message || 'Không thể tải danh sách đơn bếp');
+    } finally {
+      if (!silent) {
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  React.useEffect(() => {
+    const init = async () => {
+      const pendingFlush = flushPendingCompleteKeepalive();
+      if (pendingFlush) {
+        await pendingFlush;
+      }
+      await fetchTickets();
+    };
+    init();
+
+    // Flush thao tác Hoàn tất đang chờ trong 5s khi reload / đóng tab / ẩn trang
+    const handleBeforeUnload = () => {
+      flushPendingCompleteKeepalive();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingCompleteKeepalive();
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    // Live mode: subscribe trực tiếp STOMP /topic/kds/orders + giữ poll REST K1 mỗi 10s làm fallback
+    // (Thống nhất hẳn sang useKdsStore vẫn để sprint sau)
+    let intervalId: NodeJS.Timeout | null = null;
+    let stompSub: { unsubscribe: () => void } | null = null;
+    const client = isLiveMode ? getStompClient() : null;
+    const prevOnConnect = client?.onConnect;
+
+    if (isLiveMode && client) {
+      const subscribeOrders = () => {
+        stompSub?.unsubscribe();
+        stompSub = client.subscribe('/topic/kds/orders', (message: { body: string }) => {
+          try {
+            const payload = JSON.parse(message.body);
+            if (payload?.action === 'UPDATE_STATUS' && payload?.data?.id && payload?.data?.status) {
+              setTickets((prev) =>
+                applyKdsOrderStatusEvent(prev, payload.data.id, payload.data.status)
+              );
+            } else if (payload?.action === 'ITEM_NUDGED' && payload?.orderItemId) {
+              // S3: Chỉ tin số liệu server gửi; payload thiếu số liệu thì tải lại ticket qua REST thay vì tự cộng
+              if (typeof payload.nudgeCount === 'number' && typeof payload.lastNudgedAt === 'string') {
+                setTickets((prev) =>
+                  prev.map((ticket) => ({
+                    ...ticket,
+                    items: ticket.items.map((item) =>
+                      item.id === payload.orderItemId &&
+                      (payload.nudgeCount > (item.nudgeCount ?? 0) ||
+                        (payload.isExpedited === true && !item.isExpedited))
+                        ? {
+                            ...item,
+                            nudgeCount: Math.max(payload.nudgeCount, item.nudgeCount ?? 0),
+                            lastNudgedAt: payload.lastNudgedAt,
+                            isExpedited: payload.isExpedited === true ? true : item.isExpedited,
+                          }
+                        : item
+                    ),
+                  }))
+                );
+              } else {
+                fetchTickets(true);
+              }
+            } else if (payload?.action === 'CREATE_ITEM') {
+              fetchTickets(true);
+            }
+          } catch (e) {
+            console.error('[KDS STOMP] Parse message error:', e);
+          }
+        });
+      };
+
+      client.onConnect = (frame) => {
+        if (prevOnConnect) prevOnConnect(frame);
+        subscribeOrders();
+        // Rule 03: Bắt buộc gọi REST sync ngay khi STOMP kết nối lại để không bỏ sót đơn lúc mất mạng
+        fetchTickets(true);
+      };
+
+      const handleOnline = () => {
+        fetchTickets(true);
+      };
+      window.addEventListener('online', handleOnline);
+
+      if (client.connected) {
+        subscribeOrders();
+      } else if (!client.active) {
+        client.activate();
+      }
+
+      intervalId = setInterval(() => {
+        fetchTickets(true);
+      }, 10000);
+
+      return () => {
+        window.removeEventListener('online', handleOnline);
+        window.removeEventListener('beforeunload', handleBeforeUnload);
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+        if (intervalId) clearInterval(intervalId);
+        if (client) {
+          client.onConnect = prevOnConnect ?? (() => {});
+        }
+        stompSub?.unsubscribe();
+      };
+    }
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (intervalId) clearInterval(intervalId);
+      if (client) {
+        client.onConnect = prevOnConnect ?? (() => {});
+      }
+      stompSub?.unsubscribe();
+    };
+  }, [fetchTickets]);
+
+  // Thuật toán gom món thành mẻ (Batch Cooking) — đọc chung tickets từ useKdsStore
+  const batches: Batch[] = React.useMemo(() => buildKdsBatches(tickets), [tickets]);
+
+  // Hoàn tất 1 dòng món trong ticket kèm Hoàn tác 5s
+  const handleCompleteItem = (ticketId: string, itemId: string, dishName: string) => {
+    const requestId = crypto.randomUUID();
+    const { timeoutId } = scheduleItemCompletion({
+      ticketId,
+      itemId,
+      dishName,
+      requestId,
+      currentTickets: tickets,
+      pendingUndoTimeout: undoTimeoutRef.current,
+      readPending: readPendingComplete,
+      writePending: writePendingComplete,
+      flushPending: flushPendingCompleteKeepalive,
+      setTickets,
+      setUndoToast,
+      updateItemStatus: (tId, iId, status, reqId) =>
+        kdsService.updateItemStatus(tId, iId, status, reqId),
+      onTicketAutoCompleted: (completedId) => {
+        setSelectedTicketId((curr) => (curr === completedId ? null : curr));
+      },
+      onSyncError: (err, snapshot) => {
+        console.error('Lỗi khi đồng bộ món sang READY:', err);
+        setTickets(snapshot);
+        setError((err as Error).message || 'Không thể hoàn tất món');
+      },
+    });
+    undoTimeoutRef.current = timeoutId;
   };
 
-  const waitingItems = items.filter((i) => i.status === 'WAITING');
-  const cookingItems = items.filter((i) => i.status === 'COOKING');
-  const readyItems = items.filter((i) => i.status === 'READY');
+  // Hoàn tất 1 ticket kèm Hoàn tác 5s
+  const handleCompleteTicket = (ticketId: string) => {
+    const requestId = crypto.randomUUID();
+    const { timeoutId } = scheduleTicketCompletion({
+      ticketId,
+      requestId,
+      currentTickets: tickets,
+      pendingUndoTimeout: undoTimeoutRef.current,
+      readPending: readPendingComplete,
+      writePending: writePendingComplete,
+      flushPending: flushPendingCompleteKeepalive,
+      setTickets,
+      setUndoToast,
+      updateTicketStatus: (id, status, reqId) => kdsService.updateTicketStatus(id, status, reqId),
+      onSyncSuccess: (completedId) => {
+        setSelectedTicketId((curr) => (curr === completedId ? null : curr));
+      },
+      onSyncError: (err, snapshot) => {
+        console.error('Lỗi khi đồng bộ ticket sang READY:', err);
+        setTickets(snapshot);
+        setError((err as Error).message || 'Không thể hoàn tất ticket');
+      },
+    });
+    undoTimeoutRef.current = timeoutId;
+  };
 
-  // Dish Batching Summary: gom các món giống nhau để đầu bếp nấu hàng loạt
-  const batchedWaiting = waitingItems.reduce<Record<string, number>>((acc, item) => {
-    acc[item.dishName] = (acc[item.dishName] || 0) + item.quantity;
-    return acc;
-  }, {});
+  // Báo sự cố 1 món (K4 REJECTED) kèm lý do bắt buộc 5-200 ký tự
+  const handleReportIncident = async (ticketId: string, itemId: string, reason: string) => {
+    const updatedTicket = await kdsService.updateItemStatus(
+      ticketId,
+      itemId,
+      'REJECTED',
+      crypto.randomUUID(),
+      reason
+    );
+    setTickets((prev) => prev.map((t) => (t.id === updatedTicket.id ? updatedTicket : t)));
+  };
+
+  // Hoàn tất 1 mẻ kèm Hoàn tác 5s
+  const handleCompleteBatch = (batchId: string) => {
+    if (completingBatchId === batchId) return;
+    if (undoToast?.targetType === 'batch' && undoToast.targetId === batchId) return;
+    const batch = batches.find((b) => b.id === batchId);
+    if (!batch) return;
+    const currentPending = readPendingComplete();
+    if (
+      currentPending?.targetType === 'batch' &&
+      currentPending.itemIds.length === batch.itemIds.length &&
+      batch.itemIds.every((id) => currentPending.itemIds.includes(id))
+    ) {
+      return;
+    }
+
+    const snapshot = structuredClone(tickets);
+    const affectedItemIds = new Set(batch.itemIds);
+    const requestId = crypto.randomUUID();
+
+    // Optimistic Update
+    setTickets((prev) =>
+      prev.map((t) => {
+        const nextItems = t.items.map((i) =>
+          affectedItemIds.has(i.id) ? { ...i, status: 'READY' as const } : i
+        );
+        return {
+          ...t,
+          items: nextItems,
+          status: deriveTicketStatus(nextItems),
+        };
+      })
+    );
+
+    if (undoTimeoutRef.current) {
+      clearTimeout(undoTimeoutRef.current);
+      if (isLiveMode) {
+        flushPendingCompleteKeepalive();
+      }
+    }
+
+    if (isLiveMode) {
+      writePendingComplete({ targetType: 'batch', itemIds: batch.itemIds, requestId });
+    }
+
+    setUndoToast({
+      id: requestId,
+      message: `Đã hoàn tất mẻ ${batch.dishName} (${batch.totalQuantity} phần)`,
+      targetType: 'batch',
+      targetId: batchId,
+      snapshot,
+    });
+
+    undoTimeoutRef.current = setTimeout(async () => {
+      if (!isLiveMode) {
+        setUndoToast(null);
+        return;
+      }
+
+      const stillPending = readPendingComplete();
+      setUndoToast(null);
+      if (!stillPending || stillPending.requestId !== requestId) return;
+      writePendingComplete(null);
+
+      setCompletingBatchId(batchId);
+      try {
+        const updatedTickets = await kdsService.completeBatch(batch.itemIds, requestId);
+        const updatedById = new Map(updatedTickets.map((t) => [t.id, t]));
+        setTickets((prev) => prev.map((t) => updatedById.get(t.id) ?? t));
+      } catch (err) {
+        console.error('Lỗi khi hoàn tất mẻ nấu:', err);
+        setTickets(snapshot);
+        setError((err as Error).message || 'Không thể hoàn tất mẻ nấu');
+      } finally {
+        setCompletingBatchId(null);
+      }
+    }, 5000);
+  };
+
+  // Xử lý xác nhận cảnh báo hủy/sửa
+  const handleConfirmAlert = async (alertId: string) => {
+    try {
+      const { ticket } = await kdsService.acknowledgeOrderChange(alertId);
+      setTickets((prev) => prev.map((t) => (t.id === ticket.id ? ticket : t)));
+      setAlerts((prev) => prev.filter((a) => a.id !== alertId));
+      setActiveAlertId(null);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleDeferAlert = (alertId: string) => {
+    kdsService.deferOrderChange(alertId);
+    setActiveAlertId(null);
+  };
+
+  // Nút bấm Hoàn tác
+  const handleUndo = React.useCallback(() => {
+    if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
+    writePendingComplete(null);
+    if (undoToast) {
+      setTickets(undoToast.snapshot);
+      setUndoToast(null);
+    }
+    toast.dismiss('kds-undo-toast');
+  }, [undoToast]);
+
+  // Đồng bộ KDS Undo Toast sang GlobalToaster nền kem sáng thống nhất
+  React.useEffect(() => {
+    if (!undoToast) {
+      toast.dismiss('kds-undo-toast');
+      return;
+    }
+    toast.info(undoToast.message, {
+      id: 'kds-undo-toast',
+      duration: 5000,
+      action: {
+        label: 'Hoàn tác (5s)',
+        onClick: handleUndo,
+      },
+    });
+  }, [undoToast, handleUndo]);
+
+  // Lọc các ticket còn việc cần làm (chưa bưng xong hết) và sắp xếp: dị ứng lên đầu, quá hạn/gần SLA lên trước
+  const activeTickets = React.useMemo(() => {
+    return sortKdsTickets(filterActiveTickets(tickets));
+  }, [tickets]);
+
+  const pendingAlert = alerts.find((a) => a.id === activeAlertId) || null;
 
   return (
-    <div className="min-h-screen bg-[#0B0F14] text-[#F1F5F9] flex flex-col font-sans select-none">
-      {/* KDS Header */}
-      <header className="h-16 px-6 bg-[#121820] border-b border-[#263342] flex items-center justify-between">
-        <div className="flex items-center space-x-4">
-          <Link
-            href="/"
-            className="h-10 w-10 rounded-xl bg-[#1A222D] border border-[#263342] flex items-center justify-center text-slate-300 hover:text-white"
-          >
-            <ArrowLeft className="h-5 w-5" />
-          </Link>
-          <div className="flex items-center space-x-3">
-            <div className="h-10 w-10 rounded-xl bg-orange-600 flex items-center justify-center">
-              <ChefHat className="h-6 w-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-base font-bold tracking-tight text-white flex items-center space-x-2">
-                <span>MÀN HÌNH BẾP KDS</span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                  REALTIME &lt;50ms
-                </span>
-              </h1>
-              <p className="text-xs text-slate-400">Trạm Chế Biến Tổng Bếp Nóng & Bếp Lạnh</p>
-            </div>
-          </div>
-        </div>
+    <div className="min-h-screen bg-ops-bg text-ops-ink flex flex-col font-sans select-none">
+      {/* Top Header */}
+      <header className="h-16 px-6 bg-white border-b border-ops-border flex items-center justify-between shadow-xs sticky top-0 z-40">
+        <div className="flex items-center gap-4">
+          <h1 className="text-xl font-black text-ops-brand tracking-tight">KDS BẾP TRUNG TÂM</h1>
+          <span className="text-xs bg-ops-border text-ops-ink px-2.5 py-1 rounded-full font-bold">
+            {activeTickets.length} ticket đang chờ
+          </span>
 
-        <div className="flex items-center space-x-3">
-          {/* Switch View Mode */}
+          {/* Nút Chuông cảnh báo */}
           <button
-            onClick={() => setViewMode(viewMode === 'COLUMNS' ? 'BATCH' : 'COLUMNS')}
-            className="h-11 px-4 rounded-xl bg-[#1A222D] border border-[#263342] hover:bg-[#263342] text-xs font-semibold flex items-center space-x-2 text-slate-200 transition-colors"
+            type="button"
+            onClick={() => {
+              if (alerts.length > 0) {
+                setActiveAlertId(alerts[0].id);
+              }
+            }}
+            className="relative p-2 rounded-lg border border-ops-border hover:bg-neutral-100 text-[#2B2118] flex items-center gap-1.5 text-xs font-bold"
+            aria-label="Cảnh báo thay đổi đơn"
           >
-            <Layers className="h-4 w-4 text-orange-400" />
-            <span>{viewMode === 'COLUMNS' ? 'Xem Gom Món (Batching)' : 'Xem Theo Cột Tiến Độ'}</span>
+            <Bell className="h-4 w-4" />
+            <span>Cảnh báo</span>
+            {alerts.length > 0 && (
+              <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-danger-600 text-white text-[11px] font-black flex items-center justify-center">
+                {alerts.length}
+              </span>
+            )}
           </button>
 
-          <div className="flex items-center space-x-2 px-3 py-2 rounded-xl bg-[#1A222D] border border-[#263342]">
-            <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" />
-            <span className="text-xs font-bold text-slate-200">STOMP: Connected</span>
-          </div>
+          {/* Đường vào K1 Kho bếp */}
+          <Link
+            href="/kds/stock?from=/kds"
+            className="min-h-[48px] h-12 px-3.5 rounded-lg border border-ops-border bg-white hover:bg-neutral-100 text-[#2B2118] flex items-center gap-1.5 text-xs font-bold transition-colors"
+          >
+            <span>Kho</span>
+          </Link>
+
+          {/* Đường vào A7 Hết món */}
+          <Link
+            href="/kds/sold-out"
+            className="min-h-[48px] h-12 px-3 rounded-lg border border-ops-border bg-white hover:bg-neutral-100 text-[#2B2118] flex items-center gap-1.5 text-xs font-bold transition-colors"
+          >
+            <span>Hết món</span>
+          </Link>
+
+          {/* Đường vào A9 Ghi hủy */}
+          <Link
+            href="/kds/waste"
+            className="min-h-[48px] h-12 px-3 rounded-lg border border-ops-border bg-white hover:bg-neutral-100 text-[#2B2118] flex items-center gap-1.5 text-xs font-bold transition-colors"
+          >
+            <span>Ghi hủy</span>
+          </Link>
+        </div>
+
+        {/* View Toggle */}
+        <div className="flex items-center bg-ops-bg p-1 rounded-lg border border-ops-border text-sm">
+          <button
+            type="button"
+            onClick={() => setViewMode('ticket')}
+            className={`px-4 py-1.5 rounded-md font-bold transition-all ${
+              viewMode === 'ticket' ? 'bg-white shadow-xs text-ops-brand' : 'text-ops-muted hover:text-ops-ink'
+            }`}
+          >
+            Theo ticket
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('batch')}
+            className={`px-4 py-1.5 rounded-md font-bold transition-all ${
+              viewMode === 'batch' ? 'bg-white shadow-xs text-ops-brand' : 'text-ops-muted hover:text-ops-ink'
+            }`}
+          >
+            Theo mẻ nấu ({batches.length})
+          </button>
         </div>
       </header>
 
-      {/* Dish Batching Bar (Gom món nhanh) */}
-      <div className="px-6 py-2.5 bg-[#161E28] border-b border-[#263342] flex items-center space-x-3 overflow-x-auto">
-        <span className="text-xs font-bold text-orange-400 uppercase tracking-wider flex items-center space-x-1 flex-shrink-0">
-          <Flame className="h-3.5 w-3.5" />
-          <span>Tổng chờ nấu:</span>
-        </span>
-        {Object.entries(batchedWaiting).map(([name, qty]) => (
-          <div
-            key={name}
-            className="flex-shrink-0 px-3 py-1 rounded-lg bg-[#1A222D] border border-[#263342] flex items-center space-x-2 text-xs"
-          >
-            <span className="font-semibold text-slate-200">{name}:</span>
-            <span className="h-5 min-w-[20px] px-1.5 rounded-md bg-orange-600 text-white font-extrabold flex items-center justify-center">
-              {qty}
-            </span>
+      {/* Main Content Area */}
+      <main className="flex-1 p-6 max-w-7xl mx-auto w-full">
+        {loading ? (
+          <div className="h-64 flex flex-col items-center justify-center gap-3 text-ops-muted">
+            <RefreshCw className="h-8 w-8 animate-spin text-ops-brand" />
+            <p className="text-sm font-semibold">Đang nạp dữ liệu đơn bếp...</p>
           </div>
-        ))}
-        {Object.keys(batchedWaiting).length === 0 && (
-          <span className="text-xs text-slate-500 italic">Không có món tồn đọng trong hàng đợi</span>
+        ) : error ? (
+          <div className="bg-red-50 border border-red-200 text-red-800 p-6 rounded-lg text-center max-w-md mx-auto my-12">
+            <AlertCircle className="h-10 w-10 text-red-600 mx-auto mb-2" />
+            <h2 className="font-bold text-lg mb-1">Đã xảy ra sự cố</h2>
+            <p className="text-sm mb-4">{error}</p>
+            <button
+              onClick={() => fetchTickets()}
+              className="px-4 py-2 bg-ops-brand text-white font-bold rounded-lg text-sm"
+            >
+              Thử lại
+            </button>
+          </div>
+        ) : activeTickets.length === 0 ? (
+          <div className="h-64 flex flex-col items-center justify-center text-ops-muted border-2 border-dashed border-ops-border rounded-xl">
+            <p className="text-lg font-bold">Bếp đang trống!</p>
+            <p className="text-sm">Hiện tại không có đơn gọi món nào cần chế biến.</p>
+          </div>
+        ) : viewMode === 'ticket' ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {activeTickets.map((ticket) => {
+              const hasAlert = alerts.some((a) => a.ticketId === ticket.id && !a.acknowledged);
+              return (
+                <KdsTicketCard
+                  key={ticket.id}
+                  ticket={ticket}
+                  hasPendingAlert={hasAlert}
+                  onViewAlert={(tId) => {
+                    const alert = alerts.find((a) => a.ticketId === tId && !a.acknowledged);
+                    if (alert) setActiveAlertId(alert.id);
+                  }}
+                  onSelect={(t) => setSelectedTicketId(t.id)}
+                  onComplete={handleCompleteTicket}
+                  onCompleteItem={handleCompleteItem}
+                />
+              );
+            })}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {batches.map((batch) => (
+              <KdsBatchCard
+                key={batch.id}
+                batch={batch}
+                isCompleting={
+                  completingBatchId === batch.id ||
+                  (undoToast?.targetType === 'batch' && undoToast.targetId === batch.id)
+                }
+                onComplete={handleCompleteBatch}
+              />
+            ))}
+          </div>
         )}
-      </div>
+      </main>
 
-      {/* 3 Columns Layout: Chờ nấu | Đang nấu | Sẵn sàng */}
-      <div className="flex-1 p-6 grid grid-cols-1 md:grid-cols-3 gap-6 overflow-hidden">
-        {/* Cột 1: Chờ nấu */}
-        <div className="flex flex-col rounded-2xl bg-[#121820] border border-[#263342] overflow-hidden">
-          <div className="p-4 border-b border-[#263342] bg-[#161E28] flex items-center justify-between">
-            <div className="flex items-center space-x-2">
-              <span className="h-3 w-3 rounded-full bg-amber-500" />
-              <h2 className="font-bold text-sm text-slate-100">CHỜ NẤU (WAITING)</h2>
-            </div>
-            <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-400 font-bold text-xs">
-              {waitingItems.length}
-            </span>
-          </div>
+      {/* A5 Ticket Detail Drawer */}
+      <TicketDetailDrawer
+        ticket={tickets.find((t) => t.id === selectedTicketId) || null}
+        open={Boolean(selectedTicketId)}
+        hasPendingAlert={alerts.some((a) => a.ticketId === selectedTicketId && !a.acknowledged)}
+        onClose={() => setSelectedTicketId(null)}
+        onComplete={(ticketId) => {
+          handleCompleteTicket(ticketId);
+          setSelectedTicketId(null);
+        }}
+        onReportIncident={handleReportIncident}
+      />
 
-          <div className="flex-1 p-4 overflow-y-auto space-y-4">
-            {waitingItems.map((item) => (
-              <div
-                key={item.id}
-                className="p-4 rounded-xl bg-[#1A222D] border border-[#263342] shadow-lg flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="px-2 py-1 rounded-lg bg-orange-500/20 text-orange-400 font-extrabold text-xs">
-                      {item.tableNumber}
-                    </span>
-                    <span
-                      className={`text-xs font-semibold flex items-center space-x-1 ${
-                        item.elapsedMinutes > 10 ? 'text-red-400 animate-pulse' : 'text-slate-400'
-                      }`}
-                    >
-                      <Clock className="h-3.5 w-3.5" />
-                      <span>{item.elapsedMinutes} phút</span>
-                    </span>
-                  </div>
-
-                  <div className="flex items-baseline space-x-2">
-                    <span className="text-xl font-black text-white">{item.quantity}x</span>
-                    <span className="text-base font-bold text-slate-100">{item.dishName}</span>
-                  </div>
-
-                  {item.modifiers.length > 0 && (
-                    <div className="mt-2 space-y-1">
-                      {item.modifiers.map((m, idx) => (
-                        <p key={idx} className="text-xs text-amber-300 font-medium">
-                          &bull; {m}
-                        </p>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Touch Target >= 48px chuẩn Rule 04 */}
-                <button
-                  onClick={() => updateStatus(item.id, 'COOKING')}
-                  className="mt-4 h-12 w-full rounded-xl bg-orange-600 hover:bg-orange-500 font-bold text-sm text-white flex items-center justify-center space-x-2 shadow-lg shadow-orange-600/30 active:scale-98 transition-transform"
-                >
-                  <Flame className="h-5 w-5" />
-                  <span>Bắt Đầu Nấu</span>
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Cột 2: Đang nấu */}
-        <div className="flex flex-col rounded-2xl bg-[#121820] border border-[#263342] overflow-hidden">
-          <div className="p-4 border-b border-[#263342] bg-[#161E28] flex items-center justify-between">
-            <div className="flex items-center space-x-2">
-              <span className="h-3 w-3 rounded-full bg-blue-500 animate-pulse" />
-              <h2 className="font-bold text-sm text-slate-100">ĐANG NẤU (COOKING)</h2>
-            </div>
-            <span className="px-2 py-0.5 rounded-md bg-blue-500/20 text-blue-400 font-bold text-xs">
-              {cookingItems.length}
-            </span>
-          </div>
-
-          <div className="flex-1 p-4 overflow-y-auto space-y-4">
-            {cookingItems.map((item) => (
-              <div
-                key={item.id}
-                className="p-4 rounded-xl bg-[#1A222D] border border-blue-500/40 shadow-lg flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="px-2 py-1 rounded-lg bg-blue-500/20 text-blue-400 font-extrabold text-xs">
-                      {item.tableNumber}
-                    </span>
-                    <span className="text-xs font-semibold text-blue-400 flex items-center space-x-1">
-                      <Clock className="h-3.5 w-3.5" />
-                      <span>{item.elapsedMinutes} phút</span>
-                    </span>
-                  </div>
-
-                  <div className="flex items-baseline space-x-2">
-                    <span className="text-xl font-black text-white">{item.quantity}x</span>
-                    <span className="text-base font-bold text-slate-100">{item.dishName}</span>
-                  </div>
-
-                  {item.modifiers.length > 0 && (
-                    <div className="mt-2 space-y-1">
-                      {item.modifiers.map((m, idx) => (
-                        <p key={idx} className="text-xs text-amber-300 font-medium">
-                          &bull; {m}
-                        </p>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Touch Target >= 48px */}
-                <button
-                  onClick={() => updateStatus(item.id, 'READY')}
-                  className="mt-4 h-12 w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 font-bold text-sm text-white flex items-center justify-center space-x-2 shadow-lg shadow-emerald-600/30 active:scale-98 transition-transform"
-                >
-                  <CheckCircle2 className="h-5 w-5" />
-                  <span>Xong & Ra Bàn</span>
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Cột 3: Sẵn sàng phục vụ */}
-        <div className="flex flex-col rounded-2xl bg-[#121820] border border-[#263342] overflow-hidden">
-          <div className="p-4 border-b border-[#263342] bg-[#161E28] flex items-center justify-between">
-            <div className="flex items-center space-x-2">
-              <span className="h-3 w-3 rounded-full bg-emerald-500" />
-              <h2 className="font-bold text-sm text-slate-100">SẴN SÀNG (READY)</h2>
-            </div>
-            <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-400 font-bold text-xs">
-              {readyItems.length}
-            </span>
-          </div>
-
-          <div className="flex-1 p-4 overflow-y-auto space-y-4">
-            {readyItems.map((item) => (
-              <div
-                key={item.id}
-                className="p-4 rounded-xl bg-[#1A222D] border border-emerald-500/40 shadow-lg flex flex-col justify-between opacity-80 hover:opacity-100 transition-opacity"
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-400 font-extrabold text-xs">
-                      {item.tableNumber}
-                    </span>
-                    <span className="text-xs font-semibold text-emerald-400">
-                      Sẵn sàng bưng món
-                    </span>
-                  </div>
-
-                  <div className="flex items-baseline space-x-2">
-                    <span className="text-xl font-black text-white">{item.quantity}x</span>
-                    <span className="text-base font-bold text-slate-100">{item.dishName}</span>
-                  </div>
-                </div>
-
-                <div className="mt-4 flex items-center space-x-2">
-                  <button
-                    onClick={() => updateStatus(item.id, 'COOKING')}
-                    className="h-10 px-3 rounded-xl bg-[#263342] hover:bg-[#324357] text-xs font-semibold text-slate-300 flex items-center justify-center space-x-1"
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                    <span>Nấu lại</span>
-                  </button>
-                  <button
-                    onClick={() => setItems((prev) => prev.filter((i) => i.id !== item.id))}
-                    className="h-10 flex-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 flex items-center justify-center"
-                  >
-                    Đã Bưng Xong
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+      {/* A6 Order Change Alert Modal */}
+      <OrderChangeAlert
+        alert={pendingAlert}
+        open={Boolean(pendingAlert)}
+        onConfirm={handleConfirmAlert}
+        onDefer={handleDeferAlert}
+      />
     </div>
   );
 }

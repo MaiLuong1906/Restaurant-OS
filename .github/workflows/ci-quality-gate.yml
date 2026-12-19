@@ -49,13 +49,13 @@ jobs:
         with:
           node-version: 22
 
-      - name: Cài đặt pnpm 12
-        uses: pnpm/action-setup@v4
-        with:
-          version: 12.14.0
+      - name: Cài đặt pnpm 12 toàn cục
+        run: npm install -g pnpm@12.14.0
 
       - name: Cài đặt Dependencies Monorepo
-        run: pnpm install --frozen-lockfile || pnpm install
+        run: |
+          pnpm install --no-frozen-lockfile
+          pnpm approve-builds --all
 
       - name: TypeScript Typecheck
         run: pnpm --filter frontend typecheck
@@ -121,6 +121,15 @@ jobs:
           cd ai-service
           python -m py_compile main.py
           echo "✅ Cú pháp Python FastAPI hợp lệ."
+
+      # LƯU Ý: KHÔNG chạy eval live trong CI.
+      # Eval live cần Groq API key thật + Backend Spring Boot thật — tuyệt đối
+      # không đưa Groq key vào CI và không dựng mock BE trong CI. Eval live chạy
+      # tay trước mỗi PR AI và dán kết quả vào body PR theo ai-service/tests/EVAL_GATE.md.
+      - name: Chạy Kiểm Thử Tự Động Pytest (Mock Suite)
+        run: |
+          cd ai-service
+          python -m pytest test_config.py tests/test_chat_and_tools.py tests/test_real_backend_adapter.py tests/test_llm_key_pool.py tests/eval_golden.py -q
 
   # ----------------------------------------------------------------------------
   # Job 5: Kiểm Tra Đóng Gói Toàn Diện Docker Compose
