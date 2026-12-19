@@ -14,7 +14,6 @@ export interface WeekScheduleViewProps {
   summary: ScheduleSummary | null;
   selectedDateKey: string;
   selectedDay?: DaySchedule;
-  dayOpenShifts: OpenShift[];
   isPastSelectedDate: boolean;
   getOpenShiftDisabledReason: (shift: OpenShift, allOpen: OpenShift[]) => string | null;
   selectedOpenShiftId: string;
@@ -36,7 +35,6 @@ export function WeekScheduleView({
   summary,
   selectedDateKey,
   selectedDay,
-  dayOpenShifts,
   isPastSelectedDate,
   getOpenShiftDisabledReason,
   selectedOpenShiftId,
@@ -52,8 +50,7 @@ export function WeekScheduleView({
   onSubmitRegistration,
   onCancelRegistration,
 }: WeekScheduleViewProps) {
-  const openShiftsToShow =
-    dayOpenShifts.length > 0 ? dayOpenShifts : selectedDay?.openShifts || [];
+  const openShiftsToShow = selectedDay?.openShifts || [];
   const visibleRegistrations =
     selectedDay?.registrations.filter((r) => r.status !== 'CANCELLED') || [];
 

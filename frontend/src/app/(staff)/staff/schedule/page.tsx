@@ -24,9 +24,9 @@ export default function SchedulePage() {
   const [schedule, setSchedule] = React.useState<WeekSchedule | null>(null);
   const [summary, setSummary] = React.useState<ScheduleSummary | null>(null);
   const [, setLoading] = React.useState<boolean>(true);
+  const loadSeqRef = React.useRef<number>(0);
 
   // Inline shift registration states (gộp trực tiếp vào màn hình Lịch ca)
-  const [dayOpenShifts, setDayOpenShifts] = React.useState<OpenShift[]>([]);
   const [selectedOpenShiftId, setSelectedOpenShiftId] = React.useState<string>('');
   const [note, setNote] = React.useState<string>('');
   const [idempotencyKey, setIdempotencyKey] = React.useState<string>(() =>
@@ -45,11 +45,15 @@ export default function SchedulePage() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  // Dùng getWeekSchedule làm nguồn dữ liệu duy nhất (kèm sequence guard chống race condition khi đổi tuần)
   const loadData = React.useCallback(async (weekStart: string) => {
+    const seq = ++loadSeqRef.current;
     try {
       setLoading(true);
       const sched = await staffScheduleService.getWeekSchedule(weekStart);
+      if (seq !== loadSeqRef.current) return;
       const sum = sched.summary ?? (await staffScheduleService.getScheduleSummary(weekStart));
+      if (seq !== loadSeqRef.current) return;
       setSchedule(sched);
       setSummary(sum);
 
@@ -58,12 +62,15 @@ export default function SchedulePage() {
         return exists ? prev : sched.days[0].dateKey;
       });
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setToast({
         type: 'error',
         message: (err as Error).message || 'Không thể tải lịch ca làm việc',
       });
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -71,7 +78,7 @@ export default function SchedulePage() {
     loadData(currentWeekStart);
   }, [currentWeekStart, loadData]);
 
-  // Tự động đồng bộ lịch ca & kết quả duyệt khi quay lại tab hoặc định kỳ 15s lúc tab đang mở
+  // Tự động đồng bộ lịch ca, ca trống (slotsTaken) & kết quả duyệt khi quay lại tab hoặc định kỳ 15s
   React.useEffect(() => {
     const syncIfVisible = () => {
       if (document.visibilityState === 'visible') {
@@ -88,31 +95,19 @@ export default function SchedulePage() {
     };
   }, [currentWeekStart, loadData]);
 
-  // Tải danh sách ca trống cho ngày đang chọn
-  const loadDayOpenShifts = React.useCallback(async (dateKey: string) => {
-    if (!dateKey) return;
-    try {
-      const openList = await staffScheduleService.listOpenShifts(dateKey);
-      setDayOpenShifts(openList);
-    } catch {
-      setDayOpenShifts([]);
-    }
-  }, []);
-
-  React.useEffect(() => {
-    if (!selectedDateKey) return;
-    loadDayOpenShifts(selectedDateKey);
-  }, [selectedDateKey, loadDayOpenShifts]);
-
   const handlePrevWeek = () => {
     setSelectedOpenShiftId('');
+    setNote('');
     setRegError(null);
+    setIdempotencyKey(generateIdempotencyKey());
     setCurrentWeekStart((prev) => addDays(prev, -7));
   };
 
   const handleNextWeek = () => {
     setSelectedOpenShiftId('');
+    setNote('');
     setRegError(null);
+    setIdempotencyKey(generateIdempotencyKey());
     setCurrentWeekStart((prev) => addDays(prev, 7));
   };
 
@@ -197,7 +192,7 @@ export default function SchedulePage() {
         type: 'success',
         message: 'Đã gửi đăng ký ca thành công — đang chờ quản lý phê duyệt.',
       });
-      await Promise.all([loadData(currentWeekStart), loadDayOpenShifts(selectedDateKey)]);
+      await loadData(currentWeekStart);
     } catch (err) {
       setRegError((err as Error).message || 'Không thể đăng ký ca');
     } finally {
@@ -212,7 +207,7 @@ export default function SchedulePage() {
         type: 'success',
         message: 'Đã hủy đăng ký ca. Ca trống đã mở lại cho nhân viên khác.',
       });
-      await Promise.all([loadData(currentWeekStart), loadDayOpenShifts(selectedDateKey)]);
+      await loadData(currentWeekStart);
     } catch (err) {
       setToast({
         type: 'error',
@@ -231,7 +226,6 @@ export default function SchedulePage() {
           summary={summary}
           selectedDateKey={selectedDateKey}
           selectedDay={selectedDay}
-          dayOpenShifts={dayOpenShifts}
           isPastSelectedDate={isPastSelectedDate}
           getOpenShiftDisabledReason={getOpenShiftDisabledReason}
           selectedOpenShiftId={selectedOpenShiftId}
