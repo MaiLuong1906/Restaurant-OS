@@ -9,7 +9,6 @@ import {
   Calendar,
   ChevronRight,
   DollarSign,
-  FileText,
   LogOut,
   Phone,
   Shield,
@@ -91,18 +90,7 @@ export default function PersonalPage() {
           >
             <span className="flex items-center gap-3 text-sm font-semibold text-[#2B2118]">
               <Calendar className="h-4 w-4 text-[#8C1D2C]" />
-              Lịch ca
-            </span>
-            <ChevronRight className="h-4 w-4 text-[#7A6A58]" />
-          </Link>
-
-          <Link
-            href="/staff/leave"
-            className="flex items-center justify-between px-5 py-4 hover:bg-[#F6F4F0]/60 transition-colors"
-          >
-            <span className="flex items-center gap-3 text-sm font-semibold text-[#2B2118]">
-              <FileText className="h-4 w-4 text-[#8C1D2C]" />
-              Đơn xin nghỉ
+              Lịch ca &amp; Đăng ký ca
             </span>
             <ChevronRight className="h-4 w-4 text-[#7A6A58]" />
           </Link>

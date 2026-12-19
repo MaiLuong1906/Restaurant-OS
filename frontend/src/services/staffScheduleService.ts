@@ -3,11 +3,8 @@ import {
   Shift,
   ShiftRegistration,
   ShiftRegistrationStatus,
-  ShiftSwapRequest,
-  SwapPeerCandidate,
   RegisterShiftRequest,
   CancelRegistrationRequest,
-  CreateShiftSwapRequest,
   WeekSchedule,
   ScheduleSummary,
 } from '../types';
@@ -106,24 +103,6 @@ interface BackendStaffWeekScheduleDto {
     openShiftsAvailable: number;
     pendingRegistrations: number;
   };
-}
-
-interface BackendSwapPeerDto {
-  peerId: string;
-  peerName: string;
-  role: string;
-  shifts: BackendStaffShiftDto[];
-}
-
-interface BackendShiftSwapResponse {
-  id: string;
-  requesterId: string;
-  requesterShiftId: string;
-  targetUserId: string;
-  targetShiftId: string;
-  reason?: string;
-  status: string;
-  createdAt: string;
 }
 
 const WEEKDAY_SHORT = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
@@ -425,78 +404,6 @@ export class StaffScheduleService {
       if (error instanceof ApiError && error.code === 'NETWORK_ERROR') {
         this.localBackendRegistrations.delete(req.registrationId);
         return mockStaffService.cancelRegistration(req);
-      }
-      throw error;
-    }
-  }
-
-  async listSwapPeers(): Promise<SwapPeerCandidate[]> {
-    try {
-      const data = await this.fetcher<BackendSwapPeerDto[]>('/staff/schedule/swap-peers');
-      if (Array.isArray(data)) {
-        const candidates: SwapPeerCandidate[] = [];
-        for (const peer of data) {
-          for (const shift of peer.shifts ?? []) {
-            candidates.push({
-              staffId: peer.peerId,
-              staffName: peer.peerName,
-              role: (peer.role as SwapPeerCandidate['role']) || 'WAITER',
-              shiftId: shift.id,
-              shiftTitle: shift.title || 'Ca làm việc',
-              shiftTime: `${String(shift.startTime).slice(0, 5)} – ${String(shift.endTime).slice(0, 5)}`,
-              shiftDate: shift.dateKey,
-              zone: shift.zone || 'Phố Cổ',
-            });
-          }
-        }
-        return candidates;
-      }
-      return [];
-    } catch (error) {
-      if (error instanceof ApiError && error.code === 'NETWORK_ERROR') {
-        return mockStaffService.listSwapPeers();
-      }
-      throw error;
-    }
-  }
-
-  async createShiftSwap(req: CreateShiftSwapRequest): Promise<ShiftSwapRequest> {
-    const idempotencyKey = req.idempotencyKey || generateIdempotencyKey();
-    try {
-      const data = await this.fetcher<BackendShiftSwapResponse>('/staff/schedule/swaps', {
-        method: 'POST',
-        headers: {
-          'Idempotency-Key': idempotencyKey,
-        },
-        body: JSON.stringify({
-          requesterShiftId: req.requesterShiftId,
-          targetUserId: req.peerId,
-          targetShiftId: req.peerShiftId,
-          reason: req.reason,
-          idempotencyKey,
-        }),
-      });
-      if (data && data.id) {
-        return {
-          id: data.id,
-          requesterId: data.requesterId,
-          requesterShiftId: data.requesterShiftId,
-          peerId: data.targetUserId,
-          peerShiftId: data.targetShiftId,
-          dateKey: formatLocalDateIso(),
-          reason: data.reason,
-          status: 'PENDING_MANAGER',
-          createdAt: data.createdAt || new Date().toISOString(),
-          idempotencyKey,
-        };
-      }
-      throw new Error('Không nhận được phản hồi đổi ca từ máy chủ.');
-    } catch (error) {
-      if (error instanceof ApiError && error.code === 'NETWORK_ERROR') {
-        return mockStaffService.createShiftSwap({
-          ...req,
-          idempotencyKey,
-        });
       }
       throw error;
     }
