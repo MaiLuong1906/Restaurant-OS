@@ -2064,7 +2064,6 @@ class ChatEngine:
                     tool_name = tool_call["name"]
                     args = tool_call["arguments"]
                     pre_tool = tool_call.get("pre_tool")
-                    yield {"event": "text", "data": "Dạ, để mình kiểm tra hệ thống giúp bạn ngay nhé...\n"}
 
                     if pre_tool and pre_tool.get("name") == "get_voucher":
                         v_args = pre_tool.get("arguments", {})
@@ -3134,10 +3133,7 @@ class ChatEngine:
                         if live_reply:
                             final_text = live_reply
                         else:
-                            dish_names = ", ".join([
-                                f"{d.get('name')} (" + f"{int(d.get('price', 0)):,}".replace(",", ".") + " VND)"
-                                for d in dishes if d.get("name")
-                            ])
+                            dish_names = ", ".join([str(d.get("name")) for d in dishes if d.get("name")])
                             prev_user_msgs = [h.get("content", "") for h in history if h.get("role") == "user" and h.get("content")]
                             is_en_menu = self._is_english_message(msg_l)
                             if args.get("budget_max") and not dishes:
@@ -3157,7 +3153,7 @@ class ChatEngine:
                             elif prev_user_msgs and ("tương tự" in user_message.lower() or "tuong tu" in user_message.lower()):
                                 final_text = (
                                     f"Dạ tiếp nối câu hỏi trước của bạn ('{prev_user_msgs[-1]}'), "
-                                    f"quán gợi ý các món tương tự trong thực đơn gồm: {dish_names} ạ!"
+                                    f"bạn thử {dish_names} nhé. Bạn có kiêng món nào không?"
                                 )
                             elif is_en_menu and diet_pref == "chay" and not dishes:
                                 final_text = (
@@ -3165,9 +3161,9 @@ class ChatEngine:
                                     "Please contact our hotline at **0979880454** for assistance!"
                                 )
                             elif is_en_menu:
-                                final_text = f"Here are the matching dishes from our menu: {dish_names}." if dish_names else "Here are the dishes from our menu."
+                                final_text = f"You could try {dish_names}. How many people are dining?" if dish_names else "Sorry, I could not find a matching dish. Please contact our hotline at **0979880454** for help!"
                             else:
-                                final_text = f"Quán gửi bạn danh sách món ăn tham khảo: {dish_names} ạ!" if dish_names else "Quán gửi bạn danh sách món ăn tham khảo ạ!"
+                                final_text = f"Bạn thử {dish_names} nhé, toàn món đặc trưng của quán. Bạn đi mấy người để mình gợi ý sát hơn?" if dish_names else "Dạ mình chưa tìm thấy món phù hợp trong thực đơn ạ. Bạn liên hệ hotline **0979880454** để nhân viên tư vấn thêm nhé!"
                         is_spicy_query = any(kw in msg_l for kw in ["có cay không", "co cay khong", "cay không", "cay khong", "độ cay", "do cay"])
                         if is_spicy_query:
                             has_spicy_info = any(
