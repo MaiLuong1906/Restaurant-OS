@@ -81,7 +81,7 @@ class RealBackendAdapter:
                     match = True
                 
                 # Tìm kiếm từng từ khóa món ăn phổ biến
-                for kw in ["phở", "bún", "nem", "lẩu", "cà phê", "trà"]:
+                for kw in ["phở", "bún", "nem", "lẩu", "cà phê", "trà", "rượu"]:
                     if kw in q and kw in name:
                         match = True
 
@@ -100,7 +100,7 @@ class RealBackendAdapter:
             # Hỏi món cụ thể mà không khớp: trả rỗng để trợ lý nói thật, không trả món đầu danh sách.
             if not results and available_dishes:
                 fallback = [d for d in available_dishes if (not budget_max or int(d.get("price", 0)) <= budget_max) and not (diet_preference and diet_preference.lower() != "chay" and diet_preference.lower() in ((d.get("name") or "") + " " + (d.get("description") or "")).lower())]
-                is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon", "món ngon", "mon ngon", "món gì", "mon gi", "gì ngon", "gi ngon", "có món gì", "co mon gi", "món gì ngon", "mon gi ngon", "ngon không", "ngon khong", "gợi ý", "goi y", "ăn gì", "an gi", "tương tự", "tuong tu", "món nào", "mon nao"])
+                is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon", "món ngon", "mon ngon", "món gì", "mon gi", "gì ngon", "gi ngon", "có món gì", "co mon gi", "món gì ngon", "mon gi ngon", "ngon không", "ngon khong", "gợi ý", "goi y", "ăn gì", "an gi", "tương tự", "tuong tu", "món nào", "mon nao", "recommend", "recommendation", "suggest", "what dishes", "popular dishes", "signature dish", "what should i eat", "what should i order", "best dishes"])
                 selected = fallback[:3] if (is_browse_all or (diet_preference and diet_preference.lower() != "chay")) else []
                 for d in selected:
                     results.append({
