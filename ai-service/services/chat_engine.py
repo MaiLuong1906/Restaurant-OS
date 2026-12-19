@@ -34,6 +34,32 @@ VOUCHER_ENABLED = False
 VOUCHER_HIDDEN_REPLY_VI = "Hiện quán chưa có chương trình voucher. Bạn liên hệ hotline 0979880454 để hỏi ưu đãi hiện tại nhé."
 VOUCHER_HIDDEN_REPLY_EN = "We don't have a voucher program at the moment. Please call our hotline 0979880454 for current offers."
 
+HOTLINE_NUMBER = "0979880454"
+
+
+def apply_final_text_guards(user_message: str, final_text: str) -> str:
+    """Chốt chặn cuối cho câu trả lời khách: bỏ heading markdown,
+    khách hỏi số điện thoại mà câu trả lời thiếu hotline thì bổ sung."""
+    if not final_text:
+        return final_text
+    text = re.sub(r"(?m)^\s{0,3}#{1,6}\s+.*(?:\n|$)", "", final_text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    msg = (user_message or "").lower()
+    asks_phone = any(
+        kw in msg
+        for kw in ["số điện thoại", "so dien thoai", "hotline", "sđt", "sdt", "phone number"]
+    ) and any(
+        q in msg
+        for q in ["?", "bao nhiêu", "bao nhieu", "là gì", "la gi", "what", "cho xin", "xin số", "xin so"]
+    )
+    if asks_phone and HOTLINE_NUMBER not in re.sub(r"\D", "", text):
+        if any(kw in msg for kw in ["phone number", "what is"]):
+            text += f"\n\nOur hotline is {HOTLINE_NUMBER}."
+        else:
+            text += f"\n\nHotline của quán là {HOTLINE_NUMBER} ạ."
+    return text
+
+
 class ChatEngine:
     # Lưu trạng thái slot theo session_id giữa các lượt chat
     _session_slots: Dict[str, Dict[str, Any]] = {}
@@ -3738,6 +3764,7 @@ class ChatEngine:
                     if any(kw in msg_lower for kw in ["chỗ để xe", "cho de xe", "gửi xe", "gui xe", "đỗ xe", "do xe", "parking"]) and "xe máy" not in final_text.lower() and "50m" not in final_text.lower().replace(" ", ""):
                         final_text = re.sub(r"[^.]*chưa có thông tin về chỗ để xe[^.]*\.", "", final_text).strip()
                         final_text += "\n\nVề chỗ để xe: Xe máy miễn phí ngay trước cửa có bảo vệ; bãi đỗ ô tô cách nhà hàng 50m có bảo vệ trông giữ."
+                    final_text = apply_final_text_guards(msg_lower, final_text)
                     yield {"event": "text", "data": final_text}
                     break
 
