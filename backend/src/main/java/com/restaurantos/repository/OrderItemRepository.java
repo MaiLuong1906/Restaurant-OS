@@ -35,6 +35,11 @@ public interface OrderItemRepository extends JpaRepository<OrderItemEntity, UUID
     @Query("""
         SELECT oi FROM OrderItemEntity oi
         WHERE oi.status IN ('WAITING', 'READY')
+        AND EXISTS (
+            SELECT 1 FROM OrderEntity o
+            WHERE o.id = oi.orderId
+            AND o.status IN ('PLACED', 'CONFIRMED', 'SERVED')
+        )
         ORDER BY oi.slaDeadline ASC NULLS LAST, oi.createdAt ASC
         """)
     List<OrderItemEntity> findActiveItems();

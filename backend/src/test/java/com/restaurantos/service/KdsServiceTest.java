@@ -766,6 +766,21 @@ class KdsServiceTest {
     }
 
     @Test
+    @DisplayName("K6: findActiveItems chỉ lấy món của order đang mở, ẩn READY mồ côi của order đã đóng")
+    void findActiveItems_queryFiltersOpenOrdersOnly() throws NoSuchMethodException {
+        org.springframework.data.jpa.repository.Query queryAnnotation =
+                com.restaurantos.repository.OrderItemRepository.class
+                        .getMethod("findActiveItems")
+                        .getAnnotation(org.springframework.data.jpa.repository.Query.class);
+
+        assertThat(queryAnnotation).isNotNull();
+        String jpql = queryAnnotation.value();
+        assertThat(jpql).contains("oi.status IN ('WAITING', 'READY')");
+        assertThat(jpql).contains("o.status IN ('PLACED', 'CONFIRMED', 'SERVED')");
+        assertThat(jpql).doesNotContain("'COMPLETED'");
+    }
+
+    @Test
     @DisplayName("K1: getTickets ẩn order chỉ có món READY/REJECTED và vẫn trả order có ít nhất 1 món WAITING")
     void getTickets_hidesCompletedOrdersAndReturnsOrdersWithWaitingItems() {
         // Trường hợp 1: tất cả order chỉ còn READY/REJECTED -> findActiveOrdersByPriority trả rỗng -> getTickets trả rỗng
