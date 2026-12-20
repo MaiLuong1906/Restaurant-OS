@@ -472,7 +472,7 @@ export default function AdminRosterPage() {
       </div>
 
       {/* KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <KpiCard title="Nhân Sự Hoạt Động" value={String(roster?.staffRows.length ?? 0)} />
         <KpiCard
           title="Ca Đã Xếp Trong Tuần"
@@ -482,22 +482,27 @@ export default function AdminRosterPage() {
             variant: roster?.allPublished ? 'success' : 'warning',
           }}
         />
-        <KpiCard
-          title="Đơn Xin Nghỉ Chờ Duyệt"
-          value={String(roster?.pendingLeavesCount ?? 0)}
-          badge={{
-            text: (roster?.pendingLeavesCount ?? 0) > 0 ? 'Chờ duyệt' : 'Đã xử lý',
-            variant: (roster?.pendingLeavesCount ?? 0) > 0 ? 'danger' : 'success',
-          }}
-        />
-        <KpiCard
-          title="Yêu Cầu Đổi Ca Chờ Duyệt"
-          value={String(roster?.pendingSwapsCount ?? 0)}
-          badge={{
-            text: (roster?.pendingSwapsCount ?? 0) > 0 ? 'Chờ duyệt' : 'Đã xử lý',
-            variant: (roster?.pendingSwapsCount ?? 0) > 0 ? 'warning' : 'success',
-          }}
-        />
+        {/* Tạm ẩn 2 thẻ KPI Nghỉ Phép & Đổi Ca cho đồng bộ với phần phê duyệt đang ẩn */}
+        {false && (
+          <>
+            <KpiCard
+              title="Đơn Xin Nghỉ Chờ Duyệt"
+              value={String(roster?.pendingLeavesCount ?? 0)}
+              badge={{
+                text: (roster?.pendingLeavesCount ?? 0) > 0 ? 'Chờ duyệt' : 'Đã xử lý',
+                variant: (roster?.pendingLeavesCount ?? 0) > 0 ? 'danger' : 'success',
+              }}
+            />
+            <KpiCard
+              title="Yêu Cầu Đổi Ca Chờ Duyệt"
+              value={String(roster?.pendingSwapsCount ?? 0)}
+              badge={{
+                text: (roster?.pendingSwapsCount ?? 0) > 0 ? 'Chờ duyệt' : 'Đã xử lý',
+                variant: (roster?.pendingSwapsCount ?? 0) > 0 ? 'warning' : 'success',
+              }}
+            />
+          </>
+        )}
       </div>
 
       {errorMsg && (
