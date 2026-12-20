@@ -22,7 +22,7 @@ const REASON_OPTIONS = [
 ];
 
 /** Lệch quá ngưỡng (10% số hệ thống hoặc 0,05 đơn vị) bắt buộc chọn lý do. */
-export function varianceNeedsReason(theoretical: number, variance: number): boolean {
+function varianceNeedsReason(theoretical: number, variance: number): boolean {
   return Math.abs(variance) > Math.max(Math.abs(theoretical) * 0.1, 0.05);
 }
 
