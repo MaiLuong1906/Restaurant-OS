@@ -256,6 +256,7 @@ public class OrderService {
         Map<UUID, DishPortionEntity> portionCache = new HashMap<>();
         Map<UUID, Integer> requestedQtyByPortion = new LinkedHashMap<>();
         Map<UUID, DishEntity> dishByPortionId = new HashMap<>();
+        Set<UUID> allowedSourceTableIds = resolveAllowedSourceTableIds(tableUuid, effectiveTableUuid, mergedMasterOrder);
         Instant now = Instant.now();
 
         for (OrderDtos.OrderItemRequest itemReq : req.items()) {
@@ -344,20 +345,24 @@ public class OrderService {
 
             totalAmount += unitPrice * itemReq.quantity();
 
-            // Xác định bàn gốc của từng món (ưu tiên itemReq.sourceTableId() nếu thuộc cùng nhóm bàn gộp, fallback theo bàn gửi đơn)
+            // Xác định bàn gốc của từng món (ưu tiên itemReq.sourceTableId() nếu thuộc cùng nhóm bàn gộp;
+            // nếu không hợp lệ hoặc ngoài nhóm thì fallback về bàn phụ gửi đơn)
             UUID resolvedItemSourceTableId = null;
+            boolean resolvedFromItem = false;
             if (itemReq.sourceTableId() != null && !itemReq.sourceTableId().isBlank()) {
                 try {
                     UUID candidateSourceId = UUID.fromString(itemReq.sourceTableId().trim());
-                    if (isTableInSameGroup(candidateSourceId, tableUuid, effectiveTableUuid, mergedMasterOrder)) {
+                    if (allowedSourceTableIds.contains(candidateSourceId)) {
                         resolvedItemSourceTableId = candidateSourceId.equals(effectiveTableUuid)
                                 ? null
                                 : candidateSourceId;
+                        resolvedFromItem = true;
                     }
                 } catch (IllegalArgumentException ignored) {
-                    // Bỏ qua sourceTableId không hợp lệ, dùng fallback theo bàn gửi đơn
+                    // Bỏ qua sourceTableId không hợp lệ, dùng fallback theo bàn gửi đơn bên dưới
                 }
-            } else if (!tableUuid.equals(effectiveTableUuid)) {
+            }
+            if (!resolvedFromItem && !tableUuid.equals(effectiveTableUuid)) {
                 resolvedItemSourceTableId = tableUuid;
             }
 
@@ -635,28 +640,29 @@ public class OrderService {
         return toOrderResponse(order, allItems);
     }
 
-    private boolean isTableInSameGroup(
-            UUID candidateTableId,
+    private Set<UUID> resolveAllowedSourceTableIds(
             UUID requestTableId,
             UUID effectiveTableId,
             OrderEntity mergedMasterOrder
     ) {
-        if (candidateTableId == null) {
-            return false;
+        Set<UUID> allowed = new java.util.HashSet<>();
+        if (requestTableId != null) {
+            allowed.add(requestTableId);
         }
-        if (candidateTableId.equals(requestTableId) || candidateTableId.equals(effectiveTableId)) {
-            return true;
+        if (effectiveTableId != null) {
+            allowed.add(effectiveTableId);
         }
-        if (mergedMasterOrder == null || mergedMasterOrder.getId() == null || orderTableRepositoryProvider == null) {
-            return false;
+        if (mergedMasterOrder != null && mergedMasterOrder.getId() != null && orderTableRepositoryProvider != null) {
+            OrderTableRepository orderTableRepo = orderTableRepositoryProvider.getIfAvailable();
+            if (orderTableRepo != null) {
+                for (OrderTableEntity ot : orderTableRepo.findByOrderIdAndIsActiveTrue(mergedMasterOrder.getId())) {
+                    if (ot.getTableId() != null) {
+                        allowed.add(ot.getTableId());
+                    }
+                }
+            }
         }
-        OrderTableRepository orderTableRepo = orderTableRepositoryProvider.getIfAvailable();
-        if (orderTableRepo == null) {
-            return false;
-        }
-        return orderTableRepo.findByOrderIdAndIsActiveTrue(mergedMasterOrder.getId())
-                .stream()
-                .anyMatch(ot -> candidateTableId.equals(ot.getTableId()));
+        return allowed;
     }
 
     /**

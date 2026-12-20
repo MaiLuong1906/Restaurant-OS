@@ -524,4 +524,63 @@ class MergedTableCustomerSyncTest {
         assertEquals(memberTableId, saved.get(0).getSourceTableId());
         assertNull(saved.get(1).getSourceTableId());
     }
+
+    @Test
+    @DisplayName("Bàn phụ gửi sourceTableId sai UUID hoặc ngoài nhóm gộp -> fallback chính xác về bàn phụ gửi đơn")
+    void createOrder_invalidOrForeignSourceTableIdFallsBackToSubmittingMemberTable() {
+        UUID dishId = UUID.randomUUID();
+        UUID foreignTableId = UUID.fromString("99999999-9999-9999-9999-999999999999");
+        DishEntity dish = DishEntity.builder().id(dishId).name("Nem rán").price(45000L).isAvailable(true).build();
+        DishPortionEntity portion = DishPortionEntity.builder()
+                .id(UUID.randomUUID()).dishId(dishId).portionName("Đĩa").price(45000L).isDefault(true).availablePortions(20).build();
+
+        CustomerTableAuthService authService = new CustomerTableAuthService(tableRepository, orderTableRepoProvider);
+        OrderService orderService = new OrderService(
+                orderRepository,
+                orderItemRepository,
+                tableRepository,
+                dishRepository,
+                dishPortionRepository,
+                authService,
+                messagingTemplateProvider,
+                tableCartServiceProvider,
+                dishRecipeRepository,
+                inventoryItemRepository,
+                orderTableRepoProvider
+        );
+
+        when(orderRepository.findById(masterOrderId)).thenReturn(Optional.of(masterOrder));
+        when(orderRepository.findByIdempotencyKey("idem-fallback-src")).thenReturn(Optional.empty());
+        when(tableRepository.findByIdForUpdate(memberTableId)).thenReturn(Optional.of(memberTable));
+        when(tableRepository.findByIdForUpdate(masterTableId)).thenReturn(Optional.of(masterTable));
+        when(tableRepository.findById(memberTableId)).thenReturn(Optional.of(memberTable));
+        when(tableRepository.findById(masterTableId)).thenReturn(Optional.of(masterTable));
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(portion));
+        when(dishRecipeRepository.findByDishIdIn(any())).thenReturn(List.of());
+        when(orderRepository.save(any(OrderEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderItemRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(orderItemRepository.findByOrderId(masterOrderId)).thenReturn(List.of());
+
+        OrderDtos.CreateOrderRequest req = new OrderDtos.CreateOrderRequest(
+                memberTableId.toString(),
+                List.of(
+                        new OrderDtos.OrderItemRequest(dishId.toString(), 1, null, null, null, null, "not-a-valid-uuid"),
+                        new OrderDtos.OrderItemRequest(dishId.toString(), 1, null, null, null, null, foreignTableId.toString())
+                ),
+                null,
+                "idem-fallback-src",
+                true
+        );
+
+        orderService.createOrder(req);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<OrderItemEntity>> itemsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(orderItemRepository).saveAll(itemsCaptor.capture());
+        List<OrderItemEntity> saved = itemsCaptor.getValue();
+        assertEquals(2, saved.size());
+        assertEquals(memberTableId, saved.get(0).getSourceTableId());
+        assertEquals(memberTableId, saved.get(1).getSourceTableId());
+    }
 }
