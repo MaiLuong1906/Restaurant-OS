@@ -344,6 +344,23 @@ public class OrderService {
 
             totalAmount += unitPrice * itemReq.quantity();
 
+            // Xác định bàn gốc của từng món (ưu tiên itemReq.sourceTableId() nếu thuộc cùng nhóm bàn gộp, fallback theo bàn gửi đơn)
+            UUID resolvedItemSourceTableId = null;
+            if (itemReq.sourceTableId() != null && !itemReq.sourceTableId().isBlank()) {
+                try {
+                    UUID candidateSourceId = UUID.fromString(itemReq.sourceTableId().trim());
+                    if (isTableInSameGroup(candidateSourceId, tableUuid, effectiveTableUuid, mergedMasterOrder)) {
+                        resolvedItemSourceTableId = candidateSourceId.equals(effectiveTableUuid)
+                                ? null
+                                : candidateSourceId;
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    // Bỏ qua sourceTableId không hợp lệ, dùng fallback theo bàn gửi đơn
+                }
+            } else if (!tableUuid.equals(effectiveTableUuid)) {
+                resolvedItemSourceTableId = tableUuid;
+            }
+
             itemEntities.add(OrderItemEntity.builder()
                     .id(UUID.randomUUID())
                     .orderId(null) // set sau khi lưu order
@@ -357,6 +374,7 @@ public class OrderService {
                     .portionId(portionId)
                     .dishNameSnapshot(dish.getName())
                     .portionNameSnapshot(portionName)
+                    .sourceTableId(resolvedItemSourceTableId)
                     .slaDeadline(now.plus(Duration.ofMinutes(resolvePrepMinutes(dish))))
                     .isExpedited(false)
                     .nudgeCount(0)
@@ -548,14 +566,10 @@ public class OrderService {
                     "Đơn hàng đang được xử lý hoặc idempotencyKey đã được sử dụng. Vui lòng tải lại đơn của bàn.");
         }
 
-        // 6. Lưu Order Items (gắn orderId & lưu sourceTableId nếu đặt từ bàn phụ trong nhóm gộp)
+        // 6. Lưu Order Items (gắn orderId; sourceTableId từng món đã được xác định theo bàn thực tế thêm món ở bước 4)
         final UUID orderId = order.getId();
-        final boolean orderedFromMergedMember = !tableUuid.equals(effectiveTableUuid);
         for (OrderItemEntity item : itemEntities) {
             item.setOrderId(orderId);
-            if (orderedFromMergedMember && item.getSourceTableId() == null) {
-                item.setSourceTableId(tableUuid);
-            }
         }
         orderItemRepository.saveAll(itemEntities);
 
@@ -619,6 +633,30 @@ public class OrderService {
         }
 
         return toOrderResponse(order, allItems);
+    }
+
+    private boolean isTableInSameGroup(
+            UUID candidateTableId,
+            UUID requestTableId,
+            UUID effectiveTableId,
+            OrderEntity mergedMasterOrder
+    ) {
+        if (candidateTableId == null) {
+            return false;
+        }
+        if (candidateTableId.equals(requestTableId) || candidateTableId.equals(effectiveTableId)) {
+            return true;
+        }
+        if (mergedMasterOrder == null || mergedMasterOrder.getId() == null || orderTableRepositoryProvider == null) {
+            return false;
+        }
+        OrderTableRepository orderTableRepo = orderTableRepositoryProvider.getIfAvailable();
+        if (orderTableRepo == null) {
+            return false;
+        }
+        return orderTableRepo.findByOrderIdAndIsActiveTrue(mergedMasterOrder.getId())
+                .stream()
+                .anyMatch(ot -> candidateTableId.equals(ot.getTableId()));
     }
 
     /**

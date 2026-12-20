@@ -114,6 +114,7 @@ public class TableCartService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thao tác giỏ hàng không hợp lệ");
         }
 
+        final UUID originTableId = tableId;
         tableId = resolveEffectiveCartTableId(tableId);
         Object lock = tableLocks.computeIfAbsent(tableId, k -> new Object());
         CartDtos.TableCartDto updatedCart;
@@ -225,7 +226,7 @@ public class TableCartService {
                     }
 
                     // SF-1: Đối chiếu món và phần ăn trực tiếp từ DB, lấy unitPrice chuẩn từ server thay vì tin client
-                    CartDtos.CartItemDto verifiedItem = verifyAndNormalizeCartItem(itemToAdd, now);
+                    CartDtos.CartItemDto verifiedItem = verifyAndNormalizeCartItem(itemToAdd, originTableId, now);
 
                     String key = verifiedItem.itemKey();
                     int existingIndex = -1;
@@ -263,7 +264,8 @@ public class TableCartService {
                                 verifiedItem.modifiers() != null ? verifiedItem.modifiers() : old.modifiers(),
                                 verifiedItem.addedByDeviceId() != null ? verifiedItem.addedByDeviceId() : old.addedByDeviceId(),
                                 verifiedItem.addedByName() != null ? verifiedItem.addedByName() : old.addedByName(),
-                                now
+                                now,
+                                old.addedByTableId() != null ? old.addedByTableId() : verifiedItem.addedByTableId()
                         );
                         newItems.set(existingIndex, merged);
                     } else {
@@ -298,7 +300,8 @@ public class TableCartService {
                                         it.modifiers(),
                                         request.deviceId() != null ? request.deviceId() : it.addedByDeviceId(),
                                         request.actorName() != null ? request.actorName() : it.addedByName(),
-                                        it.addedAt()
+                                        it.addedAt(),
+                                        it.addedByTableId()
                                 );
                                 newItems.set(i, updated);
                             }
@@ -325,7 +328,8 @@ public class TableCartService {
                                     it.modifiers(),
                                     it.addedByDeviceId(),
                                     it.addedByName(),
-                                    it.addedAt()
+                                    it.addedAt(),
+                                    it.addedByTableId()
                             );
                             newItems.set(i, updated);
                             break;
@@ -388,7 +392,7 @@ public class TableCartService {
     /**
      * SF-1: Tra cứu món & khẩu phần từ DB để chống client giả mạo unitPrice hoặc thêm món không tồn tại / hết hàng.
      */
-    private CartDtos.CartItemDto verifyAndNormalizeCartItem(CartDtos.CartItemDto rawItem, Instant now) {
+    private CartDtos.CartItemDto verifyAndNormalizeCartItem(CartDtos.CartItemDto rawItem, UUID originTableId, Instant now) {
         DishEntity dish = dishRepository.findById(rawItem.dishId())
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.BAD_REQUEST, "Món ăn không tồn tại: " + rawItem.dishId()));
@@ -457,7 +461,8 @@ public class TableCartService {
                 rawItem.modifiers(),
                 rawItem.addedByDeviceId(),
                 rawItem.addedByName(),
-                rawItem.addedAt() != null ? rawItem.addedAt() : now
+                rawItem.addedAt() != null ? rawItem.addedAt() : now,
+                rawItem.addedByTableId() != null ? rawItem.addedByTableId() : originTableId
         );
     }
 
@@ -528,7 +533,27 @@ public class TableCartService {
                     if (memberCart != null) {
                         maxMemberVersion = Math.max(maxMemberVersion, memberCart.version());
                         if (memberCart.items() != null && !memberCart.items().isEmpty()) {
-                            collectedMemberItems.addAll(memberCart.items());
+                            for (CartDtos.CartItemDto memberItem : memberCart.items()) {
+                                if (memberItem.addedByTableId() != null) {
+                                    collectedMemberItems.add(memberItem);
+                                } else {
+                                    collectedMemberItems.add(new CartDtos.CartItemDto(
+                                            memberItem.itemKey(),
+                                            memberItem.dishId(),
+                                            memberItem.dishName(),
+                                            memberItem.portionId(),
+                                            memberItem.portionName(),
+                                            memberItem.unitPrice(),
+                                            memberItem.quantity(),
+                                            memberItem.notes(),
+                                            memberItem.modifiers(),
+                                            memberItem.addedByDeviceId(),
+                                            memberItem.addedByName(),
+                                            memberItem.addedAt(),
+                                            memberId
+                                    ));
+                                }
+                            }
                         }
                         if (memberCart.customerNotes() != null && !memberCart.customerNotes().isBlank()) {
                             memberCustomerNotes.add(memberCart.customerNotes().trim());
@@ -570,7 +595,8 @@ public class TableCartService {
                             existing.modifiers(),
                             existing.addedByDeviceId(),
                             existing.addedByName(),
-                            existing.addedAt()
+                            existing.addedAt(),
+                            existing.addedByTableId() != null ? existing.addedByTableId() : memberItem.addedByTableId()
                     ));
                 } else {
                     mergedItems.add(memberItem);

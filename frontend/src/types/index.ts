@@ -271,6 +271,7 @@ export interface CartItem {
   addedByDeviceId?: string;
   addedByName?: string;
   addedAt?: string;
+  addedByTableId?: string;
 }
 
 export interface ApiResponse<T> {

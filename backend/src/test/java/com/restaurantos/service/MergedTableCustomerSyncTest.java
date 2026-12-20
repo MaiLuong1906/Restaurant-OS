@@ -271,10 +271,11 @@ class MergedTableCustomerSyncTest {
                 "cart-idem-1"
         );
 
-        // Khách ở Bàn phụ (B01) thêm món -> lưu vào giỏ chung của Bàn chính (B02)
+        // Khách ở Bàn phụ (B01) thêm món -> lưu vào giỏ chung của Bàn chính (B02) và giữ đúng addedByTableId = B01
         CartDtos.TableCartDto updated = cartService.applyAction(memberTableId, addReq);
         assertEquals(masterTableId, updated.tableId());
         assertEquals(1, updated.items().size());
+        assertEquals(memberTableId, updated.items().get(0).addedByTableId());
         assertEquals(35000L, updated.totalAmount());
 
         // Khách ở Bàn chính (B02) gọi getCart -> thấy đúng món Bàn phụ vừa thêm
@@ -460,5 +461,67 @@ class MergedTableCustomerSyncTest {
 
         verify(messagingTemplate).convertAndSend(eq("/topic/table/" + masterTableId + "/cart"), any(Map.class));
         verify(messagingTemplate).convertAndSend(eq("/topic/table/" + memberTableId + "/cart"), any(Map.class));
+    }
+
+    @Test
+    @DisplayName("Bàn chính bấm Gửi bếp nhưng giỏ có cả món do bàn phụ thêm -> từng món giữ đúng sourceTableId của bàn đã thêm")
+    void createOrder_preservesPerItemSourceTableIdRegardlessOfWhoSubmits() {
+        UUID dishMemberId = UUID.randomUUID();
+        UUID dishMasterId = UUID.randomUUID();
+        DishEntity dishMember = DishEntity.builder().id(dishMemberId).name("Phở bò").price(65000L).isAvailable(true).build();
+        DishEntity dishMaster = DishEntity.builder().id(dishMasterId).name("Trà đào").price(35000L).isAvailable(true).build();
+        DishPortionEntity portionMember = DishPortionEntity.builder()
+                .id(UUID.randomUUID()).dishId(dishMemberId).portionName("Tô").price(65000L).isDefault(true).availablePortions(20).build();
+        DishPortionEntity portionMaster = DishPortionEntity.builder()
+                .id(UUID.randomUUID()).dishId(dishMasterId).portionName("Ly").price(35000L).isDefault(true).availablePortions(20).build();
+
+        CustomerTableAuthService authService = new CustomerTableAuthService(tableRepository, orderTableRepoProvider);
+        OrderService orderService = new OrderService(
+                orderRepository,
+                orderItemRepository,
+                tableRepository,
+                dishRepository,
+                dishPortionRepository,
+                authService,
+                messagingTemplateProvider,
+                tableCartServiceProvider,
+                dishRecipeRepository,
+                inventoryItemRepository,
+                orderTableRepoProvider
+        );
+
+        when(orderRepository.findById(masterOrderId)).thenReturn(Optional.of(masterOrder));
+        when(orderRepository.findByIdempotencyKey("idem-per-item-src")).thenReturn(Optional.empty());
+        when(tableRepository.findByIdForUpdate(masterTableId)).thenReturn(Optional.of(masterTable));
+        when(dishRepository.findById(dishMemberId)).thenReturn(Optional.of(dishMember));
+        when(dishRepository.findById(dishMasterId)).thenReturn(Optional.of(dishMaster));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishMemberId)).thenReturn(Optional.of(portionMember));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishMasterId)).thenReturn(Optional.of(portionMaster));
+        when(dishRecipeRepository.findByDishIdIn(any())).thenReturn(List.of());
+        when(orderRepository.save(any(OrderEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderItemRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(orderItemRepository.findByOrderId(masterOrderId)).thenReturn(List.of());
+
+        // Bàn chính B02 bấm Gửi bếp, nhưng món 1 do bàn phụ B01 thêm và món 2 do bàn chính B02 thêm
+        OrderDtos.CreateOrderRequest req = new OrderDtos.CreateOrderRequest(
+                masterTableId.toString(),
+                List.of(
+                        new OrderDtos.OrderItemRequest(dishMemberId.toString(), 1, null, null, null, null, memberTableId.toString()),
+                        new OrderDtos.OrderItemRequest(dishMasterId.toString(), 1, null, null, null, null, masterTableId.toString())
+                ),
+                null,
+                "idem-per-item-src",
+                true
+        );
+
+        orderService.createOrder(req);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<OrderItemEntity>> itemsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(orderItemRepository).saveAll(itemsCaptor.capture());
+        List<OrderItemEntity> saved = itemsCaptor.getValue();
+        assertEquals(2, saved.size());
+        assertEquals(memberTableId, saved.get(0).getSourceTableId());
+        assertNull(saved.get(1).getSourceTableId());
     }
 }
