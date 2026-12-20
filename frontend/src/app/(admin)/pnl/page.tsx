@@ -13,28 +13,11 @@ import {
   adminFinancePromoService,
   PnlReportDto,
 } from '@/services/adminFinancePromoService';
-
-function formatPnlLabelVi(label: string): string {
-  return label
-    .replace(/\s*\(Net Revenue\)/gi, '')
-    .replace(/\s*\(COGS\)/gi, '')
-    .replace(/\s*\(Labor\s*-\s*FINAL\)/gi, '')
-    .replace(/\s*\(Labor\s*-\s*PROVISIONAL\)/gi, ' (Tạm tính)')
-    .replace(/\bF&B\b/g, 'nhà hàng')
-    .replace(/\bBOM\b/g, 'định lượng')
-    .replace(/\bQuỹ Tip\b/g, 'Quỹ thưởng');
-}
-
-function formatPnlStatusVi(status: string): string {
-  switch (status.trim().toUpperCase()) {
-    case 'BENCHMARK':
-      return 'Mốc chuẩn';
-    case 'TỐT (DƯỚI TARGET)':
-      return 'Tốt (Dưới định mức)';
-    default:
-      return status.replace(/TARGET/gi, 'định mức');
-  }
-}
+import {
+  downloadPnlExcel,
+  formatPnlLabelVi,
+  formatPnlStatusVi,
+} from '@/lib/pnlExcelExport';
 
 function getCurrentMonth(): string {
   const now = new Date();
@@ -67,8 +50,9 @@ export default function AdminPnlPage() {
 
   const handleExport = async () => {
     try {
-      await adminFinancePromoService.downloadPnlCsv(period);
-      showToast('Đã xuất báo cáo P&L định dạng CSV chuẩn Excel!');
+      const targetReport = report ?? (await adminFinancePromoService.getPnlReport(period));
+      downloadPnlExcel(targetReport, period);
+      showToast('Đã xuất báo cáo P&L định dạng Excel (.xls) đầy đủ!');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Xuất báo cáo thất bại.');
     }
@@ -153,7 +137,7 @@ export default function AdminPnlPage() {
             className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
-            Xuất CSV
+            Xuất Excel
           </button>
         </div>
       </div>
