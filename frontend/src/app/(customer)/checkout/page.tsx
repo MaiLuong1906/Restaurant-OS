@@ -112,6 +112,7 @@ export default function CustomerCheckoutPage() {
     activeOrderCode,
     activeOrderTotal,
     placedBatches,
+    setActiveOrderId,
     syncOrder,
     completeOrderPayment,
     getPlacedSubtotal,
@@ -120,12 +121,16 @@ export default function CustomerCheckoutPage() {
 
   useTableSessionGuard(isClientMounted);
 
-  const displayTable = tableNumber || 'Bàn chưa chọn';
-  const subtotalVnd = Math.round(activeOrderTotal ?? getPlacedSubtotal());
+  // Guard toàn bộ dữ liệu đọc từ Zustand localStorage theo isClientMounted để tránh React Hydration Error
+  const displayTable = isClientMounted ? tableNumber || 'Bàn chưa chọn' : 'Bàn chưa chọn';
+  const safeOrderCode = isClientMounted ? activeOrderCode : null;
+  const subtotalVnd = isClientMounted
+    ? Math.round(activeOrderTotal ?? getPlacedSubtotal())
+    : 0;
   const finalPayable = paymentInfo ? Math.round(paymentInfo.finalAmount) : subtotalVnd;
-  const totalPortions = getPlacedItemCount();
+  const totalPortions = isClientMounted ? getPlacedItemCount() : 0;
 
-  const allPlacedItems = placedBatches.flatMap((b) => b.items);
+  const allPlacedItems = isClientMounted ? placedBatches.flatMap((b) => b.items) : [];
   const allServed =
     allPlacedItems.length > 0 &&
     allPlacedItems.every(
@@ -159,11 +164,38 @@ export default function CustomerCheckoutPage() {
     [completeOrderPayment, router]
   );
 
-  // Reconnect REST Sync: kéo đơn hàng mới nhất và tự chuyển /payment-success nếu đơn đã COMPLETED/PAID
+  // Reconnect REST Sync: đồng bộ currentOrderId từ bàn (hỗ trợ bàn gộp) và tự chuyển /payment-success nếu đã thanh toán
   const reconcileOrderStatus = useCallback(async () => {
-    if (!activeOrderId || !isUuid(activeOrderId)) return;
+    let resolvedOrderId = activeOrderId;
+    if (tableId) {
+      try {
+        const tableInfo = await customerMenuService.getTableInfo(tableId);
+        const upperTableStatus = (tableInfo?.status || '').toUpperCase();
+        // Nếu bàn đã đóng sang CLEANING/VACANT trong lúc khách đang có đơn chờ thanh toán -> chuyển thẳng /payment-success
+        if (
+          (upperTableStatus === 'CLEANING' || upperTableStatus === 'VACANT') &&
+          (resolvedOrderId || paymentInfo)
+        ) {
+          handleOrderSettledRedirect({
+            orderId: paymentInfo?.orderId || resolvedOrderId || 'paid',
+            orderCode: paymentInfo?.orderCode || activeOrderCode,
+            billCode: null,
+            finalAmount: finalPayable,
+            paymentMethod: paymentInfo?.paymentMethod || toBackendPaymentMethod(paymentMethod),
+          });
+          return;
+        }
+        if (tableInfo?.currentOrderId && tableInfo.currentOrderId !== activeOrderId) {
+          resolvedOrderId = tableInfo.currentOrderId;
+          setActiveOrderId(tableInfo.currentOrderId);
+        }
+      } catch {
+        // Giữ nguyên activeOrderId hiện tại nếu tạm mất kết nối
+      }
+    }
+    if (!resolvedOrderId || !isUuid(resolvedOrderId)) return;
     try {
-      const order = await customerMenuService.getOrderDetails(activeOrderId);
+      const order = await customerMenuService.getOrderDetails(resolvedOrderId);
       if (!order) return;
       const upperStatus = (order.status || '').toUpperCase();
       if (upperStatus === 'COMPLETED' || upperStatus === 'PAID') {
@@ -181,12 +213,27 @@ export default function CustomerCheckoutPage() {
       // Bỏ qua lỗi mạng tạm thời khi đồng bộ ngầm
     }
   }, [
+    activeOrderCode,
     activeOrderId,
+    finalPayable,
     handleOrderSettledRedirect,
-    paymentInfo?.paymentMethod,
+    paymentInfo,
     paymentMethod,
+    setActiveOrderId,
     syncOrder,
+    tableId,
   ]);
+
+  // Fallback kiểm tra định kỳ khi đang ở màn hình chờ thanh toán (tránh treo nếu STOMP mất frame)
+  useEffect(() => {
+    if (!isClientMounted || !tableId || (!paymentInfo && !activeOrderId)) return;
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        reconcileOrderStatus();
+      }
+    }, 4000);
+    return () => window.clearInterval(pollId);
+  }, [isClientMounted, tableId, paymentInfo, activeOrderId, reconcileOrderStatus]);
 
   // Lắng nghe STOMP /topic/table/{tableId}/orders để nhận ORDER_PAID (<50ms) + Reconnect REST Sync
   useEffect(() => {
@@ -374,7 +421,7 @@ export default function CustomerCheckoutPage() {
             </div>
             <div className="flex flex-col items-end shrink-0">
               <span className="ops-nums rounded bg-[#e7e1dd] px-2 py-0.5 text-[11px] font-bold text-[#676461]">
-                {activeOrderCode ? `#${activeOrderCode}` : '#HD-TẠM-TÍNH'}
+                {safeOrderCode ? `#${safeOrderCode}` : '#HD-TẠM-TÍNH'}
               </span>
               <span className="mt-1 flex items-center gap-1 text-xs text-[#56423c]">
                 <Clock className="h-3.5 w-3.5" />

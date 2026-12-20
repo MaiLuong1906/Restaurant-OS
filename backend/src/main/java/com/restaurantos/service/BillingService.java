@@ -150,6 +150,9 @@ public class BillingService {
     @Autowired(required = false)
     private com.restaurantos.repository.RestaurantBranchRepository restaurantBranchRepository;
 
+    @Autowired(required = false)
+    private com.restaurantos.repository.OrderTableRepository orderTableRepository;
+
     /**
      * POST /api/v1/customer/orders/{orderId}/request-payment
      */
@@ -598,6 +601,17 @@ public class BillingService {
             );
         }
 
+        // Thu thập toàn bộ các bàn trong nhóm gộp TRƯỚC khi đóng order (tránh trigger fn_sync_order_tables_on_close tắt is_active)
+        Set<UUID> groupTableIds = new java.util.LinkedHashSet<>();
+        groupTableIds.add(table.getId());
+        if (orderTableRepository != null) {
+            for (com.restaurantos.entity.OrderTableEntity link : orderTableRepository.findByOrderIdAndIsActiveTrue(order.getId())) {
+                if (link.getTableId() != null) {
+                    groupTableIds.add(link.getTableId());
+                }
+            }
+        }
+
         // 5. Cập nhật Order COMPLETED (khớp chk_orders_status V3) + closedAt & chốt tiền cọc đã khấu trừ
         order.setStatus("COMPLETED");
         order.setClosedAt(now);
@@ -631,24 +645,28 @@ public class BillingService {
                     ? tableSessionServiceProvider.getIfAvailable()
                     : null;
             if (sessionService != null) {
-                sessionService.closeSession(table.getId());
+                for (UUID groupTableId : groupTableIds) {
+                    sessionService.closeSession(groupTableId);
+                }
             }
             table.setStatus("CLEANING");
             table.setUpdatedAt(now);
             tableRepository.save(table);
         }
 
-        // 7. Broadcast ORDER_PAID tới bàn khách và POS sau khi commit
-        TableOrderRealtimeEvent paidEvent = TableOrderRealtimeEvent.orderPaid(
-                table.getId(),
-                order.getId(),
-                orderCode,
-                bill.getBillCode(),
-                finalAmount,
-                paymentMethod,
-                now
-        );
-        publishRealtimeEventAfterCommit(TableOrderRealtimeEvent.topicForTable(table.getId()), paidEvent);
+        // 7. Broadcast ORDER_PAID tới toàn bộ các bàn trong nhóm gộp (bàn chính + bàn phụ) và POS sau khi commit
+        for (UUID groupTableId : groupTableIds) {
+            TableOrderRealtimeEvent paidEvent = TableOrderRealtimeEvent.orderPaid(
+                    groupTableId,
+                    order.getId(),
+                    orderCode,
+                    bill.getBillCode(),
+                    finalAmount,
+                    paymentMethod,
+                    now
+            );
+            publishRealtimeEventAfterCommit(TableOrderRealtimeEvent.topicForTable(groupTableId), paidEvent);
+        }
 
         Map<String, Object> posPaidPayload = new LinkedHashMap<>();
         posPaidPayload.put("eventType", "ORDER_PAID");
