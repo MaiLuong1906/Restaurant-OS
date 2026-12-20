@@ -25,10 +25,13 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -282,5 +285,180 @@ class MergedTableCustomerSyncTest {
         // Cả 2 kênh STOMP của B02 và B01 đều nhận được bản cập nhật
         verify(messagingTemplate).convertAndSend(eq("/topic/table/" + masterTableId + "/cart"), any(CartDtos.TableCartDto.class));
         verify(messagingTemplate).convertAndSend(eq("/topic/table/" + memberTableId + "/cart"), any(CartDtos.TableCartDto.class));
+    }
+
+    @Test
+    @DisplayName("Token QR của bàn không thuộc nhóm gộp phải bị chặn 403 FORBIDDEN khi xem đơn chung")
+    void verifyCanViewOrder_rejectsForeignTableTokenWith403() {
+        CustomerTableAuthService authService = new CustomerTableAuthService(tableRepository, orderTableRepoProvider);
+
+        when(tableRepository.findById(masterTableId)).thenReturn(Optional.of(masterTable));
+        when(tableRepository.findAllById(List.of(masterTableId, memberTableId)))
+                .thenReturn(List.of(masterTable, memberTable));
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> authService.verifyCanViewOrder(masterTableId, "token-foreign-b99", null)
+        );
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+    }
+
+    @Test
+    @DisplayName("Race tách bàn trước khi lấy khóa: createOrder phải reset về bàn gốc, không cộng nhầm vào masterOrder cũ")
+    void createOrder_resetsToOwnTableIfSplitOccurredBeforeLock() {
+        UUID dishId = UUID.randomUUID();
+        DishEntity dish = DishEntity.builder()
+                .id(dishId)
+                .name("Bún chả")
+                .price(55000L)
+                .isAvailable(true)
+                .build();
+        DishPortionEntity defaultPortion = DishPortionEntity.builder()
+                .id(UUID.randomUUID())
+                .dishId(dishId)
+                .portionName("Suất thường")
+                .price(55000L)
+                .isDefault(true)
+                .availablePortions(20)
+                .build();
+
+        CustomerTableAuthService authService = new CustomerTableAuthService(tableRepository, orderTableRepoProvider);
+        OrderService orderService = new OrderService(
+                orderRepository,
+                orderItemRepository,
+                tableRepository,
+                dishRepository,
+                dishPortionRepository,
+                authService,
+                messagingTemplateProvider,
+                tableCartServiceProvider,
+                dishRecipeRepository,
+                inventoryItemRepository,
+                orderTableRepoProvider
+        );
+
+        // Lần 1 (trước khóa): bàn phụ còn nằm trong nhóm gộp; Lần 2 (sau khóa): POS vừa tách bàn nên không còn link active
+        when(orderTableRepository.findByTableIdAndIsActiveTrue(memberTableId))
+                .thenReturn(Optional.of(memberLink))
+                .thenReturn(Optional.empty());
+        when(orderRepository.findById(masterOrderId)).thenReturn(Optional.of(masterOrder));
+        when(orderRepository.findByIdempotencyKey("idem-split-race")).thenReturn(Optional.empty());
+        when(tableRepository.findByIdForUpdate(memberTableId)).thenReturn(Optional.of(memberTable));
+        when(tableRepository.findByIdForUpdate(masterTableId)).thenReturn(Optional.of(masterTable));
+        when(tableRepository.findById(memberTableId)).thenReturn(Optional.of(memberTable));
+        when(tableRepository.findById(masterTableId)).thenReturn(Optional.of(masterTable));
+        when(orderRepository.findByTableIdAndStatusIn(eq(memberTableId), any())).thenReturn(List.of());
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(defaultPortion));
+        when(dishRecipeRepository.findByDishIdIn(any())).thenReturn(List.of());
+        when(orderRepository.save(any(OrderEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderItemRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(orderItemRepository.findByOrderId(any())).thenReturn(List.of());
+
+        OrderDtos.CreateOrderRequest req = new OrderDtos.CreateOrderRequest(
+                memberTableId.toString(),
+                List.of(new OrderDtos.OrderItemRequest(dishId.toString(), 1, null, null)),
+                null,
+                "idem-split-race",
+                false
+        );
+
+        OrderDtos.OrderResponse res = orderService.createOrder(req);
+
+        assertNotEquals(masterOrderId, res.id());
+        assertEquals(memberTableId, res.tableId());
+        assertEquals(50000L, masterOrder.getTotalAmount());
+    }
+
+    @Test
+    @DisplayName("mergeCartsOnTableMerge: cộng dồn món trùng key, giữ ghi chú dị ứng, không tụt version và broadcast cả bàn phụ cũ")
+    void mergeCartsOnTableMerge_combinesItemsPreservesNotesMonotonicVersionAndBroadcastsChainedMembers() {
+        UUID newMemberTableId = UUID.fromString("44444444-4444-4444-4444-444444444444");
+        OrderTableEntity newMemberLink = OrderTableEntity.builder()
+                .id(UUID.randomUUID())
+                .orderId(masterOrderId)
+                .tableId(newMemberTableId)
+                .isPrimary(false)
+                .isActive(true)
+                .build();
+
+        UUID dishId = UUID.randomUUID();
+        DishEntity dish = DishEntity.builder()
+                .id(dishId)
+                .name("Trà chanh")
+                .price(25000L)
+                .isAvailable(true)
+                .build();
+        DishPortionEntity portion = DishPortionEntity.builder()
+                .id(UUID.randomUUID())
+                .dishId(dishId)
+                .portionName("Ly")
+                .price(25000L)
+                .isDefault(true)
+                .availablePortions(50)
+                .build();
+
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishPortionRepository.findById(portion.getId())).thenReturn(Optional.of(portion));
+
+        // Trước khi gộp C vào B: C đứng độc lập, chọn 2 ly + ghi chú dị ứng + ghi chú bàn (tạo version cao hơn B)
+        when(orderTableRepository.findByTableIdAndIsActiveTrue(newMemberTableId)).thenReturn(Optional.empty());
+
+        TableCartService cartService = new TableCartService(
+                messagingTemplateProvider,
+                dishRepository,
+                dishPortionRepository,
+                orderTableRepoProvider
+        );
+
+        CartDtos.CartItemDto itemC = new CartDtos.CartItemDto(
+                "item-key-1", dishId, "Trà chanh", portion.getId(), "Ly", 25000L, 2, null, null, "dev-c", "Khách C", null
+        );
+        cartService.applyAction(newMemberTableId, new CartDtos.CartActionRequest("ADD_ITEM", null, itemC, null, "dev-c", "Khách C", "c-1"));
+        cartService.applyAction(newMemberTableId, new CartDtos.CartActionRequest("UPDATE_ALLERGY_NOTE", null, null, null, "dev-c", "Khách C", "c-2", null, null, "Dị ứng đậu phộng"));
+        cartService.applyAction(newMemberTableId, new CartDtos.CartActionRequest("UPDATE_CUSTOMER_NOTES", null, null, null, "dev-c", "Khách C", "c-3", null, "Ít đá", null));
+        long versionBeforeMerge = cartService.getCart(newMemberTableId).version();
+
+        // Bàn chính B đã có sẵn 1 ly cùng item-key-1
+        CartDtos.CartItemDto itemB = new CartDtos.CartItemDto(
+                "item-key-1", dishId, "Trà chanh", portion.getId(), "Ly", 25000L, 1, null, null, "dev-b", "Khách B", null
+        );
+        cartService.applyAction(masterTableId, new CartDtos.CartActionRequest("ADD_ITEM", null, itemB, null, "dev-b", "Khách B", "b-1"));
+
+        // Sau khi gộp dây chuyền: nhóm của B gồm B (master), A (cũ), C (mới)
+        when(orderTableRepository.findByOrderIdAndIsActiveTrue(masterOrderId))
+                .thenReturn(List.of(primaryLink, memberLink, newMemberLink));
+        reset(messagingTemplate);
+
+        cartService.mergeCartsOnTableMerge(masterTableId, List.of(newMemberTableId), masterOrderId);
+
+        CartDtos.TableCartDto merged = cartService.getCart(masterTableId);
+        assertEquals(1, merged.items().size());
+        assertEquals(3, merged.items().get(0).quantity());
+        assertEquals(75000L, merged.totalAmount());
+        assertEquals("Dị ứng đậu phộng", merged.tableAllergyNote());
+        assertEquals("Ít đá", merged.customerNotes());
+        assertTrue(merged.version() > versionBeforeMerge);
+
+        // Broadcast đủ tới cả 3 bàn: B (master), A (bàn phụ cũ) và C (bàn phụ mới)
+        verify(messagingTemplate).convertAndSend(eq("/topic/table/" + masterTableId + "/cart"), any(CartDtos.TableCartDto.class));
+        verify(messagingTemplate).convertAndSend(eq("/topic/table/" + memberTableId + "/cart"), any(CartDtos.TableCartDto.class));
+        verify(messagingTemplate).convertAndSend(eq("/topic/table/" + newMemberTableId + "/cart"), any(CartDtos.TableCartDto.class));
+    }
+
+    @Test
+    @DisplayName("clearCartOnOrderPlaced: broadcast ORDER_SUBMITTED tới cả bàn chính và bàn phụ trong nhóm gộp")
+    void clearCartOnOrderPlaced_broadcastsOrderSubmittedToAllMergedTables() {
+        TableCartService cartService = new TableCartService(
+                messagingTemplateProvider,
+                dishRepository,
+                dishPortionRepository,
+                orderTableRepoProvider
+        );
+
+        cartService.clearCartOnOrderPlaced(memberTableId, masterOrderId);
+
+        verify(messagingTemplate).convertAndSend(eq("/topic/table/" + masterTableId + "/cart"), any(Map.class));
+        verify(messagingTemplate).convertAndSend(eq("/topic/table/" + memberTableId + "/cart"), any(Map.class));
     }
 }

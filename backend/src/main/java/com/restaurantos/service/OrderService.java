@@ -190,15 +190,18 @@ public class OrderService {
                     .orElseThrow(() -> new IllegalArgumentException("Bàn không tồn tại: " + req.tableId()));
         }
 
-        // Re-resolve nhóm gộp sau khi giữ khóa để chống race condition nếu POS vừa gộp bàn ngay lúc khách bấm đặt
+        // Re-resolve nhóm gộp sau khi giữ khóa để chống race condition nếu POS vừa gộp hoặc tách bàn ngay lúc khách bấm đặt
         OrderEntity lockedMergedMasterOrder = resolveMergedGroupOrder(tableUuid);
-        if (lockedMergedMasterOrder != null) {
-            mergedMasterOrder = lockedMergedMasterOrder;
-            if (mergedMasterOrder.getTableId() != null) {
-                effectiveTableUuid = mergedMasterOrder.getTableId();
-                if (!effectiveTableUuid.equals(table.getId())) {
-                    table = tableRepository.findById(effectiveTableUuid).orElse(table);
-                }
+        mergedMasterOrder = lockedMergedMasterOrder;
+        if (lockedMergedMasterOrder != null && lockedMergedMasterOrder.getTableId() != null) {
+            effectiveTableUuid = lockedMergedMasterOrder.getTableId();
+            if (!effectiveTableUuid.equals(table.getId())) {
+                table = tableRepository.findById(effectiveTableUuid).orElse(table);
+            }
+        } else {
+            effectiveTableUuid = tableUuid;
+            if (!tableUuid.equals(table.getId())) {
+                table = tableRepository.findById(tableUuid).orElse(table);
             }
         }
 

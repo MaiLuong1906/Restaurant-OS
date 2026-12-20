@@ -509,6 +509,9 @@ public class TableCartService {
             return;
         }
         List<CartDtos.CartItemDto> collectedMemberItems = new ArrayList<>();
+        List<String> memberCustomerNotes = new ArrayList<>();
+        List<String> memberAllergyNotes = new ArrayList<>();
+        long maxMemberVersion = 0L;
         Set<UUID> allGroupTables = new LinkedHashSet<>();
         allGroupTables.add(masterTableId);
 
@@ -522,8 +525,17 @@ public class TableCartService {
                 synchronized (memberLock) {
                     CartDtos.TableCartDto memberCart = cartCache.remove(memberId);
                     submitLockOwnerByTable.remove(memberId);
-                    if (memberCart != null && memberCart.items() != null && !memberCart.items().isEmpty()) {
-                        collectedMemberItems.addAll(memberCart.items());
+                    if (memberCart != null) {
+                        maxMemberVersion = Math.max(maxMemberVersion, memberCart.version());
+                        if (memberCart.items() != null && !memberCart.items().isEmpty()) {
+                            collectedMemberItems.addAll(memberCart.items());
+                        }
+                        if (memberCart.customerNotes() != null && !memberCart.customerNotes().isBlank()) {
+                            memberCustomerNotes.add(memberCart.customerNotes().trim());
+                        }
+                        if (memberCart.tableAllergyNote() != null && !memberCart.tableAllergyNote().isBlank()) {
+                            memberAllergyNotes.add(memberCart.tableAllergyNote().trim());
+                        }
                     }
                 }
             }
@@ -570,6 +582,10 @@ public class TableCartService {
                 total += (it.unitPrice() != null ? it.unitPrice() : 0L) * it.quantity();
             }
 
+            String mergedCustomerNotes = mergeNoteStrings(current.customerNotes(), memberCustomerNotes);
+            String mergedAllergyNote = mergeNoteStrings(current.tableAllergyNote(), memberAllergyNotes);
+            long nextVersion = Math.max(current.version(), maxMemberVersion) + 1;
+
             mergedCart = new CartDtos.TableCartDto(
                     masterTableId,
                     Collections.unmodifiableList(mergedItems),
@@ -577,16 +593,33 @@ public class TableCartService {
                     false,
                     null,
                     null,
-                    current.version() + 1,
-                    current.customerNotes(),
-                    current.tableAllergyNote(),
+                    nextVersion,
+                    mergedCustomerNotes,
+                    mergedAllergyNote,
                     masterOrderId != null ? masterOrderId : current.lastSubmittedOrderId()
             );
             cartCache.put(masterTableId, mergedCart);
             submitLockOwnerByTable.remove(masterTableId);
         }
 
+        // Bổ sung cả các bàn phụ cũ đã nằm sẵn trong nhóm gộp trước đó (gộp dây chuyền)
+        allGroupTables.addAll(resolveGroupTableIds(masterTableId));
         broadcastCartToTargets(allGroupTables, mergedCart);
+    }
+
+    private String mergeNoteStrings(String primaryNote, List<String> memberNotes) {
+        LinkedHashSet<String> parts = new LinkedHashSet<>();
+        if (primaryNote != null && !primaryNote.isBlank()) {
+            parts.add(primaryNote.trim());
+        }
+        if (memberNotes != null) {
+            for (String note : memberNotes) {
+                if (note != null && !note.isBlank()) {
+                    parts.add(note.trim());
+                }
+            }
+        }
+        return String.join(" | ", parts);
     }
 
     /**
