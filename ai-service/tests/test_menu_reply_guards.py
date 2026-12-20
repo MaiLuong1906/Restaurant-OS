@@ -208,3 +208,39 @@ def test_dish_card_keeps_original_large_base64_image_url():
     prepared = prepare_stream_item("Quán có món gì ngon?", item)
     assert prepared["event"] == "dish_card"
     assert json.loads(prepared["data"])["imageUrl"] == image_url
+
+
+from services.chat_engine import ChatEngine
+
+
+def test_booking_lookup_with_guest_code_is_not_voucher_intent():
+    engine = object.__new__(ChatEngine)
+    msg = f"kiểm tra giúp tôi đặt bàn mã {FAKE_UUID} còn hiệu lực không?"
+    assert engine._is_booking_lookup_intent(msg)
+    assert engine._is_booking_lookup_intent(
+        f"tra cứu đặt bàn mã {FAKE_UUID} trạng thái thế nào"
+    )
+    # Hỏi voucher thật vẫn không bị kéo sang tra cứu đặt bàn
+    assert not engine._is_booking_lookup_intent("voucher phoco10 còn hiệu lực không?")
+    assert not engine._is_booking_lookup_intent("quán có khuyến mãi gì không?")
+
+
+def test_strip_booking_uuid_removes_dangling_code_label():
+    reply = strip_booking_uuid_from_text(
+        f"Dạ đã xác nhận đặt bàn lúc 19:00, mã đặt: {FAKE_UUID}."
+    )
+    assert FAKE_UUID not in reply
+    assert "mã đặt:" not in reply
+    assert "19:00" in reply
+    reply2 = strip_booking_uuid_from_text(
+        f"Dạ đã xác nhận đặt bàn (mã đặt: {FAKE_UUID}). Hẹn gặp bạn!"
+    )
+    assert "mã đặt" not in reply2 and "Hẹn gặp bạn" in reply2
+
+
+def test_final_guard_keeps_guest_provided_booking_code_in_lookup_reply():
+    reply = apply_final_text_guards(
+        f"Kiểm tra giúp tôi đặt bàn mã {FAKE_UUID} còn hiệu lực không?",
+        f"Dạ đơn đặt bàn mã {FAKE_UUID} của bạn trạng thái CONFIRMED ạ.",
+    )
+    assert FAKE_UUID in reply

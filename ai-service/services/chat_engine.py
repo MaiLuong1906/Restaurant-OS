@@ -66,6 +66,8 @@ def strip_booking_uuid_from_text(text: str) -> str:
         return text
     out = _UUID_RE.sub("", text)
     out = re.sub(r"\(\s*mã đặt bàn:\s*\**\s*\)", "", out)
+    out = re.sub(r"\(\s*mã đặt(?: bàn)?:\s*\**\s*\)", "", out)
+    out = re.sub(r"mã đặt(?: bàn)?\s*:\s*\**\s*(?=[.,!?;:]|$)", "", out)
     out = re.sub(r"mã\s*\**\s*,\s*", "", out)
     out = re.sub(r"(?:Mã đặt bàn của bạn là|Your booking code is)\s*\**\s*\.?\s*", "", out)
     out = re.sub(r"\*\*\s*\*\*", "", out)
@@ -139,7 +141,7 @@ def apply_final_text_guards(user_message: str, final_text: str) -> str:
     text = re.sub(r"[^.!?\n]*(?:chưa phải đặt thật|chỉ là mẫu|bản demo)[^.!?\n]*[.!?]?", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     _um = (user_message or "").lower()
-    if not _UUID_RE.search(user_message or "") and not any(kw in _um for kw in ["mã đặt bàn", "ma dat ban", "booking code", "kiểm tra bàn", "kiem tra ban"]):
+    if not _UUID_RE.search(user_message or "") and not re.search(r"\bPC-[A-Z0-9]+\b", user_message or "", re.IGNORECASE) and not any(kw in _um for kw in ["mã đặt bàn", "ma dat ban", "booking code", "kiểm tra bàn", "kiem tra ban", "đặt bàn mã", "dat ban ma"]):
         text = strip_booking_uuid_from_text(text)
     msg = (user_message or "").lower()
     asks_phone = any(
@@ -533,11 +535,29 @@ class ChatEngine:
     def _is_booking_lookup_intent(self, msg: str) -> bool:
         if self._is_cancel_intent(msg):
             return False
+        # Khách tự cung cấp mã đặt bàn + hỏi kiểm tra/trạng thái/còn hiệu lực
+        # -> luôn là tra cứu đặt bàn, không phải voucher (kể cả có cụm "còn hiệu lực").
+        has_explicit_code = bool(
+            re.search(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', msg)
+            or re.search(r'\bPC-[A-Z0-9]+\b', msg, re.IGNORECASE)
+        )
+        lookup_words = [
+            "kiểm tra", "kiem tra", "tra cứu", "tra cuu", "còn hiệu lực", "con hieu luc",
+            "trạng thái", "trang thai", "check", "status", "valid", "xem lại", "xem lai",
+        ]
+        voucher_words = ["voucher", "khuyến mãi", "khuyen mai", "giảm giá", "giam gia", "coupon", "promo", "discount", "áp mã", "ap ma"]
+        if has_explicit_code and any(w in msg for w in lookup_words) and not any(w in msg for w in voucher_words):
+            return True
+        if any(w in msg for w in ["đặt bàn", "dat ban", "booking", "reservation"]) and any(
+            w in msg for w in ["còn hiệu lực", "con hieu luc"]
+        ) and not any(w in msg for w in voucher_words):
+            return True
         lookup_patterns = [
             r'(?:kiểm tra|kiem tra|tra cứu|tra cuu|xem lại|xem lai|check)\s+(?:bàn|ban|đơn|don|lịch|lich|booking|đặt bàn|dat ban)\s*(?:tôi|toi|mình|minh|của|cua|đã|da|vừa|vua)',
             r'(?:xem lại|xem lai|kiểm tra|kiem tra|tra cứu|tra cuu)\s+(?:thông tin|thong tin|chi tiết|chi tiet)\s*(?:đặt bàn|dat ban|booking|đơn đặt bàn|don dat ban|bàn đã đặt|ban da dat)',
             r'\b(?:bàn|ban|đơn đặt bàn|don dat ban|lịch đặt bàn|lich dat ban)\s+(?:tôi|toi|mình|minh)\s+(?:đã|da|vừa|vua)\s+(?:đặt|dat)\b',
             r'\b(?:kiểm tra|kiem tra|tra cứu|tra cuu)\s+(?:đặt bàn|dat ban|booking|trạng thái đặt bàn)\b',
+            r'(?:kiểm tra|kiem tra|tra cứu|tra cuu|xem lại|xem lai|check)\b[^.!?]{0,40}\b(?:đặt bàn|dat ban|booking|reservation)\b',
             r'\b(?:what\s+is|what\'s|check|show|view)\s+my\s+(?:table(?:\s+number)?|booking|reservation)\b',
             r'\b(?:what\s+(?:time|date|day)|when)\s+is\s+my\s+(?:booking|reservation|table)\b',
             r'\b(?:(?:on\s+|at\s+)?what\s+(?:time|date|day)|when)\s+did\s+i\s+(?:book|reserve|make\s+(?:my|a|the)\s+(?:booking|reservation))\b',
@@ -1516,10 +1536,14 @@ class ChatEngine:
             "mã khuyến mãi", "code", "discount", "promo", "coupon",
             "phoco10", "welcome15", "giam50",
         ]
+        is_booking_lookup = self._is_booking_lookup_intent(msg)
         has_voucher_keyword = (
-            any(kw in msg for kw in voucher_keywords)
-            or bool(self._extract_voucher_code(message))
-            or bool(re.search(r'\bmã\s+[a-z0-9]{4,}\b', msg))
+            not is_booking_lookup
+            and (
+                any(kw in msg for kw in voucher_keywords)
+                or bool(self._extract_voucher_code(message))
+                or (bool(re.search(r'\bmã\s+[a-z0-9]{4,}\b', msg)) and not explicit_booking_code)
+            )
         )
         can_proceed_booking = (
             has_booking_keyword
@@ -3584,7 +3608,7 @@ class ChatEngine:
                             "Dạ nhà hàng Phố Cổ rất xin lỗi vì trải nghiệm chưa hài lòng của bạn ạ. "
                             "Bạn vui lòng chia sẻ thêm chi tiết món ăn hoặc vấn đề bạn gặp phải và để lại số điện thoại để quản lý nhà hàng liên hệ hỗ trợ bạn ngay nhé!"
                         )
-                    elif session_slots.pop("voucher_hidden_notice", False):
+                    elif session_slots.pop("voucher_hidden_notice", False) and not self._is_booking_lookup_intent(msg_lower):
                         final_text = (
                             VOUCHER_HIDDEN_REPLY_EN
                             if self._is_english_message(msg_lower)
