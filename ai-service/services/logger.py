@@ -118,3 +118,17 @@ class ChatLogger:
                 conn.commit()
         except Exception:
             pass
+
+
+    def delete_session(self, session_id: str) -> None:
+        """Xóa lịch sử phiên khỏi bộ nhớ và DB để thông tin cũ không tái tạo."""
+        self._memory_messages.pop(session_id, None)
+        try:
+            with psycopg.connect(self.database_url, connect_timeout=3) as conn:
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM chat_messages WHERE session_id = %s;", (session_id,))
+                    cur.execute("DELETE FROM chat_feedback WHERE session_id = %s;", (session_id,))
+                    cur.execute("DELETE FROM chat_sessions WHERE session_id = %s;", (session_id,))
+                conn.commit()
+        except Exception:
+            pass

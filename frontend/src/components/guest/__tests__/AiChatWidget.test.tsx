@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
+  createNewSessionId,
   getOrCreateSessionId,
   getAiChatService,
   liveAiChatService,
@@ -62,23 +63,21 @@ describe('AiChatWidget & AI Client Tests', () => {
   });
 
   describe('Group A: Executable logic tests', () => {
-    it('creates a valid RFC4122 v4 UUID and persists per tab in sessionStorage', () => {
-      sessionStorage.removeItem('phoco_ai_session_id');
-      const id1 = getOrCreateSessionId();
+    it('keeps session id in page memory only and rotates for a new session', () => {
+      localStorage.setItem('phoco_ai_session_id', 'legacy-local-session');
+      sessionStorage.setItem('phoco_ai_session_id', 'legacy-tab-session');
+      const id1 = createNewSessionId();
       const v4Regex =
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
       expect(id1).toMatch(v4Regex);
-      expect(sessionStorage.getItem('phoco_ai_session_id')).toBe(id1);
+      expect(getOrCreateSessionId()).toBe(id1);
+      expect(localStorage.getItem('phoco_ai_session_id')).toBeNull();
+      expect(sessionStorage.getItem('phoco_ai_session_id')).toBeNull();
 
-      // Persistence
-      const id2 = getOrCreateSessionId();
-      expect(id2).toBe(id1);
-
-      // Fresh generation after removal
-      sessionStorage.removeItem('phoco_ai_session_id');
-      const id3 = getOrCreateSessionId();
-      expect(id3).toMatch(v4Regex);
-      expect(id3).not.toBe(id1);
+      const id2 = createNewSessionId();
+      expect(id2).toMatch(v4Regex);
+      expect(id2).not.toBe(id1);
+      expect(getOrCreateSessionId()).toBe(id2);
     });
 
     it('selects provider based on NEXT_PUBLIC_AI_CHAT_MODE', () => {

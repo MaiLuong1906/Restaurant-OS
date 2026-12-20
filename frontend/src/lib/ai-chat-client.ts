@@ -203,42 +203,68 @@ export function parseSseBlock(block: string): ChatStreamEvent | null {
 }
 
 /**
- * Lấy hoặc sinh mới UUID cho session của khách hàng
+ * Mã phiên chat chỉ giữ trong bộ nhớ của lần tải trang hiện tại.
+ * Tải lại trang, mở tab mới hoặc nhân bản tab đều tạo phiên mới; tuyệt đối
+ * không lưu vào localStorage/sessionStorage vì hai nơi đó giữ hoặc sao chép
+ * mã phiên cũ sang lần truy cập sau.
  */
+let memorySessionId: string | null = null;
+
+function clearLegacySessionStorage(): void {
+  try {
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // bỏ qua nếu localStorage bị chặn
+  }
+  try {
+    sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // bỏ qua nếu sessionStorage bị chặn
+  }
+}
+
+function createSessionId(): string {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
 export function getOrCreateSessionId(): string {
   if (typeof window === 'undefined') {
     return '00000000-0000-4000-8000-000000000000';
   }
+  clearLegacySessionStorage();
+  if (!memorySessionId) {
+    memorySessionId = createSessionId();
+  }
+  return memorySessionId;
+}
 
+/** Tạo phiên hoàn toàn mới cho nút "Phiên mới". */
+export function createNewSessionId(): string {
+  clearLegacySessionStorage();
+  memorySessionId = createSessionId();
+  return memorySessionId;
+}
+
+/** Xóa trạng thái phiên cũ phía AI; lỗi mạng không chặn giao diện. */
+export async function resetAiChatSession(sessionId: string): Promise<void> {
+  if (!sessionId) return;
+  const endpointUrl = process.env.NEXT_PUBLIC_AI_CHAT_URL || '/api/v1/chat';
   try {
-    // Phiên theo tab: đóng tab/mở trình duyệt mới là phiên mới, không tự
-    // nhớ họ tên/SĐT/email của lần đặt trước. Xóa khóa cũ ở localStorage.
-    try {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
-    } catch {
-      // bỏ qua nếu localStorage bị chặn
-    }
-    const existing = sessionStorage.getItem(SESSION_STORAGE_KEY);
-    if (existing && existing.length >= 32) {
-      return existing;
-    }
-
-    let newId: string;
-    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-      newId = crypto.randomUUID();
-    } else {
-      // Fallback RFC4122 v4 UUID generator
-      newId = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-        const r = (Math.random() * 16) | 0;
-        const v = c === 'x' ? r : (r & 0x3) | 0x8;
-        return v.toString(16);
-      });
-    }
-
-    sessionStorage.setItem(SESSION_STORAGE_KEY, newId);
-    return newId;
+    await fetch(`${endpointUrl.replace(/\/$/, '')}/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId }),
+      keepalive: true,
+    });
   } catch {
-    return '00000000-0000-4000-8000-000000000000';
+    // Phiên mới đã có mã khác nên thông tin cũ không còn được dùng lại.
   }
 }
 

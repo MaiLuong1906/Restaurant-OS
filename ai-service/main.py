@@ -46,6 +46,10 @@ class SessionRateLimiter:
         with self._lock:
             self._timestamps.clear()
 
+    def reset_session(self, session_id: str) -> None:
+        with self._lock:
+            self._timestamps.pop(session_id, None)
+
 
 _settings = get_settings()
 session_rate_limiter = SessionRateLimiter(
@@ -199,6 +203,18 @@ async def chat_stream(req: ChatRequest):
             }
 
     return EventSourceResponse(event_generator())
+
+@app.post("/api/v1/chat/reset")
+async def reset_chat_session(req: ChatRequest):
+    try:
+        uuid_obj = uuid.UUID(req.session_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="session_id must be a valid UUID")
+    session_key = str(uuid_obj)
+    chat_engine.reset_session(session_key)
+    session_rate_limiter.reset_session(session_key)
+    return {"status": "success", "message": "Session reset"}
+
 
 @app.post("/api/v1/chat/feedback")
 async def chat_feedback(fb: FeedbackRequest):

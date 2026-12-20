@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { MessageCircle, X, Send, Calendar, Users, Clock, Tag, ThumbsUp, ThumbsDown, MapPin } from 'lucide-react';
+import { MessageCircle, X, Send, Calendar, Users, Clock, Tag, ThumbsUp, ThumbsDown, MapPin, RotateCcw } from 'lucide-react';
 import {
   ChatMessage,
   DishCardData,
@@ -11,7 +11,12 @@ import {
   LocationCardData,
   ChatStreamEvent,
 } from '../../lib/ai-chat-contract';
-import { getAiChatService, getOrCreateSessionId } from '../../lib/ai-chat-client';
+import {
+  createNewSessionId,
+  getAiChatService,
+  getOrCreateSessionId,
+  resetAiChatSession,
+} from '../../lib/ai-chat-client';
 import { FALLBACK_DISH_IMAGE } from '../../lib/customer-menu-data';
 import { formatVnd } from '../../lib/formatMoney';
 
@@ -439,8 +444,37 @@ export function AiChatWidget() {
   ];
 
   React.useEffect(() => {
-    setSessionId(getOrCreateSessionId());
+    const activeSessionId = getOrCreateSessionId();
+    setSessionId(activeSessionId);
+    const handlePageHide = (event: PageTransitionEvent) => {
+      // Tải lại/đóng trang: xóa trạng thái phía AI của phiên cũ.
+      // Trang được khôi phục từ bộ nhớ quay lại (persisted) thì giữ nguyên.
+      if (!event.persisted) {
+        void resetAiChatSession(activeSessionId);
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    return () => window.removeEventListener('pagehide', handlePageHide);
   }, []);
+
+  const handleNewSession = React.useCallback(() => {
+    if (isThinking) return;
+    const oldSessionId = sessionId || getOrCreateSessionId();
+    void resetAiChatSession(oldSessionId);
+    setSessionId(createNewSessionId());
+    setMessages([
+      {
+        id: 'msg-1',
+        role: 'assistant',
+        text: 'Xin chào quý khách! Em là Trợ lý ẩm thực Phố Cổ. Em có thể hỗ trợ quý khách đặt bàn, gợi ý món ngon và thông tin về quán.',
+      },
+    ]);
+    setInputValue('');
+    setFeedbackByMsgId({});
+    setShowBookingQuickForm(false);
+    setQuickTime('19:00');
+    setQuickSize('2 người');
+  }, [isThinking, sessionId]);
 
   // Lock background scroll on mobile when sheet is open + track visualViewport for virtual keyboard
   React.useEffect(() => {
@@ -784,15 +818,27 @@ export function AiChatWidget() {
             </div>
           </div>
 
-          {/* Mobile close button (Desktop uses morphing FAB) */}
-          <button
-            type="button"
-            onClick={() => setIsOpen(false)}
-            aria-label="Đóng trợ lý"
-            className="sm:hidden min-h-[44px] min-w-[44px] inline-flex items-center justify-center p-2 rounded-lg text-[#f6efe6]/75 hover:text-[#f6efe6] hover:bg-[#fff0e1]/10 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleNewSession}
+              disabled={isThinking}
+              aria-label="Tạo phiên chat mới"
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-[8px] border border-[#ffebd7]/20 bg-[#fff0e1]/10 text-[#f6efe6] text-xs font-semibold hover:bg-[#8C1D2C] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
+              Phiên mới
+            </button>
+            {/* Mobile close button (Desktop uses morphing FAB) */}
+            <button
+              type="button"
+              onClick={() => setIsOpen(false)}
+              aria-label="Đóng trợ lý"
+              className="sm:hidden min-h-[44px] min-w-[44px] inline-flex items-center justify-center p-2 rounded-lg text-[#f6efe6]/75 hover:text-[#f6efe6] hover:bg-[#fff0e1]/10 transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Message List (shrinks naturally on mobile so chips sit right below) */}

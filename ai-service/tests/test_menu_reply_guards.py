@@ -527,6 +527,65 @@ def test_new_identity_replaces_saved_info_and_asks_email_again():
     assert decision["arguments"]["email"] is None
 
 
+
+def test_decline_saved_info_clears_identity_and_asks_name():
+    engine = _booking_engine()
+    _preset_booking_session(
+        engine,
+        name="Minh Anh",
+        phone="0901234567",
+        email="old@example.com",
+        personal_info_needs_confirmation=True,
+        awaiting_saved_info_confirmation=True,
+        last_booking_code=FAKE_UUID,
+    )
+    assert engine._simulate_tool_decision("không dùng lại", session_id="s1") is None
+    slots = engine._session_slots["s1"]
+    assert "name" not in slots and "phone" not in slots and "email" not in slots
+    assert slots.get("personal_info_cleared") is True
+    assert slots.get("awaiting_name_for_booking") is True
+    # Lịch sử cũ còn trong logger cũng không tái tạo thông tin đã xóa
+    engine.chat_logger = _NS(get_session_history=lambda session_id, limit=12: [
+        {"role": "user", "content": "Tên tôi là Minh Anh, số điện thoại 0901234567, email old@example.com"}
+    ])
+    restored = engine._get_session_slots("s1")
+    assert "name" not in restored and "phone" not in restored and "email" not in restored
+
+
+def test_new_identity_with_do_not_reuse_old_email_creates_booking():
+    engine = _booking_engine()
+    _preset_booking_session(
+        engine,
+        name="Minh Anh",
+        phone="0901234567",
+        email="old@example.com",
+        personal_info_needs_confirmation=True,
+        awaiting_saved_info_confirmation=True,
+        last_booking_code=FAKE_UUID,
+    )
+    decision = engine._simulate_tool_decision(
+        "Họ tên Nguyễn Xuân Huy, số điện thoại 0912345678, email new@example.com. Không dùng lại email cũ.",
+        session_id="s1",
+    )
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["name"] == "Nguyễn Xuân Huy"
+    assert decision["arguments"]["phone"] == "0912345678"
+    assert decision["arguments"]["email"] == "new@example.com"
+
+
+def test_reset_session_clears_slots_and_history():
+    engine = _booking_engine()
+    deleted = []
+    engine.chat_logger = _NS(
+        get_session_history=lambda session_id, limit=12: [],
+        delete_session=lambda session_id: deleted.append(session_id),
+    )
+    engine._session_slots["s1"] = {"name": "Minh Anh", "phone": "0901234567"}
+    engine.reset_session("s1")
+    assert "s1" not in engine._session_slots
+    assert deleted == ["s1"]
+
+
 def test_booking_reply_without_table_list_forces_table_choices():
     tables = [
         {"name": "Bàn 01 (Tầng 1 - Sảnh Chính)", "capacity": 4},

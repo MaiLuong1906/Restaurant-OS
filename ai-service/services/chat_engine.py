@@ -1239,7 +1239,20 @@ class ChatEngine:
                             if tc.get("result", {}).get("available_tables"):
                                 reconstructed["last_available_tables"] = tc["result"]["available_tables"]
         reconstructed.update(stored)
+        if stored.get("personal_info_cleared"):
+            # Khách đã từ chối dùng lại: lịch sử cũ không được tái tạo
+            # họ tên/SĐT/email vào vòng đặt mới.
+            for _k in ("name", "phone", "email", "email_skipped"):
+                if _k not in stored:
+                    reconstructed.pop(_k, None)
         return reconstructed
+
+    def reset_session(self, session_id: str) -> None:
+        """Xóa toàn bộ trạng thái và lịch sử của một phiên chat."""
+        self._session_slots.pop(session_id, None)
+        delete_session = getattr(self.chat_logger, "delete_session", None)
+        if callable(delete_session):
+            delete_session(session_id)
 
     def _simulate_tool_decision(
         self,
@@ -1358,8 +1371,31 @@ class ChatEngine:
         # xác nhận rõ ràng, hoặc cung cấp lại họ tên + SĐT mới.
         if merged_slots.get("personal_info_needs_confirmation"):
             explicit_new_identity = bool(current_slots.get("name") and current_slots.get("phone"))
+            decline_saved = bool(
+                prior_slots.get("awaiting_saved_info_confirmation")
+                and re.search(
+                    r"(?:không|khong|đừng|dung)\s+(?:dùng lại|dung lai|xác nhận|xac nhan)|"
+                    r"(?:dùng|dung|nhập|nhap|cung cấp|cung cap)\s+(?:thông tin|thong tin)\s+mới|"
+                    r"thông tin mới|thong tin moi|không dùng thông tin cũ|khong dung thong tin cu",
+                    msg,
+                )
+                and not explicit_new_identity
+            )
+            if decline_saved:
+                for _k in ("name", "phone", "email", "email_skipped"):
+                    merged_slots.pop(_k, None)
+                merged_slots["personal_info_needs_confirmation"] = False
+                merged_slots["awaiting_saved_info_confirmation"] = False
+                merged_slots.pop("confirm_saved_info_prompt", None)
+                merged_slots["personal_info_cleared"] = True
+                merged_slots["missing_name_for_booking"] = True
+                merged_slots["awaiting_name_for_booking"] = True
+                if session_id and update_state:
+                    self._session_slots[session_id] = merged_slots
+                return None
             confirm_saved = bool(
                 prior_slots.get("awaiting_saved_info_confirmation")
+                and not re.search(r"(?:không|khong|đừng|dung)\s+(?:dùng lại|dung lai|xác nhận|xac nhan)", msg)
                 and re.search(
                     r"\b(?:xác nhận|xac nhan|đồng ý|dong y|dùng lại|dung lai|đúng rồi|dung roi|ok|yes)\b",
                     msg,
@@ -1372,6 +1408,7 @@ class ChatEngine:
                 merged_slots["personal_info_needs_confirmation"] = False
                 merged_slots["awaiting_saved_info_confirmation"] = False
                 merged_slots.pop("confirm_saved_info_prompt", None)
+                merged_slots.pop("personal_info_cleared", None)
                 if explicit_new_identity and not current_slots.get("email"):
                     merged_slots.pop("email", None)
                     merged_slots.pop("email_skipped", None)
@@ -1380,6 +1417,7 @@ class ChatEngine:
                     slot_ref["personal_info_needs_confirmation"] = False
                     slot_ref["awaiting_saved_info_confirmation"] = False
                     slot_ref.pop("confirm_saved_info_prompt", None)
+                    slot_ref.pop("personal_info_cleared", None)
                     if explicit_new_identity and not current_slots.get("email"):
                         slot_ref.pop("email", None)
                         slot_ref.pop("email_skipped", None)
@@ -2715,7 +2753,10 @@ class ChatEngine:
                         is_en_book_reply = self._is_english_message(user_message.lower())
                         live_reply = (
                             None
-                            if ("voucher_hidden" in booking_topics and not VOUCHER_ENABLED)
+                            if (
+                                ("voucher_hidden" in booking_topics and not VOUCHER_ENABLED)
+                                or not booking_topics
+                            )
                             else self._generate_live_reply(
                                 full_system, user_message, executed_tools, history=history, session_slots=session_slots
                             )
