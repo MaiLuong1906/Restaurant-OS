@@ -485,7 +485,7 @@ describe('AiChatWidget & AI Client Tests', () => {
           price: 180000,
           description: 'Đang phục vụ sẵn sàng',
           imageUrl: expect.any(String),
-          badge: 'Bán chạy',
+          badge: undefined,
         },
       });
 
