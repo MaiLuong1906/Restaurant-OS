@@ -203,13 +203,16 @@ export default function AdminInventoryPage() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0 flex-wrap">
-            <button
-              onClick={handleDeferredAction}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white text-stone-800 border border-stone-200 hover:bg-stone-50 rounded-lg shadow-2xs text-xs font-mono uppercase tracking-wider font-bold cursor-pointer transition-colors"
-            >
-              <CheckSquare className="h-4 w-4 text-stone-600" />
-              <span>Biên Bản Kiểm Kê (4 Mắt)</span>
-            </button>
+            {/* Tạm ẩn nút Biên Bản Kiểm Kê (4 Mắt) khi tính năng Kiểm kê đang ẩn */}
+            {false && (
+              <button
+                onClick={handleDeferredAction}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white text-stone-800 border border-stone-200 hover:bg-stone-50 rounded-lg shadow-2xs text-xs font-mono uppercase tracking-wider font-bold cursor-pointer transition-colors"
+              >
+                <CheckSquare className="h-4 w-4 text-stone-600" />
+                <span>Biên Bản Kiểm Kê (4 Mắt)</span>
+              </button>
+            )}
             <button
               onClick={() => openStockInModal()}
               className="inline-flex items-center gap-2 px-4 py-2.5 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg shadow-xs text-xs font-mono uppercase tracking-wider font-bold cursor-pointer transition-colors"

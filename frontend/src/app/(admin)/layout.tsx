@@ -45,6 +45,13 @@ export interface NavGroup {
   }[];
 }
 
+// Tạm ẩn các đường dẫn quản trị đang hoàn thiện khỏi Sidebar (không xóa trang để dễ bật lại)
+const HIDDEN_ADMIN_HREFS = new Set<string>([
+  '/promotions',
+  '/inventory/purchase-orders',
+  '/inventory/audits',
+]);
+
 const NAV_GROUPS: NavGroup[] = [
   {
     groupTitle: '1.0 Vận hành tại quán',
@@ -125,8 +132,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     if (!hasHydrated || !staffUser) return [];
     return NAV_GROUPS.map((group) => ({
       ...group,
-      items: group.items.filter((item) =>
-        canAccessRoute(item.href, staffUser.role, false, permissions),
+      items: group.items.filter(
+        (item) =>
+          !HIDDEN_ADMIN_HREFS.has(item.href) &&
+          canAccessRoute(item.href, staffUser.role, false, permissions),
       ),
     })).filter((group) => group.items.length > 0);
   }, [hasHydrated, staffUser, permissions]);
