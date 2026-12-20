@@ -528,6 +528,25 @@ def test_new_identity_replaces_saved_info_and_asks_email_again():
 
 
 
+
+def test_second_booking_lists_tables_before_saved_info_prompt():
+    engine = _booking_engine()
+    slots = _preset_booking_session(
+        engine,
+        name="Minh Anh",
+        phone="0901234567",
+        email="old@example.com",
+        personal_info_needs_confirmation=True,
+        last_booking_code=FAKE_UUID,
+    )
+    slots.pop("table_id")
+    slots.pop("selected_table_name")
+    decision = engine._simulate_tool_decision(
+        "Tôi muốn đặt bàn ngày mai lúc 19 giờ cho 4 người", session_id="s1"
+    )
+    assert decision["name"] == "check_table_availability"
+
+
 def test_decline_saved_info_clears_identity_and_asks_name():
     engine = _booking_engine()
     _preset_booking_session(

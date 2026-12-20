@@ -2389,6 +2389,23 @@ class ChatEngine:
                     self._session_slots.setdefault(session_id, {})["table_id"] = chosen_tid
                     merged_slots["table_id"] = chosen_tid
                 if (
+                    not chosen_tid
+                    and merged_slots.get("personal_info_needs_confirmation")
+                    and not is_reschedule
+                    and not is_any_table
+                ):
+                    # Vòng đặt sau: liệt kê bàn trước, chỉ hỏi dùng lại
+                    # thông tin cũ sau khi khách đã chọn bàn.
+                    return {
+                        "name": "check_table_availability",
+                        "arguments": {
+                            "date": req_date,
+                            "time": req_time,
+                            "party_size": int(req_party),
+                            "area_preference": merged_slots.get("area_preference"),
+                        },
+                    }
+                if (
                     chosen_tid
                     and merged_slots.get("personal_info_needs_confirmation")
                     and not is_reschedule
