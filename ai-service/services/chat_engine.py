@@ -3188,6 +3188,12 @@ class ChatEngine:
                             else:
                                 final_text += "\n\nVề thú cưng: Dạ hiện tại hệ thống chưa có thông tin quy định về việc mang thú cưng vào quán ạ. Bạn vui lòng liên hệ hotline **0979880454** để nhân viên xác nhận giúp nhé!"
                         final_text = strip_booking_uuid_from_text(final_text)
+                        # Khong khang dinh da gui thu khi he thong chi ghi nhan email
+                        final_text = re.sub(
+                            r"(?i)(?:và\s+)?đã gửi (?:thư )?xác nhận (?:tới|đến|về) email\s*\**[^\s*]+\**",
+                            "và đã ghi nhận email của bạn",
+                            final_text,
+                        )
                         short_code = booking.get("short_code")
                         recorded_email = booking.get("email") or args.get("email")
                         if short_code and str(short_code) not in final_text:
