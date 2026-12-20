@@ -37,6 +37,9 @@ public interface ReservationService {
 
     ReservationResponse cancelReservationByCode(GuestCancelReservationRequest request, String idempotencyKey);
 
+    /** Guest looks up their own reservation by booking code + phone (latest state). */
+    ReservationResponse lookupReservationByCode(GuestCancelReservationRequest request);
+
     ReservationResponse markNoShow(UUID id);
 
     /** Masked reservation view for the holder of the email manage-link token. */

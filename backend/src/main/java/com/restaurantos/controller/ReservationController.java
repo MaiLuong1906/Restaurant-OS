@@ -112,6 +112,15 @@ public class ReservationController {
         return ResponseEntity.ok(ApiResponse.success(cancelled, "Hủy đặt bàn thành công"));
     }
 
+    @PostMapping("/lookup-by-code")
+    @Operation(summary = "Khách tra cứu đơn đặt bàn theo mã đặt bàn và SĐT đối chiếu")
+    public ResponseEntity<ApiResponse<ReservationResponse>> lookupReservationByCode(
+            @Valid @RequestBody GuestCancelReservationRequest request
+    ) {
+        ReservationResponse detail = reservationService.lookupReservationByCode(request);
+        return ResponseEntity.ok(ApiResponse.success(detail, "Tra cứu đặt bàn thành công"));
+    }
+
     @GetMapping("/manage/{token}")
     @Operation(summary = "Khách xem đơn đặt bàn qua link email (thông tin đã che một phần)")
     public ResponseEntity<ApiResponse<PublicReservationResponse>> getReservationByManageToken(

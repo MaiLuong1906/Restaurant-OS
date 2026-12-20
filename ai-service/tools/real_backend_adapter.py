@@ -327,6 +327,57 @@ class RealBackendAdapter:
                 "message": "Hệ thống đặt bàn hiện đang bận, quý khách vui lòng thử lại sau giây lát."
             }
 
+    @staticmethod
+    def _reservation_details(data: Dict[str, Any]) -> Dict[str, Any]:
+        """Chuẩn hóa ReservationResponse của backend thành chi tiết đơn cho AI."""
+        date_str = time_str = None
+        raw_time = data.get("reservationTime")
+        if raw_time:
+            try:
+                instant = datetime.datetime.fromisoformat(str(raw_time).replace("Z", "+00:00"))
+                vn_time = instant.astimezone(datetime.timezone(datetime.timedelta(hours=7)))
+                date_str = vn_time.strftime("%Y-%m-%d")
+                time_str = vn_time.strftime("%H:%M")
+            except Exception:
+                pass
+        return {
+            "booking_code": data.get("id"),
+            "short_code": data.get("shortCode"),
+            "status": data.get("status"),
+            "date": date_str,
+            "time": time_str,
+            "party_size": data.get("guestCount"),
+            "table_number": data.get("tableNumber"),
+            "zone_name": data.get("zoneName"),
+            "customer_name": data.get("customerName"),
+        }
+
+    def lookup_booking(self, booking_code: str, phone: str) -> Dict[str, Any]:
+        """Tra cứu trạng thái mới nhất của đơn theo mã + SĐT từ backend thật."""
+        clean_code = (booking_code or "").strip()
+        try:
+            resp = self._client.post(
+                f"{self.base_url}/reservations/lookup-by-code",
+                json={"bookingCode": clean_code, "phone": (phone or "").strip()},
+                headers={"Content-Type": "application/json"},
+            )
+            if resp.status_code == 200:
+                data = (resp.json() or {}).get("data") or {}
+                return {"is_mock": False, "status": "success", "booking": self._reservation_details(data)}
+            if resp.status_code == 403:
+                return {"is_mock": False, "status": "failed",
+                        "message": "Số điện thoại không khớp với thông tin đặt bàn. Quý khách vui lòng kiểm tra lại SĐT đã dùng khi đặt bàn ạ."}
+            if resp.status_code == 404:
+                return {"is_mock": False, "status": "failed",
+                        "message": f"Không tìm thấy đơn đặt bàn với mã {clean_code}. Quý khách vui lòng kiểm tra lại mã đặt bàn ạ."}
+            logger.warning(f"Lookup reservation {clean_code} returned {resp.status_code}")
+            return {"is_mock": False, "status": "failed",
+                    "message": "Hiện chưa tra cứu được đơn đặt bàn ạ. Quý khách vui lòng thử lại sau giây lát nhé!"}
+        except Exception as e:
+            logger.error("Error looking up booking on BE: %s", type(e).__name__)
+            return {"is_mock": False, "status": "failed",
+                    "message": "Hệ thống tra cứu đặt bàn tạm thời gặp sự cố kết nối, quý khách vui lòng thử lại sau giây lát ạ."}
+
     def cancel_booking(self, booking_code: str, phone: str, idempotency_key: Optional[str] = None) -> Dict[str, Any]:
         clean_code = booking_code.strip()
         url = f"{self.base_url}/reservations/cancel-by-code"
@@ -342,11 +393,17 @@ class RealBackendAdapter:
         try:
             resp = self._client.post(url, json=payload, headers=headers)
             if resp.status_code == 200:
+                data = {}
+                try:
+                    data = (resp.json() or {}).get("data") or {}
+                except Exception:
+                    data = {}
                 return {
                     "is_mock": False,
                     "status": "success",
                     "message": f"Hủy đặt bàn {clean_code} thành công",
-                    "booking_code": clean_code
+                    "booking_code": clean_code,
+                    "booking": self._reservation_details(data) if data else None,
                 }
             elif resp.status_code == 403:
                 logger.warning(f"Cancel reservation {clean_code} rejected: phone mismatch (403)")

@@ -380,12 +380,17 @@ public class ReservationServiceImpl implements ReservationService {
             reservation.setCancelReason(normalizeBlankToNull(request.reason()));
         }
 
+        // Invalidate the manage token: the emailed link must not work after cancellation.
+        reservation.setManageTokenHash(null);
+        reservation.setManageTokenExpiresAt(null);
+
         TableReservationEntity saved = reservationRepository.save(reservation);
         RestaurantTableEntity lockedTable = releaseAssociatedTable(reservation);
 
         if (lockedTable != null) {
             publishPosTableEventAfterCommit("RESERVATION_CANCELLED", lockedTable, saved);
         }
+        sendEmailAfterCommit(saved, () -> confirmationEmailService.sendCancellation(saved));
         log.info("Cancelled reservation id={} reason={}", saved.getId(), saved.getCancelReason());
         return toResponse(saved);
     }
@@ -393,6 +398,41 @@ public class ReservationServiceImpl implements ReservationService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ReservationResponse cancelReservationByCode(GuestCancelReservationRequest request, String idempotencyKey) {
+        TableReservationEntity reservation = resolveGuestReservation(request);
+
+        if (reservation.getStatus() == ReservationStatus.CANCELLED) {
+            return toResponse(reservation);
+        }
+
+        ensureEditableStatus(reservation);
+
+        reservation.setStatus(ReservationStatus.CANCELLED);
+        reservation.setCancelledAt(Instant.now());
+        String reason = normalizeBlankToNull(request.reason());
+        reservation.setCancelReason(reason != null ? reason : "Khách hủy qua trợ lý AI");
+        // Invalidate the manage token: the emailed link must not work after cancellation.
+        reservation.setManageTokenHash(null);
+        reservation.setManageTokenExpiresAt(null);
+
+        TableReservationEntity saved = reservationRepository.save(reservation);
+        RestaurantTableEntity lockedTable = releaseAssociatedTable(reservation);
+
+        if (lockedTable != null) {
+            publishPosTableEventAfterCommit("RESERVATION_CANCELLED", lockedTable, saved);
+        }
+        sendEmailAfterCommit(saved, () -> confirmationEmailService.sendCancellation(saved));
+        log.info("Guest cancelled reservation id={} idempotencyKey={}", saved.getId(), idempotencyKey);
+        return toResponse(saved);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ReservationResponse lookupReservationByCode(GuestCancelReservationRequest request) {
+        return toResponse(resolveGuestReservation(request));
+    }
+
+    /** Resolve a guest reservation by UUID or short code, verifying the phone matches. */
+    private TableReservationEntity resolveGuestReservation(GuestCancelReservationRequest request) {
         String bookingCode = request.bookingCode().trim();
         TableReservationEntity reservation;
         try {
@@ -414,26 +454,7 @@ public class ReservationServiceImpl implements ReservationService {
         if (storedPhone.isEmpty() || !storedPhone.equals(providedPhone)) {
             throw new BusinessException(HttpStatus.FORBIDDEN, "PHONE_MISMATCH", "Số điện thoại không khớp với thông tin đặt bàn");
         }
-
-        if (reservation.getStatus() == ReservationStatus.CANCELLED) {
-            return toResponse(reservation);
-        }
-
-        ensureEditableStatus(reservation);
-
-        reservation.setStatus(ReservationStatus.CANCELLED);
-        reservation.setCancelledAt(Instant.now());
-        String reason = normalizeBlankToNull(request.reason());
-        reservation.setCancelReason(reason != null ? reason : "Khách hủy qua trợ lý AI");
-
-        TableReservationEntity saved = reservationRepository.save(reservation);
-        RestaurantTableEntity lockedTable = releaseAssociatedTable(reservation);
-
-        if (lockedTable != null) {
-            publishPosTableEventAfterCommit("RESERVATION_CANCELLED", lockedTable, saved);
-        }
-        log.info("Guest cancelled reservation id={} idempotencyKey={}", saved.getId(), idempotencyKey);
-        return toResponse(saved);
+        return reservation;
     }
 
     @Override

@@ -35,6 +35,9 @@ class BackendPort(Protocol):
         ...
     def cancel_booking(self, booking_code: str, phone: str, idempotency_key: Optional[str] = None) -> Dict[str, Any]:
         ...
+
+    def lookup_booking(self, booking_code: str, phone: str) -> Dict[str, Any]:
+        ...
     def search_menu(self, query: str, diet_preference: Optional[str] = None, budget_max: Optional[int] = None) -> Dict[str, Any]:
         ...
     def get_dish_availability(self, dish_name: Optional[str] = None, dish_id: Optional[str] = None) -> Dict[str, Any]:
@@ -153,6 +156,13 @@ class MockBackendAdapter:
             "discount_vnd": found["discount_vnd"],
             "booking_code": booking_code
         }
+
+    def lookup_booking(self, booking_code: str, phone: str) -> Dict[str, Any]:
+        code_upper = booking_code.strip().upper()
+        b = self._bookings.get(code_upper)
+        if not b:
+            return {"is_mock": True, "status": "failed", "message": f"Không tìm thấy đơn đặt bàn với mã {code_upper}."}
+        return {"is_mock": True, "status": "success", "booking": dict(b)}
 
     def cancel_booking(self, booking_code: str, phone: str, idempotency_key: Optional[str] = None) -> Dict[str, Any]:
         code_upper = booking_code.strip().upper()

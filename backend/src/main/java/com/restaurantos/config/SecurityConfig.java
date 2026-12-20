@@ -116,7 +116,7 @@ public class SecurityConfig {
 
                         // 9. Đặt bàn & Check-in POS: mở riêng kiểm tra bàn trống, tạo đặt bàn & hủy theo mã+SĐT cho khách (không đăng nhập)
                         .requestMatchers(HttpMethod.GET, "/api/v1/reservations/available-tables").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/reservations", "/api/v1/reservations/cancel-by-code").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/reservations", "/api/v1/reservations/cancel-by-code", "/api/v1/reservations/lookup-by-code").permitAll()
                         // Manage-link token from the confirmation email (token itself is the credential,
                         // validated + expiry-checked in the service layer)
                         .requestMatchers(HttpMethod.GET, "/api/v1/reservations/manage/*", "/api/v1/reservations/manage/*/slots").permitAll()

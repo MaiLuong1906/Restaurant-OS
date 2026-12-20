@@ -1254,6 +1254,100 @@ class ChatEngine:
         if callable(delete_session):
             delete_session(session_id)
 
+
+    def _lookup_latest_booking(self, booking_code, phone, session_id=None):
+        """Tra cứu trạng thái mới nhất của đơn từ hệ thống; cập nhật ảnh chụp phiên.
+
+        Trả về dict chi tiết đơn hoặc None nếu không tra cứu được (mã/SĐT sai,
+        backend lỗi, adapter cũ chưa hỗ trợ). Không bao giờ bịa trạng thái.
+        """
+        if not booking_code or not phone:
+            return None
+        try:
+            result = self.tool_executor.execute(
+                "lookup_booking", {"booking_code": booking_code, "phone": phone}
+            )
+        except Exception:
+            return None
+        if not isinstance(result, dict) or result.get("status") != "success":
+            return None
+        booking = result.get("booking") or {}
+        if not booking:
+            return None
+        if session_id:
+            slot_ref = self._session_slots.setdefault(session_id, {})
+            snap = dict(slot_ref.get("last_booking_snapshot") or {})
+            snap.update({
+                "booking_code": booking.get("booking_code") or snap.get("booking_code"),
+                "short_code": booking.get("short_code") or snap.get("short_code"),
+                "date": booking.get("date") or snap.get("date"),
+                "time": booking.get("time") or snap.get("time"),
+                "party_size": booking.get("party_size") or snap.get("party_size"),
+            })
+            slot_ref["last_booking_snapshot"] = snap
+            if str(booking.get("status") or "").upper() == "CANCELLED":
+                slot_ref["last_booking_cancelled"] = True
+        return booking
+
+    @staticmethod
+    def _format_booking_detail(booking, english=False):
+        """Mô tả ngắn mã ngắn + ngày giờ + bàn của đơn (dữ liệu mới nhất)."""
+        if not booking:
+            return ""
+        code = booking.get("short_code") or booking.get("booking_code") or ""
+        date_txt = str(booking.get("date") or "")
+        if re.match(r'^\d{4}-\d{2}-\d{2}$', date_txt):
+            y, mo, d = date_txt.split("-")
+            date_txt = f"{d}/{mo}/{y}"
+        time_txt = booking.get("time") or ""
+        table_txt = booking.get("table_number") or ""
+        if table_txt and not str(table_txt).lower().startswith(("bàn", "ban", "table")):
+            table_txt = f"Bàn {table_txt}"
+        zone_txt = booking.get("zone_name") or ""
+        if english:
+            parts = [f"code **{code}**"] if code else []
+            if date_txt or time_txt:
+                parts.append(f"on {date_txt} at {time_txt}".strip())
+            if table_txt:
+                parts.append(str(table_txt) + (f" ({zone_txt})" if zone_txt else ""))
+            return ", ".join(parts)
+        parts = [f"mã **{code}**"] if code else []
+        if date_txt or time_txt:
+            parts.append(f"ngày {date_txt} lúc {time_txt}".strip())
+        if table_txt:
+            parts.append(str(table_txt) + (f" ({zone_txt})" if zone_txt else ""))
+        return ", ".join(parts)
+
+    def _cancel_booking_verified(self, args, session_id=None):
+        """Hủy đơn sau khi tra cứu trạng thái mới nhất từ hệ thống.
+
+        - Đơn đã hủy trước đó (vd qua link email): báo đã hủy, không hủy lại.
+        - Khách nêu ngày khác ngày hiện tại của đơn: không hủy, báo ngày thật.
+        - Tra cứu không được: vẫn thử hủy theo mã + SĐT (backend tự đối chiếu),
+          tránh chặn luồng hủy hợp lệ khi endpoint tra cứu gặp sự cố.
+        """
+        booking_code = args.get("booking_code")
+        phone = args.get("phone")
+        requested_date = args.get("requested_date")
+        latest = self._lookup_latest_booking(booking_code, phone, session_id=session_id)
+        if latest:
+            status = str(latest.get("status") or "").upper()
+            if status == "CANCELLED":
+                return {"status": "already_cancelled", "booking": latest,
+                        "message": "Đơn đặt bàn này đã được hủy trước đó ạ."}
+            actual_date = str(latest.get("date") or "")
+            if requested_date and actual_date and str(requested_date) != actual_date:
+                return {"status": "date_mismatch", "booking": latest,
+                        "requested_date": str(requested_date),
+                        "message": "Ngày khách yêu cầu hủy không khớp ngày hiện tại của đơn."}
+        result = self.tool_executor.execute(
+            "cancel_booking", {"booking_code": booking_code, "phone": phone}
+        )
+        if isinstance(result, dict) and result.get("status") == "success" and not result.get("booking"):
+            result["booking"] = latest
+        return result
+
+
     def _simulate_tool_decision(
         self,
         message: str,
@@ -1696,16 +1790,10 @@ class ChatEngine:
             )
             phone_match = re.search(r'0\d{8,10}', msg)
             session_code = merged_slots.get("last_booking_code")
-            if not uuid_match and not code_match and session_code:
-                req_cancel_date = current_slots.get("date")
-                snap_date = (prior_slots.get("last_booking_snapshot") or {}).get("date")
-                if req_cancel_date and snap_date and str(req_cancel_date) != str(snap_date):
-                    if session_id and update_state:
-                        self._session_slots.setdefault(session_id, {})["cancel_date_mismatch"] = {
-                            "requested_date": req_cancel_date,
-                            "session_date": snap_date,
-                        }
-                    return None
+            # Ngày khách nêu khi hủy: đối chiếu với trạng thái MỚI NHẤT từ hệ thống
+            # trước khi hủy (khách có thể đã đổi giờ qua link email ngoài phiên chat),
+            # không chặn theo ảnh chụp phiên cũ.
+            req_cancel_date = current_slots.get("date")
             booking_code = (
                 uuid_match.group(0) if uuid_match
                 else (
@@ -1724,7 +1812,8 @@ class ChatEngine:
                 "name": "cancel_booking",
                 "arguments": {
                     "booking_code": booking_code,
-                    "phone": phone
+                    "phone": phone,
+                    "requested_date": str(req_cancel_date) if req_cancel_date else None,
                 }
             }
 
@@ -2725,7 +2814,10 @@ class ChatEngine:
                             except Exception:
                                 pass
 
-                    tool_result = self.tool_executor.execute(tool_name, args)
+                    if tool_name == "cancel_booking":
+                        tool_result = self._cancel_booking_verified(args, session_id=session_id)
+                    else:
+                        tool_result = self.tool_executor.execute(tool_name, args)
                     executed_tools.append({"tool": tool_name, "args": args, "result": tool_result})
 
                     if tool_name == "create_booking" and tool_result.get("status") == "success":
@@ -3936,22 +4028,49 @@ class ChatEngine:
                         yield {"event": "text", "data": final_text}
                         break
                     elif tool_name == "cancel_booking":
-                        if tool_result.get("status") == "success":
+                        if tool_result.get("status") in ("success", "already_cancelled"):
                             slot_ref = self._session_slots.setdefault(session_id, {})
                             slot_ref["last_booking_cancelled"] = True
                             slot_ref["personal_info_needs_confirmation"] = True
                             for _k in ("date", "time", "party_size", "table_id", "selected_table_name", "last_available_tables", "area_preference", "note", "awaiting_name_for_booking", "missing_name_for_booking", "missing_phone_for_booking"):
                                 slot_ref.pop(_k, None)
-                        live_reply = self._generate_live_reply(
-                            full_system, user_message, executed_tools, history=history, session_slots=session_slots
+                        is_en_cancel = self._is_english_message(user_message.lower())
+                        detail_txt = self._format_booking_detail(
+                            tool_result.get("booking") or {}, english=is_en_cancel
                         )
-                        if live_reply:
-                            final_text = live_reply
-                        elif tool_result.get("status") == "success":
-                            if self._is_english_message(user_message.lower()):
-                                final_text = "Your reservation has been cancelled, and the table has been released back to the system."
+                        if tool_result.get("status") == "success":
+                            if is_en_cancel:
+                                final_text = (
+                                    f"Your reservation {detail_txt} has been cancelled, "
+                                    "and the table has been released back to the system."
+                                    if detail_txt else
+                                    "Your reservation has been cancelled, and the table has been released back to the system."
+                                )
                             else:
-                                final_text = "Dạ mình đã hủy đặt bàn của bạn rồi ạ. Bàn đã được hoàn lại vào hệ thống ạ."
+                                final_text = (
+                                    f"Dạ mình đã hủy đặt bàn {detail_txt} rồi ạ. "
+                                    "Bàn đã được hoàn lại vào hệ thống ạ."
+                                    if detail_txt else
+                                    "Dạ mình đã hủy đặt bàn của bạn rồi ạ. Bàn đã được hoàn lại vào hệ thống ạ."
+                                )
+                        elif tool_result.get("status") == "already_cancelled":
+                            final_text = (
+                                f"Your reservation {detail_txt} was already cancelled earlier, "
+                                "so there is nothing more to cancel."
+                                if is_en_cancel else
+                                f"Dạ đặt bàn {detail_txt} đã được hủy trước đó rồi ạ, "
+                                "bạn không cần hủy lại nữa nhé!"
+                            ) if detail_txt else tool_result.get("message")
+                        elif tool_result.get("status") == "date_mismatch":
+                            req_d = str(tool_result.get("requested_date") or "")
+                            if re.match(r'^\d{4}-\d{2}-\d{2}$', req_d):
+                                y, mo, d = req_d.split("-")
+                                req_d = f"{d}/{mo}/{y}"
+                            final_text = (
+                                f"Dạ mình chưa hủy ạ: đơn {detail_txt} hiện không còn ở ngày {req_d} "
+                                "(có thể bạn đã đổi giờ trước đó). "
+                                "Bạn xác nhận muốn hủy đúng đơn này giúp mình nhé?"
+                            )
                         else:
                             final_text = tool_result.get("message") or (
                                 "Dạ hiện chưa thể hủy đặt bàn ạ. "
@@ -4148,7 +4267,35 @@ class ChatEngine:
                     elif self._is_booking_lookup_intent(msg_lower):
                         explicit_code = self._extract_booking_code_from_message(user_message)
                         last_code = session_slots.get("last_booking_code")
-                        if explicit_code:
+                        # Làm mới trạng thái từ hệ thống: khách có thể đã đổi giờ/hủy
+                        # qua link email ngoài phiên chat, ảnh chụp phiên sẽ cũ.
+                        _snap0 = session_slots.get("last_booking_snapshot") or {}
+                        _phone_m = re.search(r'0\d{8,10}', user_message)
+                        _lookup_phone = (
+                            _phone_m.group(0) if _phone_m
+                            else (_snap0.get("phone") or session_slots.get("phone"))
+                        )
+                        _lookup_code = explicit_code or _snap0.get("short_code") or last_code
+                        _latest = self._lookup_latest_booking(
+                            _lookup_code, _lookup_phone, session_id=session_id
+                        )
+                        if _latest:
+                            _detail = self._format_booking_detail(
+                                _latest, english=self._is_english_message(msg_lower)
+                            )
+                            _status = str(_latest.get("status") or "").upper()
+                            _status_txt = "ĐÃ HỦY" if _status == "CANCELLED" else _status
+                            if self._is_english_message(msg_lower):
+                                final_text = (
+                                    f"Your reservation {_detail} is currently "
+                                    f"**{'CANCELLED' if _status == 'CANCELLED' else _status}**."
+                                )
+                            else:
+                                final_text = (
+                                    f"Dạ đơn đặt bàn {_detail} hiện có trạng thái: "
+                                    f"**{_status_txt}** ạ."
+                                )
+                        elif explicit_code:
                             snap = session_slots.get("last_booking_snapshot") or {}
                             if explicit_code == last_code or explicit_code.upper() == str(snap.get("short_code") or "").upper():
                                 status_txt = "ĐÃ HỦY" if session_slots.get("last_booking_cancelled") else "CONFIRMED"
