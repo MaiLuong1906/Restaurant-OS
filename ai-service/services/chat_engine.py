@@ -11,6 +11,49 @@ LOCATION_CARD_PAYLOAD: Dict[str, str] = {
 }
 
 
+def _normalize_for_match(text: str) -> str:
+    """Chuan hoa de khop chuoi: NFKC bien NBSP/khoang trang Unicode thanh
+    khoang trang thuong, gom nhieu khoang trang, bo markdown, ha chu thuong.
+    LLM co luc phat dia chi voi NBSP (\\u00a0) giua cac tu, khop chuoi tho
+    "12 hang be" se truot va the vi tri khong duoc phat."""
+    import unicodedata as _ud
+
+    t = _ud.normalize("NFKC", text or "")
+    t = "".join(" " if ch.isspace() else ch for ch in t)
+    t = t.replace("**", "").replace("`", "")
+    return " ".join(t.lower().split())
+
+
+def _strip_diacritics(text: str) -> str:
+    import unicodedata as _ud
+
+    t = _ud.normalize("NFD", text or "")
+    t = "".join(ch for ch in t if _ud.category(ch) != "Mn")
+    return t.replace("đ", "d").replace("Đ", "D")
+
+
+_LOCATION_INTENT_KEYWORDS = [
+    "ở đâu", "o dau", "địa chỉ", "dia chi", "chỗ nào", "cho nao",
+    "vị trí", "vi tri", "chỉ đường", "chi duong", "bản đồ", "ban do",
+    "đường đi", "duong di", "where is", "where are you", "your address",
+    "restaurant address", "location", "directions", "google maps",
+]
+
+
+def should_emit_location_card(user_message: str, final_text: str) -> bool:
+    """Phat the vi tri khi cau tra loi chua dia chi (ke ca NBSP/khong dau)
+    hoac khach hoi thang vi tri/dia chi/chi duong."""
+    norm_text = _normalize_for_match(final_text)
+    if "12 hàng bè" in norm_text or "12 hang be" in _strip_diacritics(norm_text):
+        return True
+    norm_msg = _normalize_for_match(user_message)
+    plain_msg = _strip_diacritics(norm_msg)
+    return any(
+        kw in norm_msg or _strip_diacritics(kw) in plain_msg
+        for kw in _LOCATION_INTENT_KEYWORDS
+    ) and bool(norm_text)
+
+
 def _today_vn() -> datetime.date:
     return datetime.datetime.now(VN_TZ).date()
 import json
@@ -4190,6 +4233,7 @@ class ChatEngine:
                                 kw in msg_lower
                                 for kw in [
                                     "ở đâu", "o dau", "địa chỉ", "dia chi", "chỗ nào", "cho nao",
+                                    "vị trí", "vi tri", "chỉ đường", "chi duong", "bản đồ", "ban do",
                                     "where is", "where are you", "your address", "restaurant address", "location",
                                 ]
                             ):
@@ -4268,6 +4312,6 @@ class ChatEngine:
         self.chat_logger.log_message(
             session_id, "assistant", final_text or "Response finished", tool_calls=executed_tools, latency_ms=latency_ms
         )
-        if final_text and "12 hàng bè" in final_text.lower():
+        if final_text and should_emit_location_card(user_message, final_text):
             yield {"event": "location_card", "data": json.dumps(LOCATION_CARD_PAYLOAD, ensure_ascii=False)}
         yield {"event": "done", "data": json.dumps({"status": "completed", "session_id": session_id})}

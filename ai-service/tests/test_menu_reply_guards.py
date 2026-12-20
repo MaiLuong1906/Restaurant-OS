@@ -405,3 +405,16 @@ def test_real_adapter_sends_customer_email_and_reads_short_code():
     assert captured["payload"]["customerEmail"] == "an.nguyen@example.com"
     assert result["booking"]["short_code"] == "ABC234"
     assert result["booking"]["email"] == "an.nguyen@example.com"
+
+
+def test_location_card_survives_nbsp_and_intent_keywords():
+    """LLM phat dia chi voi NBSP giua cac tu van phai phat the vi tri."""
+    from services.chat_engine import should_emit_location_card
+
+    nbsp_text = "Quán nằm tại số\u00a012\u00a0Hàng\u00a0Bè, quận Hoàn Kiếm, Hà Nội."
+    assert should_emit_location_card("quán ở vị trí nào", nbsp_text) is True
+    assert should_emit_location_card("hello", nbsp_text) is True
+    assert should_emit_location_card("quán ở đâu", "Dạ quán ở trung tâm Hà Nội ạ.") is True
+    assert should_emit_location_card("chỉ đường giúp tôi", "Dạ bạn xem bản đồ nhé.") is True
+    assert should_emit_location_card("quán có món gì ngon", "Bạn thử phở bò nhé.") is False
+    assert should_emit_location_card("quán ở đâu", "") is False

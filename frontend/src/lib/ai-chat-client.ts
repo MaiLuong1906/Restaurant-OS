@@ -73,6 +73,24 @@ function mapVoucherPayload(raw: Record<string, unknown>): VoucherCardData {
   };
 }
 
+/** Chuan hoa de khop dia chi ke ca khi AI phat NBSP giua cac tu. */
+export function textMentionsRestaurantAddress(text: string): boolean {
+  const norm = text
+    .normalize('NFKC')
+    .replace(/\s+/g, ' ')
+    .replace(/\*\*/g, '')
+    .toLowerCase();
+  const plain = norm.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+  return norm.includes('12 hàng bè') || plain.includes('12 hang be');
+}
+
+export const FALLBACK_LOCATION_CARD: LocationCardData = {
+  name: 'Phố Cổ',
+  address: '12 Hàng Bè, Hoàn Kiếm, Hà Nội',
+  mapsUrl:
+    'https://www.google.com/maps/search/?api=1&query=12+H%C3%A0ng+B%C3%A8%2C+Ho%C3%A0n+Ki%E1%BA%BFm%2C+H%C3%A0+N%E1%BB%99i',
+};
+
 function mapLocationPayload(raw: Record<string, unknown>): LocationCardData {
   return {
     name: String(raw.name || 'Phố Cổ'),
@@ -271,6 +289,21 @@ export const liveAiChatService: AiChatService = {
       const reader = response.body.getReader();
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
+      let seenText = '';
+      let sawLocationCard = false;
+      const emitEvent = (event: ChatStreamEvent) => {
+        if (event.type === 'text') seenText += event.text;
+        if (event.type === 'location_card') sawLocationCard = true;
+        if (
+          event.type === 'done' &&
+          !sawLocationCard &&
+          textMentionsRestaurantAddress(seenText)
+        ) {
+          sawLocationCard = true;
+          onEvent({ type: 'location_card', location: FALLBACK_LOCATION_CARD });
+        }
+        onEvent(event);
+      };
 
       while (true) {
         const { done, value } = await reader.read();
@@ -285,7 +318,7 @@ export const liveAiChatService: AiChatService = {
           if (event) {
             gotEvent = true;
             clearFirstTokenTimeout();
-            onEvent(event);
+            emitEvent(event);
             if (event.type === 'done') {
               onDone();
               return;
@@ -299,12 +332,12 @@ export const liveAiChatService: AiChatService = {
         if (event) {
           gotEvent = true;
           clearFirstTokenTimeout();
-          onEvent(event);
+          emitEvent(event);
         }
       }
 
       clearFirstTokenTimeout();
-      onEvent({ type: 'done' });
+      emitEvent({ type: 'done' });
       onDone();
     } catch {
       clearFirstTokenTimeout();
