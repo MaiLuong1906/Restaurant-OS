@@ -67,6 +67,9 @@ class BomStockDeductionServiceTest {
     @Mock
     private SimpMessagingTemplate messagingTemplate;
 
+    @Mock
+    private KdsStockService kdsStockService;
+
     @InjectMocks
     private BomStockDeductionService service;
 

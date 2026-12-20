@@ -77,6 +77,7 @@ public class BomStockDeductionService {
     private final InventoryItemRepository inventoryItemRepository;
     private final InventoryTransactionRepository inventoryTransactionRepository;
     private final SimpMessagingTemplate messagingTemplate;
+    private final KdsStockService kdsStockService;
 
     /**
      * Tự động trừ kho theo công thức BOM cho danh sách OrderItem vừa chuyển READY trên KDS.
@@ -317,6 +318,12 @@ public class BomStockDeductionService {
         publishInventoryStockAfterCommit(stockEvents);
 
         autoLockAffectedDishes(touchedInventoryIds, inventoryMap, now);
+
+        // Tính lại số phần còn làm được từ nguyên liệu ngay sau khi trừ kho,
+        // để màn tồn kho theo món và khóa món tự động cập nhật theo suất bán.
+        if (kdsStockService != null) {
+            kdsStockService.recomputeDishPortionsFromIngredients(now);
+        }
     }
 
     private DishPortionEntity resolveAndLockPortion(
