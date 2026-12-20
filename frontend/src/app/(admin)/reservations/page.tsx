@@ -229,9 +229,9 @@ export default function AdminReservationsPage() {
     setError(null);
     try {
       if (action === 'check-in') {
-        await fetchApi(`/reservations/${id}/check-in`, { method: 'PATCH' });
+        await fetchApi(`/reservations/${id}/check-in`, { method: 'POST' });
       } else if (action === 'no-show') {
-        await fetchApi(`/reservations/${id}/no-show`, { method: 'PATCH' });
+        await fetchApi(`/reservations/${id}/no-show`, { method: 'POST' });
       } else if (action === 'cancel') {
         await fetchApi(`/reservations/${id}/cancel`, {
           method: 'POST',
