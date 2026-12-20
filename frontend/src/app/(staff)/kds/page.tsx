@@ -2,7 +2,15 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { Ticket, Batch, OrderChangeAlertData } from '@/types';
+import {
+  Ticket,
+  Batch,
+  OrderChangeAlertData,
+  StockItemWithStatus,
+  IngredientCountItem,
+} from '@/types';
+import { stockService } from '@/lib/stockService';
+import { buildKdsAlerts, KDS_ALERT_PRIORITY_LABEL } from './kdsAlerts';
 import { kdsService as mockKdsService } from '@/services/mock';
 import {
   ApiKdsService,
@@ -25,7 +33,7 @@ import {
   scheduleTicketCompletion,
 } from './kdsCompleteTicket';
 import { toast } from '@/stores/useToastStore';
-import { AlertCircle, Bell, RefreshCw } from 'lucide-react';
+import { AlertCircle, Bell, RefreshCw, X } from 'lucide-react';
 
 const isLiveMode = process.env.NEXT_PUBLIC_KDS_MODE === 'live';
 const kdsService: KdsService = isLiveMode ? new ApiKdsService() : mockKdsService;
@@ -150,6 +158,10 @@ export default function KitchenDisplayScreen() {
   const setTickets = useKdsStore((s) => s.setTickets);
   const [alerts, setAlerts] = React.useState<OrderChangeAlertData[]>([]);
   const [activeAlertId, setActiveAlertId] = React.useState<string | null>(null);
+  const [stockItems, setStockItems] = React.useState<StockItemWithStatus[]>([]);
+  const [ingredients, setIngredients] = React.useState<IngredientCountItem[]>([]);
+  const [showAlerts, setShowAlerts] = React.useState(false);
+  const [alertsNow, setAlertsNow] = React.useState<number>(Date.now());
   const [loading, setLoading] = React.useState<boolean>(true);
   const [error, setError] = React.useState<string | null>(null);
   const [viewMode, setViewMode] = React.useState<'ticket' | 'batch'>('ticket');
@@ -172,12 +184,18 @@ export default function KitchenDisplayScreen() {
         setLoading(true);
       }
       setError(null);
-      const [ticketsData, alertsData] = await Promise.all([
+      const [ticketsData, alertsData, stockResult, ingredientResult] = await Promise.all([
         kdsService.getTickets(),
         kdsService.getPendingOrderChanges(),
+        // Cảnh báo tồn kho chỉ đọc thêm; lỗi tải kho không được làm hỏng danh sách phiếu bếp.
+        stockService.getStockItems().catch(() => null),
+        stockService.getIngredientCountItems().catch(() => null),
       ]);
       setTickets(ticketsData);
       setAlerts(alertsData);
+      if (stockResult) setStockItems(stockResult);
+      if (ingredientResult) setIngredients(ingredientResult);
+      setAlertsNow(Date.now());
       if (alertsData.length > 0) {
         setActiveAlertId(alertsData[0].id);
       }
@@ -502,7 +520,26 @@ export default function KitchenDisplayScreen() {
     return sortKdsTickets(filterActiveTickets(tickets));
   }, [tickets]);
 
+  React.useEffect(() => {
+    const timer = setInterval(() => setAlertsNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+
   const pendingAlert = alerts.find((a) => a.id === activeAlertId) || null;
+
+  // Cảnh báo tự nhận diện từ dữ liệu thật: phiếu quá SLA, dị ứng, hủy món,
+  // món hết/sắp hết, nguyên liệu chạm ngưỡng tối thiểu.
+  const kdsAlerts = React.useMemo(
+    () =>
+      buildKdsAlerts({
+        tickets: activeTickets,
+        stockItems,
+        ingredients,
+        orderChanges: alerts,
+        now: alertsNow,
+      }),
+    [activeTickets, stockItems, ingredients, alerts, alertsNow]
+  );
 
   return (
     <div className="min-h-screen bg-ops-bg text-ops-ink flex flex-col font-sans select-none">
@@ -517,19 +554,15 @@ export default function KitchenDisplayScreen() {
           {/* Nút Chuông cảnh báo */}
           <button
             type="button"
-            onClick={() => {
-              if (alerts.length > 0) {
-                setActiveAlertId(alerts[0].id);
-              }
-            }}
-            className="relative p-2 rounded-lg border border-ops-border hover:bg-neutral-100 text-[#2B2118] flex items-center gap-1.5 text-xs font-bold"
-            aria-label="Cảnh báo thay đổi đơn"
+            onClick={() => setShowAlerts(true)}
+            className="relative min-h-[48px] h-12 px-3 rounded-lg border border-ops-border bg-white hover:bg-neutral-100 text-[#2B2118] flex items-center gap-1.5 text-xs font-bold transition-colors"
+            aria-label={`Cảnh báo bếp, ${kdsAlerts.length} cảnh báo`}
           >
             <Bell className="h-4 w-4" />
             <span>Cảnh báo</span>
-            {alerts.length > 0 && (
+            {kdsAlerts.length > 0 && (
               <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-danger-600 text-white text-[11px] font-black flex items-center justify-center">
-                {alerts.length}
+                {kdsAlerts.length}
               </span>
             )}
           </button>
@@ -655,6 +688,62 @@ export default function KitchenDisplayScreen() {
         }}
         onReportIncident={handleReportIncident}
       />
+
+      {/* Danh sách cảnh báo bếp tự nhận diện từ dữ liệu thật */}
+      {showAlerts && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Danh sách cảnh báo bếp"
+          onClick={() => setShowAlerts(false)}
+        >
+          <div
+            className="bg-white rounded-xl shadow-xl w-full max-w-2xl my-8"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-ops-border">
+              <h2 className="text-base font-black text-ops-ink">
+                Cảnh báo bếp ({kdsAlerts.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowAlerts(false)}
+                className="min-h-[48px] min-w-[48px] rounded-lg border border-ops-border hover:bg-neutral-100 flex items-center justify-center"
+                aria-label="Đóng danh sách cảnh báo"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {kdsAlerts.length === 0 ? (
+              <p className="px-5 py-8 text-sm text-ops-muted text-center">
+                Hiện không có cảnh báo: không phiếu quá thời gian phục vụ, không món
+                hết/sắp hết, nguyên liệu chưa chạm ngưỡng tối thiểu.
+              </p>
+            ) : (
+              <ul className="divide-y divide-ops-border max-h-[70vh] overflow-y-auto">
+                {kdsAlerts.map((alert) => (
+                  <li key={alert.id} className="px-5 py-3.5 flex items-start gap-3">
+                    <span
+                      className={`shrink-0 mt-0.5 px-2 py-0.5 rounded text-[11px] font-black border ${
+                        alert.priority === 1
+                          ? 'bg-[#FDEAE6] text-[#D14B3A] border-[#FBE3DE]'
+                          : 'bg-[#FDF3D7] text-[#9A6B12] border-[#D9A441]'
+                      }`}
+                    >
+                      {KDS_ALERT_PRIORITY_LABEL[alert.priority]}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-ops-ink">{alert.title}</p>
+                      <p className="text-xs text-ops-muted mt-0.5">{alert.detail}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* A6 Order Change Alert Modal */}
       <OrderChangeAlert
