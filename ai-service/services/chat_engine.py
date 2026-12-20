@@ -34,6 +34,115 @@ VOUCHER_ENABLED = False
 VOUCHER_HIDDEN_REPLY_VI = "Hiện quán chưa có chương trình voucher. Bạn liên hệ hotline 0979880454 để hỏi ưu đãi hiện tại nhé."
 VOUCHER_HIDDEN_REPLY_EN = "We don't have a voucher program at the moment. Please call our hotline 0979880454 for current offers."
 
+HOTLINE_NUMBER = "0979880454"
+
+
+def apply_final_text_guards(user_message: str, final_text: str) -> str:
+    """Chốt chặn cuối cho câu trả lời khách: bỏ heading markdown,
+    khách hỏi số điện thoại mà câu trả lời thiếu hotline thì bổ sung."""
+    if not final_text:
+        return final_text
+    text = re.sub(r"(?m)^\s{0,3}#{1,6}\s+.*(?:\n|$)", "", final_text)
+    text = re.sub(r"[^.!?\n]*(?:chưa phải đặt thật|chỉ là mẫu|bản demo)[^.!?\n]*[.!?]?", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    msg = (user_message or "").lower()
+    asks_phone = any(
+        kw in msg
+        for kw in ["số điện thoại", "so dien thoai", "hotline", "sđt", "sdt", "phone number"]
+    ) and any(
+        q in msg
+        for q in ["?", "bao nhiêu", "bao nhieu", "là gì", "la gi", "what", "cho xin", "xin số", "xin so"]
+    )
+    if asks_phone and HOTLINE_NUMBER not in re.sub(r"\D", "", text):
+        if any(kw in msg for kw in ["phone number", "what is"]):
+            text += f"\n\nOur hotline is {HOTLINE_NUMBER}."
+        else:
+            text += f"\n\nHotline của quán là {HOTLINE_NUMBER} ạ."
+    return text
+
+
+
+ALLERGEN_TERMS = [
+    ("mắm tôm", "shrimp paste", ["mắm tôm", "mam tom", "shrimp paste"]),
+    ("đậu phộng", "peanut", ["đậu phộng", "dau phong", "lạc", "peanut", "peanuts"]),
+    ("hải sản", "seafood", ["hải sản", "hai san", "seafood"]),
+    ("đậu nành", "soy", ["đậu nành", "dau nanh", "soy"]),
+    ("gluten", "gluten", ["gluten"]),
+    ("tôm", "shrimp", ["tôm", "shrimp", "prawn"]),
+    ("cua", "crab", ["cua", "crab"]),
+    ("trứng", "egg", ["trứng", "egg"]),
+    ("sữa", "milk", ["sữa", "milk", "dairy"]),
+    ("cá", "fish", ["cá", "fish"]),
+]
+
+
+def detect_declared_allergen(message: str):
+    """Khách khai dị ứng/kiêng chất nào thì trả (tên tiếng Việt, tên tiếng Anh)."""
+    msg = (message or "").lower()
+    if not any(kw in msg for kw in ["dị ứng", "di ung", "allerg", "kiêng", "kieng", "tránh", "tranh", "không ăn được", "khong an duoc"]):
+        return None
+    for vi, en, aliases in ALLERGEN_TERMS:
+        if any(a in msg for a in aliases):
+            return (vi, en)
+    return None
+
+
+ALLERGEN_EXCLUSION_TERMS = {
+    "mắm tôm": ["mắm tôm", "tôm"],
+    "đậu phộng": ["đậu phộng", "lạc"],
+    "hải sản": ["hải sản", "tôm", "cua", "cá", "mực", "sò", "ốc"],
+    "tôm": ["tôm"],
+    "cua": ["cua"],
+    "cá": ["cá"],
+    "trứng": ["trứng"],
+    "sữa": ["sữa"],
+    "gluten": ["gluten"],
+    "đậu nành": ["đậu nành"],
+}
+
+
+def dish_contains_allergen(dish, allergen_vi: str) -> bool:
+    blob = (dish.get("name", "") + " " + (dish.get("description") or "")).lower()
+    return any(term in blob for term in ALLERGEN_EXCLUSION_TERMS.get(allergen_vi, [allergen_vi]))
+
+
+def allergy_safe_lead(allergen, is_english: bool) -> str:
+    vi, en = allergen
+    if is_english:
+        return f"I have excluded dishes containing {en} and picked safer options for you below."
+    return f"Mình đã loại các món chứa {vi} và gợi ý các món an toàn hơn cho bạn dưới đây ạ."
+
+
+def apply_booking_single_question_guard(final_text: str, tables, time_str, party_size, is_english: bool) -> str:
+    """Đặt bàn mỗi lượt chỉ hỏi một thông tin: chọn bàn trước, tên và SĐT hỏi ở lượt sau."""
+    if not final_text or not tables:
+        return final_text
+    low = final_text.lower()
+    asks = sum([
+        any(kw in low for kw in ["chọn bàn", "chon ban", "which table", "choose a table"]),
+        any(kw in low for kw in ["họ tên", "ho ten", "xin tên", "your name", "share the number of guests, your name"]),
+        any(kw in low for kw in ["số điện thoại", "so dien thoai", "phone number"]),
+    ])
+    listed = len(re.findall(r"Bàn \d+|Table \d+", final_text))
+    if asks <= 1 and listed <= 3:
+        return final_text
+    picks = ", ".join(
+        f"{t.get('name')} ({t.get('capacity')} {'seats' if is_english else 'chỗ'})"
+        for t in tables[:3] if t.get("name")
+    )
+    if is_english:
+        text = f"We have suitable tables at {time_str} for {party_size} guests. A few options: {picks}. Which table would you like to choose?"
+    else:
+        text = f"Dạ lúc {time_str} quán còn bàn phù hợp cho {party_size} người ạ. Một vài lựa chọn: {picks}. Bạn muốn chọn bàn nào ạ?"
+    # Giữ lại câu chính sách trong câu đa ý định (giờ mở cửa, địa chỉ, để xe, wifi, cọc)
+    for sentence in re.split(r"(?<=[.!?])\s+", final_text.replace("\n", " ")):
+        sl = sentence.lower()
+        if any(m in sl for m in ["về giờ mở cửa", "về địa chỉ", "về chỗ để xe", "về wifi", "về đặt cọc", "opening hours", "address:", "parking:", "wi-fi", "deposit policy"]):
+            if sentence.strip() and sentence.strip() not in text:
+                text += "\n\n" + sentence.strip()
+    return text
+
+
 class ChatEngine:
     # Lưu trạng thái slot theo session_id giữa các lượt chat
     _session_slots: Dict[str, Dict[str, Any]] = {}
@@ -1351,7 +1460,9 @@ class ChatEngine:
             "dị ứng", "di ung", "gluten", "đậu nành", "dau nanh", "hải sản", "hai san", "đậu phộng", "dau phong",
             "bao nhiêu tiền", "bao nhieu tien", "giá", "ăn gì", "an gi",
             "200k", "100k", "500k", "dưới 100k", "ngân sách", "ngan sach",
-            "tương tự", "tuong tu"
+            "tương tự", "tuong tu", "rượu", "ruou", "wine", "recommend", "suggestion",
+            "what should i eat", "what should i order", "còn không", "con khong",
+            "hết chưa", "het chua", "còn món", "con mon",
         ]
         menu_word_regex = r'\b(?:mon|pho|lau|bun|gia|dish|dishes|menu)\b'
         is_special_menu_policy = bool(
@@ -1435,24 +1546,14 @@ class ChatEngine:
                 msg_for_diet,
             ):
                 diet = "chay"
+            elif detect_declared_allergen(message) and is_allergy_exclusion:
+                diet = detect_declared_allergen(message)[0]
             elif "đậu phộng" in msg or "dau phong" in msg:
-                if is_allergy_exclusion:
-                    diet = "đậu phộng"
-                else:
-                    include_ingredient = "đậu phộng"
-            elif "gluten" in msg:
-                if is_allergy_exclusion:
-                    diet = "gluten"
+                include_ingredient = "đậu phộng"
             elif "đậu nành" in msg or "dau nanh" in msg:
-                if is_allergy_exclusion:
-                    diet = "đậu nành"
-                else:
-                    include_ingredient = "đậu nành"
+                include_ingredient = "đậu nành"
             elif "hải sản" in msg or "hai san" in msg:
-                if is_allergy_exclusion:
-                    diet = "hải sản"
-                else:
-                    include_ingredient = "hải sản"
+                include_ingredient = "hải sản"
 
             if session_id and update_state:
                 self._session_slots.setdefault(session_id, {})["last_tool"] = "search_menu"
@@ -1526,8 +1627,18 @@ class ChatEngine:
                 if resolved_tid:
                     merged_slots["table_id"] = resolved_tid
                     current_slots["table_id"] = resolved_tid
+                    chosen_table = next(
+                        (t for t in merged_slots["last_available_tables"] if str(t.get("table_id")) == str(resolved_tid)),
+                        None,
+                    )
+                    if chosen_table:
+                        merged_slots["selected_table_name"] = chosen_table.get("name")
                     if session_id and update_state:
                         self._session_slots[session_id] = merged_slots
+                    if not name and not phone and not prior_slots.get("last_booking_code"):
+                        if session_id and update_state:
+                            self._session_slots.setdefault(session_id, {})["missing_name_for_booking"] = True
+                        return None
 
             # Xử lý "bàn nào cũng được" / "tùy quán": tự chọn bàn trống đầu tiên phù hợp
             if is_any_table and not merged_slots.get("table_id"):
@@ -2064,7 +2175,6 @@ class ChatEngine:
                     tool_name = tool_call["name"]
                     args = tool_call["arguments"]
                     pre_tool = tool_call.get("pre_tool")
-                    yield {"event": "text", "data": "Dạ, để mình kiểm tra hệ thống giúp bạn ngay nhé...\n"}
 
                     if pre_tool and pre_tool.get("name") == "get_voucher":
                         v_args = pre_tool.get("arguments", {})
@@ -2781,6 +2891,9 @@ class ChatEngine:
                                 final_text += "\n\nOpening hours: Pho Co Restaurant is open daily from **10:00 – 22:30**."
                             else:
                                 final_text += "\n\nVề giờ mở cửa: Nhà hàng Phố Cổ mở cửa từ **10:00 – 22:30** hàng ngày ạ."
+                        final_text = apply_booking_single_question_guard(
+                            final_text, tables, args.get('time'), args.get('party_size'), is_en_live
+                        )
                         if "address" in topics_live and "12 hàng bè" not in final_text.lower() and "12 hang be" not in final_text.lower():
                             if is_en_live:
                                 final_text += "\n\nAddress: Pho Co Restaurant is at **12 Hang Be, Hoan Kiem, Hanoi**."
@@ -2837,6 +2950,45 @@ class ChatEngine:
                     elif tool_name == "search_menu":
                         dishes = list(tool_result.get("dishes", []))
                         diet_pref = (args.get("diet_preference") or "").lower()
+                        declared_allergen = detect_declared_allergen(user_message)
+                        if declared_allergen:
+                            allergen_vi = declared_allergen[0]
+                            unsafe_dishes = [d for d in dishes if dish_contains_allergen(d, allergen_vi)]
+                            asked_specific_unsafe = [
+                                d for d in unsafe_dishes
+                                if d.get("name", "").lower() in user_message.lower()
+                            ]
+                            if asked_specific_unsafe:
+                                is_en_allergy = self._is_english_message(user_message.lower())
+                                safe_dishes = [d for d in dishes if d not in unsafe_dishes]
+                                if len(safe_dishes) < 3:
+                                    try:
+                                        alt_res = self.tool_executor.execute(
+                                            "search_menu",
+                                            {"query": "gợi ý món ngon", "diet_preference": allergen_vi},
+                                        )
+                                        for d in alt_res.get("dishes", []):
+                                            if not dish_contains_allergen(d, allergen_vi) and all(d.get("name") != x.get("name") for x in safe_dishes):
+                                                safe_dishes.append(d)
+                                    except Exception:
+                                        pass
+                                safe_dishes = safe_dishes[:3]
+                                for d in safe_dishes:
+                                    yield {"event": "dish_card", "data": json.dumps(d, ensure_ascii=False)}
+                                unsafe_names = ", ".join(str(d.get("name")) for d in asked_specific_unsafe)
+                                safe_names = ", ".join(str(d.get("name")) for d in safe_dishes if d.get("name"))
+                                if is_en_allergy:
+                                    final_text = (
+                                        f"Please be careful: {unsafe_names} contains {declared_allergen[1]}, so it is not suitable for your allergy. "
+                                        + (f"Safer options for you: {safe_names}." if safe_names else f"Please call our hotline {HOTLINE_NUMBER} so our staff can advise you safely.")
+                                    )
+                                else:
+                                    final_text = (
+                                        f"Bạn lưu ý ạ: {unsafe_names} có chứa {allergen_vi} nên không phù hợp với dị ứng của bạn. "
+                                        + (f"Mình gợi ý các món an toàn hơn: {safe_names} ạ." if safe_names else f"Bạn liên hệ hotline {HOTLINE_NUMBER} để nhân viên tư vấn món an toàn giúp bạn nhé.")
+                                    )
+                                yield {"event": "text", "data": final_text}
+                                break
                         if diet_pref == "chay":
                             dishes = [
                                 d for d in dishes
@@ -2857,10 +3009,7 @@ class ChatEngine:
                                 yield {"event": "text", "data": final_text}
                                 break
                         elif diet_pref and diet_pref != "chay":
-                            dishes = [
-                                d for d in dishes
-                                if diet_pref not in (d.get("name", "") + " " + (d.get("description") or "")).lower()
-                            ]
+                            dishes = [d for d in dishes if not dish_contains_allergen(d, diet_pref)]
                         include_ing = (tool_call.get("include_ingredient") or "").lower()
                         if include_ing:
                             dishes = [
@@ -3134,10 +3283,7 @@ class ChatEngine:
                         if live_reply:
                             final_text = live_reply
                         else:
-                            dish_names = ", ".join([
-                                f"{d.get('name')} (" + f"{int(d.get('price', 0)):,}".replace(",", ".") + " VND)"
-                                for d in dishes if d.get("name")
-                            ])
+                            dish_names = ", ".join([str(d.get("name")) for d in dishes if d.get("name")])
                             prev_user_msgs = [h.get("content", "") for h in history if h.get("role") == "user" and h.get("content")]
                             is_en_menu = self._is_english_message(msg_l)
                             if args.get("budget_max") and not dishes:
@@ -3157,7 +3303,7 @@ class ChatEngine:
                             elif prev_user_msgs and ("tương tự" in user_message.lower() or "tuong tu" in user_message.lower()):
                                 final_text = (
                                     f"Dạ tiếp nối câu hỏi trước của bạn ('{prev_user_msgs[-1]}'), "
-                                    f"quán gợi ý các món tương tự trong thực đơn gồm: {dish_names} ạ!"
+                                    f"bạn thử {dish_names} nhé. Bạn có kiêng món nào không?"
                                 )
                             elif is_en_menu and diet_pref == "chay" and not dishes:
                                 final_text = (
@@ -3165,9 +3311,9 @@ class ChatEngine:
                                     "Please contact our hotline at **0979880454** for assistance!"
                                 )
                             elif is_en_menu:
-                                final_text = f"Here are the matching dishes from our menu: {dish_names}." if dish_names else "Here are the dishes from our menu."
+                                final_text = f"You could try {dish_names}. How many people are dining?" if dish_names else "Sorry, I could not find a matching dish. Please contact our hotline at **0979880454** for help!"
                             else:
-                                final_text = f"Quán gửi bạn danh sách món ăn tham khảo: {dish_names} ạ!" if dish_names else "Quán gửi bạn danh sách món ăn tham khảo ạ!"
+                                final_text = f"Bạn thử {dish_names} nhé. Bạn đi mấy người để mình gợi ý sát hơn?" if dish_names else "Dạ mình chưa tìm thấy món phù hợp trong thực đơn ạ. Bạn liên hệ hotline **0979880454** để nhân viên tư vấn thêm nhé!"
                         is_spicy_query = any(kw in msg_l for kw in ["có cay không", "co cay khong", "cay không", "cay khong", "độ cay", "do cay"])
                         if is_spicy_query:
                             has_spicy_info = any(
@@ -3176,6 +3322,42 @@ class ChatEngine:
                             )
                             if not has_spicy_info and "chưa có thông tin" not in final_text.lower() and "chưa có dữ liệu" not in final_text.lower():
                                 final_text += "\n\nVề độ cay: Hiện tại hệ thống **chưa có thông tin về độ cay** của món này ạ. Bạn vui lòng hỏi nhân viên khi đến quán để điều chỉnh vị cay phù hợp nhé!"
+                        is_en_final = self._is_english_message(msg_l)
+                        dish_names_final = [str(d.get("name")) for d in dishes if d.get("name")]
+                        if dishes and dish_names_final and not any(n.lower() in final_text.lower() for n in dish_names_final):
+                            if is_en_final:
+                                final_text = f"You could try {', '.join(dish_names_final)}. How many people are dining?"
+                            else:
+                                final_text = f"Bạn thử {', '.join(dish_names_final)} nhé. Bạn đi mấy người để mình gợi ý sát hơn?"
+                        if declared_allergen and dishes:
+                            lead = allergy_safe_lead(declared_allergen, is_en_final)
+                            if lead.lower() not in final_text.lower() and "đã loại" not in final_text.lower() and "excluded" not in final_text.lower():
+                                final_text = lead + " " + final_text
+                        if any(kw in msg_l for kw in ["rượu vang", "ruou vang", "wine"]):
+                            alcohol_names = [n for n in dish_names_final if "rượu" in n.lower()]
+                            has_wine = any("vang" in (d.get("name", "") + " " + (d.get("description") or "")).lower() for d in dishes)
+                            if not has_wine:
+                                if is_en_final:
+                                    final_text = (
+                                        "Our menu does not list wine at the moment. "
+                                        + (f"We do serve {', '.join(alcohol_names)}, for guests aged 18 and over." if alcohol_names else f"Please call our hotline {HOTLINE_NUMBER} for drink options.")
+                                    )
+                                else:
+                                    final_text = (
+                                        "Dạ thực đơn hiện chưa có rượu vang ạ. "
+                                        + (f"Quán có {', '.join(alcohol_names)}, chỉ phục vụ khách từ 18 tuổi trở lên ạ." if alcohol_names else f"Bạn liên hệ hotline {HOTLINE_NUMBER} để nhân viên tư vấn đồ uống nhé.")
+                                    )
+                        elif any(kw in msg_l for kw in ["rượu", "ruou"]) and dishes:
+                            age_note = "Alcohol is served to guests aged 18 and over." if is_en_final else "Rượu chỉ phục vụ khách từ 18 tuổi trở lên ạ."
+                            if "18" not in final_text:
+                                final_text += " " + age_note
+                        if dishes and any(kw in msg_l for kw in ["còn không", "con khong", "hết chưa", "het chua", "còn món", "con mon"]):
+                            avail_lead = (
+                                f"{dish_names_final[0]} is currently available."
+                                if is_en_final else f"Dạ món {dish_names_final[0]} hiện còn phục vụ ạ."
+                            )
+                            if avail_lead.lower() not in final_text.lower():
+                                final_text = avail_lead + " " + final_text
                         if tool_call.get("voucher_hidden_notice") and not VOUCHER_ENABLED:
                             final_text += "\n\n" + (
                                 VOUCHER_HIDDEN_REPLY_EN if self._is_english_message(msg_l) else VOUCHER_HIDDEN_REPLY_VI
@@ -3323,6 +3505,12 @@ class ChatEngine:
                             f"Dạ bạn muốn đặt bàn vào lúc **{opt1}** hay **{opt2}** ạ? "
                             "Bạn vui lòng chọn một khung giờ cụ thể để mình kiểm tra bàn trống giúp bạn ngay nhé?"
                         )
+                    elif session_slots.pop("missing_name_for_booking", False):
+                        chosen_name = session_slots.get("selected_table_name") or "bàn bạn chọn"
+                        final_text = (
+                            f"Dạ mình ghi nhận bạn chọn **{chosen_name}** ạ. "
+                            "Bạn vui lòng cho mình xin **họ và tên** để mình giữ bàn nhé?"
+                        )
                     elif session_slots.pop("missing_phone_for_booking", False):
                         b_name = session_slots.get("name") or "bạn"
                         b_date = str(session_slots.get("date") or "")
@@ -3469,7 +3657,7 @@ class ChatEngine:
                         final_text = (
                             f"Dạ mình đã chọn giúp bạn **{selected_name}** cho **{b_party} người** "
                             f"vào lúc **{b_time}** ngày **{b_date}** ạ. "
-                            f"Để hoàn tất đặt bàn, bạn vui lòng cho mình xin **họ và tên** cùng **số điện thoại** liên hệ nhé?"
+                            f"Để hoàn tất đặt bàn, bạn vui lòng cho mình xin **họ và tên** nhé?"
                         )
                     elif has_booking_kw and ("cuối tuần" in msg_lower or "cuoi tuan" in msg_lower) and not session_slots.get("date"):
                         today_d = _today_vn()
@@ -3733,6 +3921,10 @@ class ChatEngine:
                                     )
                                 else:
                                     final_text = "Chào bạn, mình là trợ lý AI Phố Cổ. Mình có thể hỗ trợ bạn xem thực đơn, kiểm tra bàn trống, đặt bàn và lấy voucher ạ!"
+                    if any(kw in msg_lower for kw in ["chỗ để xe", "cho de xe", "gửi xe", "gui xe", "đỗ xe", "do xe", "parking"]) and "xe máy" not in final_text.lower() and "50m" not in final_text.lower().replace(" ", ""):
+                        final_text = re.sub(r"[^.]*chưa có thông tin về chỗ để xe[^.]*\.", "", final_text).strip()
+                        final_text += "\n\nVề chỗ để xe: Xe máy miễn phí ngay trước cửa có bảo vệ; bãi đỗ ô tô cách nhà hàng 50m có bảo vệ trông giữ."
+                    final_text = apply_final_text_guards(msg_lower, final_text)
                     yield {"event": "text", "data": final_text}
                     break
 

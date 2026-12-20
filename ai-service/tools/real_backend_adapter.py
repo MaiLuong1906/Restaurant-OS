@@ -74,14 +74,14 @@ class RealBackendAdapter:
                     continue
 
                 # Kiểm tra match
-                match = (q in name) or (q in desc) or (q in category)
-                if diet_preference and diet_preference.lower() in (name + " " + desc):
+                match = (q in name) or (name and name in q) or (q in desc) or (q in category)
+                if diet_preference and diet_preference.lower() == "chay" and "chay" in (name + " " + desc):
                     match = True
                 if "chay" in q and ("chay" in name or "chay" in desc):
                     match = True
                 
                 # Tìm kiếm từng từ khóa món ăn phổ biến
-                for kw in ["phở", "bún", "nem", "lẩu", "cà phê", "trà"]:
+                for kw in ["phở", "bún", "nem", "lẩu", "cà phê", "trà", "rượu"]:
                     if kw in q and kw in name:
                         match = True
 
@@ -96,11 +96,12 @@ class RealBackendAdapter:
                         "available": True,
                     })
 
-            # Nếu không tìm thấy kết quả khớp chính xác: trả đủ danh sách nếu khách xem thực đơn hoặc số món ít, ngược lại top 3
+            # Câu hỏi mơ hồ về thực đơn: chỉ gợi ý tối đa 3 món đại diện.
+            # Hỏi món cụ thể mà không khớp: trả rỗng để trợ lý nói thật, không trả món đầu danh sách.
             if not results and available_dishes:
-                fallback = [d for d in available_dishes if not budget_max or int(d.get("price", 0)) <= budget_max]
-                is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon"])
-                selected = fallback if (is_browse_all or len(fallback) <= 10) else fallback[:3]
+                fallback = [d for d in available_dishes if (not budget_max or int(d.get("price", 0)) <= budget_max) and not (diet_preference and diet_preference.lower() != "chay" and diet_preference.lower() in ((d.get("name") or "") + " " + (d.get("description") or "")).lower())]
+                is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon", "món ngon", "mon ngon", "món gì", "mon gi", "gì ngon", "gi ngon", "có món gì", "co mon gi", "món gì ngon", "mon gi ngon", "ngon không", "ngon khong", "gợi ý", "goi y", "ăn gì", "an gi", "tương tự", "tuong tu", "món nào", "mon nao", "recommend", "recommendation", "suggest", "what dishes", "popular dishes", "signature dish", "what should i eat", "what should i order", "best dishes"])
+                selected = fallback[:3] if (is_browse_all or (diet_preference and diet_preference.lower() != "chay")) else []
                 for d in selected:
                     results.append({
                         "dish_id": str(d.get("id")),
@@ -112,7 +113,7 @@ class RealBackendAdapter:
                         "available": True,
                     })
 
-            return {"is_mock": False, "status": "success", "dishes": results}
+            return {"is_mock": False, "status": "success", "dishes": results[:3]}
         except Exception as e:
             logger.error(f"Error calling search_menu on BE: {e}")
             return {"is_mock": False, "status": "failed", "dishes": []}

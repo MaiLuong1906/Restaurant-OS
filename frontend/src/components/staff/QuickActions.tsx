@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   Calendar,
-  FileText,
   DollarSign,
   UserCheck,
   GitMerge,
@@ -35,11 +34,6 @@ export const CHEF_QUICK_ACTIONS: QuickActionItem[] = [
     icon: Calendar,
     label: 'Lịch ca',
     href: '/staff/schedule',
-  },
-  {
-    icon: FileText,
-    label: 'Xin nghỉ',
-    href: '/staff/leave',
   },
   {
     icon: DollarSign,

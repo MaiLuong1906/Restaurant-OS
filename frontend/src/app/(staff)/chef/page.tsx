@@ -12,7 +12,6 @@ import { Shift, Payslip, TipRecord, LeaveBalance, Ticket } from '@/types';
 import {
   Calendar,
   DollarSign,
-  FileText,
   RefreshCw,
   Package,
 } from 'lucide-react';
@@ -199,11 +198,6 @@ export default function ChefHomePage() {
               icon: Calendar,
               label: 'Lịch ca',
               href: '/staff/schedule',
-            },
-            {
-              icon: FileText,
-              label: 'Xin nghỉ',
-              href: '/staff/leave',
             },
             {
               icon: DollarSign,

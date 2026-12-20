@@ -3,7 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Calendar, DollarSign, FileText, RefreshCw, User } from 'lucide-react';
+import { Calendar, DollarSign, RefreshCw, User } from 'lucide-react';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { homeHrefForRole } from '@/app/login/login-helpers';
 import { staffScheduleService } from '@/services/staffScheduleService';
@@ -30,12 +30,6 @@ const STAFF_QUICK_ACTIONS: QuickActionItem[] = [
     label: 'Lịch ca & Đăng ký',
     sub: 'Xem ca tuần này & nhận ca trống',
     href: '/staff/schedule',
-  },
-  {
-    icon: FileText,
-    label: 'Xin nghỉ phép',
-    sub: 'Gửi đơn nghỉ & theo dõi duyệt',
-    href: '/staff/leave',
   },
   {
     icon: DollarSign,

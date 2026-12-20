@@ -144,15 +144,15 @@ class MockBackendAdapter:
         q = query.lower()
         results = []
         for d in dishes:
-            match = (q in d["name"].lower()) or (diet_preference and diet_preference.lower() in d["name"].lower())
+            match = (q in d["name"].lower()) or (d["name"].lower() in q) or (diet_preference and diet_preference.lower() in d["name"].lower())
             if "chay" in q and "chay" in d["name"].lower():
                 match = True
             if match:
                 results.append(d)
         if not results:
-            is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon"])
-            results = dishes if (is_browse_all or len(dishes) <= 10) else dishes[:3]
-        return {"is_mock": False, "status": "success", "dishes": results}
+            is_browse_all = any(kw in q for kw in ["thực đơn", "thuc don", "menu", "tất cả món", "tat ca mon", "các món", "cac mon", "món ngon", "mon ngon", "món gì", "mon gi", "gì ngon", "gi ngon", "có món gì", "co mon gi", "món gì ngon", "mon gi ngon", "ngon không", "ngon khong", "gợi ý", "goi y", "ăn gì", "an gi", "tương tự", "tuong tu", "món nào", "mon nao", "recommend", "recommendation", "suggest", "what dishes", "popular dishes", "signature dish", "what should i eat", "what should i order", "best dishes"])
+            results = dishes[:3] if is_browse_all else []
+        return {"is_mock": False, "status": "success", "dishes": results[:3]}
 
     def get_dish_availability(self, dish_name: Optional[str] = None, dish_id: Optional[str] = None) -> Dict[str, Any]:
         dishes = self._get_dishes_data()
