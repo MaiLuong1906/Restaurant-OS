@@ -221,7 +221,7 @@ class RealBackendAdapter:
             logger.error(f"Error checking table availability on BE: {e}")
             return {"is_mock": False, "status": "failed", "available_tables": []}
 
-    def create_booking(self, name: str, phone: str, date: str, time: str, party_size: int, table_id: str, note: Optional[str] = None, idempotency_key: Optional[str] = None) -> Dict[str, Any]:
+    def create_booking(self, name: str, phone: str, date: str, time: str, party_size: int, table_id: str, note: Optional[str] = None, email: Optional[str] = None, idempotency_key: Optional[str] = None) -> Dict[str, Any]:
         # Nếu chưa có table_id hợp lệ, tra bàn trống và trả danh sách để khách chọn (không tự chọn bàn đầu tiên)
         if not table_id or table_id.startswith("TB-"):
             avail = self.check_table_availability(date, time, party_size)
@@ -252,6 +252,8 @@ class RealBackendAdapter:
             "notes": note or "",
             "source": "AI_CHAT",
         }
+        if email:
+            payload["customerEmail"] = email
         headers = {
             "Content-Type": "application/json",
             "X-Idempotency-Key": idemp,
@@ -298,6 +300,8 @@ class RealBackendAdapter:
 
             booking_info = {
                 "booking_code": res_id, # Quyết định §0: mã đặt bàn = UUID thật, không sinh mã PC-
+                "short_code": res_data.get("shortCode"),
+                "email": res_data.get("customerEmail") or email,
                 "name": name,
                 "phone_masked": f"{phone[:3]}****{phone[-3:]}" if len(phone) >= 7 else phone,
                 "date": date,

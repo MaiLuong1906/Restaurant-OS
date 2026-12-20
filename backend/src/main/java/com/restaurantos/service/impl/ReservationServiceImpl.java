@@ -61,6 +61,11 @@ import java.util.UUID;
 public class ReservationServiceImpl implements ReservationService {
 
     public static final Duration CONFLICT_WINDOW = Duration.ofHours(2);
+    /**
+     * "Đặt ngay" chỉ tính trong 30 phút tới: bàn đang SERVING/RESERVED vẫn đặt
+     * trước được cho khung tương lai xa hơn nếu không trùng lịch đặt khác.
+     */
+    public static final Duration IMMEDIATE_WINDOW = Duration.ofMinutes(30);
     public static final String POS_TABLES_TOPIC = "/topic/pos/tables";
     private static final ZoneId RESTAURANT_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final Set<ReservationStatus> ACTIVE_STATUSES =
@@ -102,7 +107,7 @@ public class ReservationServiceImpl implements ReservationService {
         Set<UUID> conflictingTableIds =
                 reservationRepository.findConflictingTableIds(windowStart, windowEnd, ACTIVE_STATUSES);
 
-        boolean isImmediateWindow = reservationTime.isBefore(Instant.now().plus(CONFLICT_WINDOW));
+        boolean isImmediateWindow = reservationTime.isBefore(Instant.now().plus(IMMEDIATE_WINDOW));
 
         return eligibleTables.stream()
                 .filter(table -> !conflictingTableIds.contains(table.getId()))
@@ -653,13 +658,14 @@ public class ReservationServiceImpl implements ReservationService {
         }
 
         Instant now = Instant.now();
-        boolean isImmediateWindow = reservationTime.isBefore(now.plus(CONFLICT_WINDOW));
+        boolean isImmediateWindow = reservationTime.isBefore(now.plus(IMMEDIATE_WINDOW));
         boolean allowExistingReserved = excludeReservationId != null && table.getStatus() == TableStatus.RESERVED;
 
         if (isImmediateWindow && table.getStatus() != TableStatus.VACANT && !allowExistingReserved) {
             throw BusinessException.conflict(
                     "TABLE_NOT_VACANT",
-                    "Bàn " + table.getTableNumber() + " hiện đang ở trạng thái " + table.getStatus() + ", không thể đặt ngay lúc này"
+                    "Bàn " + table.getTableNumber() + " hiện đang ở trạng thái " + table.getStatus()
+                            + ", không thể đặt ngay trong vòng 30 phút tới"
             );
         }
 

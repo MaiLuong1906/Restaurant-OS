@@ -27,7 +27,7 @@ BROWSE_ALL_KEYWORDS = [
 class BackendPort(Protocol):
     def check_table_availability(self, date: str, time: str, party_size: int, area_preference: Optional[str] = None) -> Dict[str, Any]:
         ...
-    def create_booking(self, name: str, phone: str, date: str, time: str, party_size: int, table_id: str, note: Optional[str] = None, idempotency_key: Optional[str] = None) -> Dict[str, Any]:
+    def create_booking(self, name: str, phone: str, date: str, time: str, party_size: int, table_id: str, note: Optional[str] = None, email: Optional[str] = None, idempotency_key: Optional[str] = None) -> Dict[str, Any]:
         ...
     def get_voucher(self, phone: Optional[str] = None, booking_code: Optional[str] = None) -> Dict[str, Any]:
         ...
@@ -74,7 +74,7 @@ class MockBackendAdapter:
             "query": {"date": date, "time": time, "party_size": party_size, "area_preference": area}
         }
 
-    def create_booking(self, name: str, phone: str, date: str, time: str, party_size: int, table_id: str, note: Optional[str] = None, idempotency_key: Optional[str] = None) -> Dict[str, Any]:
+    def create_booking(self, name: str, phone: str, date: str, time: str, party_size: int, table_id: str, note: Optional[str] = None, email: Optional[str] = None, idempotency_key: Optional[str] = None) -> Dict[str, Any]:
         if not table_id:
             avail = self.check_table_availability(date, time, party_size)
             tables = avail.get("available_tables", [])
@@ -104,6 +104,8 @@ class MockBackendAdapter:
         booking_code = f"PC-{uuid.uuid4().hex[:6].upper()}"
         booking_data = {
             "booking_code": booking_code,
+            "short_code": booking_code,
+            "email": email,
             "name": name,
             "phone": phone,
             "phone_masked": f"{phone[:3]}****{phone[-3:]}" if len(phone) >= 7 else phone,

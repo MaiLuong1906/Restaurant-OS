@@ -30,7 +30,8 @@ TOOLS_DEFINITIONS = [
                     "time": {"type": "string", "description": "Giờ đặt bàn (HH:MM)"},
                     "party_size": {"type": "integer", "description": "Số lượng khách"},
                     "table_id": {"type": "string", "description": "Mã bàn chọn từ check_table_availability"},
-                    "note": {"type": "string", "description": "Ghi chú thêm của khách"}
+                    "note": {"type": "string", "description": "Ghi chú thêm của khách"},
+                    "email": {"type": "string", "description": "Email tùy chọn của khách để nhận thư xác nhận đặt bàn"}
                 },
                 "required": ["name", "phone", "date", "time", "party_size", "table_id"]
             }

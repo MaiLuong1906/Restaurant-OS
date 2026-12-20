@@ -244,3 +244,164 @@ def test_final_guard_keeps_guest_provided_booking_code_in_lookup_reply():
         f"Dạ đơn đặt bàn mã {FAKE_UUID} của bạn trạng thái CONFIRMED ạ.",
     )
     assert FAKE_UUID in reply
+
+
+# --- Email xác nhận đặt bàn + UUID không phải ID bàn + chọn bàn theo tên ---
+
+import datetime as _dt
+from types import SimpleNamespace as _NS
+
+
+class _FakeBookingAdapter:
+    """Adapter giả: danh sách bàn trống cố định, không trùng SĐT phiên khác."""
+
+    def __init__(self, tables):
+        self.tables = tables
+
+    def check_table_availability(self, date, time, party_size, area_preference=None):
+        return {"status": "available", "available_tables": list(self.tables)}
+
+    def find_active_booking_by_phone_and_slot(self, phone, date, time):
+        return None
+
+
+_TABLES_01_02 = [
+    {"table_id": "id-ban-01", "name": "Bàn 01 (Tầng 1)", "capacity": 4},
+    {"table_id": "id-ban-02", "name": "Bàn 02 (Tầng 1)", "capacity": 4},
+]
+
+
+def _booking_engine(tables=None):
+    engine = object.__new__(ChatEngine)
+    engine._session_slots = {}
+    engine.chat_logger = _NS(get_session_history=lambda session_id, limit=12: [])
+    engine.tool_executor = _NS(adapter=_FakeBookingAdapter(tables or _TABLES_01_02))
+    return engine
+
+
+def _preset_booking_session(engine, session_id="s1", **extra):
+    future = (_dt.date.today() + _dt.timedelta(days=7)).strftime("%Y-%m-%d")
+    slots = {
+        "date": future,
+        "time": "19:00",
+        "party_size": 4,
+        "table_id": "id-ban-01",
+        "selected_table_name": "Bàn 01 (Tầng 1)",
+        "last_available_tables": list(_TABLES_01_02),
+    }
+    slots.update(extra)
+    engine._session_slots[session_id] = slots
+    return slots
+
+
+def test_extract_email_and_uuid_is_not_table_id():
+    engine = _booking_engine()
+    slots = engine._extract_slots_from_message(
+        f"Đặt bàn giúp tôi, email an.nguyen@example.com, mã cũ {FAKE_UUID}"
+    )
+    assert slots["email"] == "an.nguyen@example.com"
+    assert "table_id" not in slots
+    # Mã TB-xx khách gõ vẫn là ID bàn
+    assert engine._extract_slots_from_message("chọn TB-02")["table_id"] == "TB-02"
+
+
+def test_asks_email_after_name_phone_table_then_uses_email():
+    engine = _booking_engine()
+    _preset_booking_session(engine)
+    # Họ tên trước, chưa có SĐT -> hỏi SĐT, chưa hỏi email/tạo đơn
+    assert engine._simulate_tool_decision("Tên tôi là Nguyễn Văn An", session_id="s1") is None
+    # Đủ họ tên + SĐT + bàn -> hỏi email tùy chọn một lần, chưa tạo đơn
+    assert engine._simulate_tool_decision("Số điện thoại 0901234567", session_id="s1") is None
+    assert engine._session_slots["s1"].get("ask_email_for_booking") is True
+    # Khách để lại email -> tạo đơn kèm email
+    decision = engine._simulate_tool_decision(
+        "Email của tôi là an.nguyen@example.com", session_id="s1"
+    )
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["email"] == "an.nguyen@example.com"
+    assert decision["arguments"]["table_id"] == "id-ban-01"
+
+
+def test_skip_email_still_creates_booking():
+    engine = _booking_engine()
+    _preset_booking_session(engine, name="Nguyễn Văn An", phone="0901234567")
+    assert engine._simulate_tool_decision("chọn Bàn 01", session_id="s1") is None
+    assert engine._session_slots["s1"].get("ask_email_for_booking") is True
+    decision = engine._simulate_tool_decision("bỏ qua", session_id="s1")
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["email"] is None
+    assert decision["arguments"]["table_id"] == "id-ban-01"
+
+
+def test_choosing_table_02_by_name_overrides_table_01():
+    engine = _booking_engine()
+    _preset_booking_session(
+        engine, name="Nguyễn Văn An", phone="0901234567", email="an.nguyen@example.com"
+    )
+    decision = engine._simulate_tool_decision("chọn Bàn 02", session_id="s1")
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["table_id"] == "id-ban-02"
+    assert decision["arguments"]["email"] == "an.nguyen@example.com"
+
+
+def test_named_table_unavailable_returns_available_list_not_old_table():
+    fresh_tables = [
+        {"table_id": "id-ban-01", "name": "Bàn 01 (Tầng 1)", "capacity": 4},
+        {"table_id": "id-ban-03", "name": "Bàn 03 (Tầng 1)", "capacity": 4},
+    ]
+    engine = _booking_engine(tables=fresh_tables)
+    _preset_booking_session(
+        engine,
+        name="Nguyễn Văn An",
+        phone="0901234567",
+        email="an.nguyen@example.com",
+        last_available_tables=[fresh_tables[0]],
+    )
+    decision = engine._simulate_tool_decision("chọn Bàn 02", session_id="s1")
+    assert decision["name"] == "check_table_availability"
+    assert "table_id" not in engine._session_slots["s1"]
+
+
+def test_mock_adapter_booking_carries_email_and_short_code():
+    future = (_dt.date.today() + _dt.timedelta(days=7)).strftime("%Y-%m-%d")
+    result = MockBackendAdapter().create_booking(
+        name="Nguyễn Văn An", phone="0901234567", date=future, time="19:00",
+        party_size=4, table_id="TB-01", email="an.nguyen@example.com",
+    )
+    booking = result["booking"]
+    assert booking["email"] == "an.nguyen@example.com"
+    assert booking["short_code"] == booking["booking_code"]
+
+
+def test_real_adapter_sends_customer_email_and_reads_short_code():
+    from tools.real_backend_adapter import RealBackendAdapter
+
+    captured = {}
+
+    class _Resp:
+        status_code = 201
+
+        def json(self):
+            return {"data": {
+                "id": FAKE_UUID, "shortCode": "ABC234",
+                "customerEmail": "an.nguyen@example.com",
+                "tableNumber": "Bàn 01", "zoneName": "Tầng 1",
+            }}
+
+    class _Client:
+        def post(self, url, json=None, headers=None):
+            captured["url"] = url
+            captured["payload"] = json
+            return _Resp()
+
+    adapter = object.__new__(RealBackendAdapter)
+    adapter.base_url = "http://backend.test/api"
+    adapter._client = _Client()
+    future = (_dt.date.today() + _dt.timedelta(days=7)).strftime("%Y-%m-%d")
+    result = adapter.create_booking(
+        name="Nguyễn Văn An", phone="0901234567", date=future, time="19:00",
+        party_size=4, table_id="id-ban-01", email="an.nguyen@example.com",
+    )
+    assert captured["payload"]["customerEmail"] == "an.nguyen@example.com"
+    assert result["booking"]["short_code"] == "ABC234"
+    assert result["booking"]["email"] == "an.nguyen@example.com"

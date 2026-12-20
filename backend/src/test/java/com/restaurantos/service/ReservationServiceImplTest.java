@@ -513,4 +513,65 @@ class ReservationServiceImplTest {
         assertEquals(cancelledAt, res.cancelledAt());
         verify(reservationRepository, never()).save(any());
     }
+
+    @Test
+    void getAvailableTables_servingTable_isAvailableForFutureSlotBeyondImmediateWindow() {
+        table03.setStatus(TableStatus.SERVING);
+        Instant futureSlotBeyondImmediate = Instant.now().plus(1, ChronoUnit.HOURS);
+        when(tableRepository.findAllWithMinCapacity(4)).thenReturn(List.of(table03));
+        when(reservationRepository.findConflictingTableIds(any(), any(), anySet())).thenReturn(Set.of());
+
+        List<AvailableTableResponse> available =
+                reservationService.getAvailableTables(futureSlotBeyondImmediate, 4, null);
+
+        assertEquals(1, available.size());
+        assertEquals("Bàn 03", available.get(0).tableNumber());
+    }
+
+    @Test
+    void createReservation_servingTable_futureSlot_succeedsWithoutFlippingTableStatus() {
+        table03.setStatus(TableStatus.SERVING);
+        Instant futureSlotBeyondImmediate = Instant.now().plus(1, ChronoUnit.HOURS);
+        CreateReservationRequest req = new CreateReservationRequest(
+                tableId, "Nguyễn Văn An", "0901234567", 4, futureSlotBeyondImmediate,
+                0L, null, null, "AI_CHAT", null, "an.nguyen@example.com"
+        );
+
+        when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table03));
+        when(reservationRepository.existsConflictForTable(eq(tableId), any(), any(), anySet())).thenReturn(false);
+        when(reservationRepository.save(any(TableReservationEntity.class))).thenAnswer(inv -> {
+            TableReservationEntity saved = inv.getArgument(0);
+            saved.setId(UUID.randomUUID());
+            return saved;
+        });
+
+        ReservationResponse res = reservationService.createReservation(req, null);
+
+        assertEquals(ReservationStatus.CONFIRMED, res.status());
+        assertEquals("an.nguyen@example.com", res.customerEmail());
+        assertNotNull(res.shortCode());
+        // Bàn đang phục vụ khách hiện tại: không lật trạng thái vì đơn đặt trước tương lai
+        assertEquals(TableStatus.SERVING, table03.getStatus());
+        verify(tableRepository, never()).save(table03);
+    }
+
+    @Test
+    void createReservation_servingTable_immediateSlot_blockedNamingChosenTable() {
+        table03.setStatus(TableStatus.SERVING);
+        Instant immediateSlot = Instant.now().plus(10, ChronoUnit.MINUTES);
+        CreateReservationRequest req = new CreateReservationRequest(
+                tableId, "Nguyễn Văn An", "0901234567", 4, immediateSlot,
+                0L, null, null, "AI_CHAT", null
+        );
+
+        when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table03));
+
+        BusinessException ex = assertThrows(
+                BusinessException.class,
+                () -> reservationService.createReservation(req, null)
+        );
+        assertEquals("TABLE_NOT_VACANT", ex.getErrorCode());
+        assertTrue(ex.getMessage().contains("Bàn 03"), ex.getMessage());
+        verify(reservationRepository, never()).save(any());
+    }
 }
