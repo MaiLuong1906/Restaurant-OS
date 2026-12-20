@@ -138,7 +138,8 @@ def apply_final_text_guards(user_message: str, final_text: str) -> str:
     text = re.sub(r"(?m)^\s{0,3}#{1,6}\s+.*(?:\n|$)", "", final_text)
     text = re.sub(r"[^.!?\n]*(?:chưa phải đặt thật|chỉ là mẫu|bản demo)[^.!?\n]*[.!?]?", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    if not any(kw in (user_message or "").lower() for kw in ["mã đặt bàn", "ma dat ban", "booking code"]):
+    _um = (user_message or "").lower()
+    if not _UUID_RE.search(user_message or "") and not any(kw in _um for kw in ["mã đặt bàn", "ma dat ban", "booking code", "kiểm tra bàn", "kiem tra ban"]):
         text = strip_booking_uuid_from_text(text)
     msg = (user_message or "").lower()
     asks_phone = any(
