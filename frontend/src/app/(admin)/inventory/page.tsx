@@ -7,7 +7,9 @@ import {
   Search,
   Plus,
   X,
+  History,
 } from 'lucide-react';
+import Link from 'next/link';
 import { formatVND, generateIdempotencyKey } from '@/lib/utils';
 import { ApiError } from '@/lib/api-client';
 import {
@@ -213,6 +215,13 @@ export default function AdminInventoryPage() {
                 <span>Biên Bản Kiểm Kê (4 Mắt)</span>
               </button>
             )}
+            <Link
+              href="/inventory/audits?tab=countHistory"
+              className="inline-flex items-center gap-2 px-4 py-3 min-h-[48px] bg-white text-ops-brand border-2 border-ops-brand hover:bg-ops-brand hover:text-white rounded-lg shadow-xs text-sm font-bold cursor-pointer transition-colors"
+            >
+              <History className="h-5 w-5" />
+              <span>Lịch sử kiểm đếm</span>
+            </Link>
             <button
               onClick={() => openStockInModal()}
               className="inline-flex items-center gap-2 px-4 py-2.5 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg shadow-xs text-xs font-mono uppercase tracking-wider font-bold cursor-pointer transition-colors"

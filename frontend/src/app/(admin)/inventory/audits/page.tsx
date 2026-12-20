@@ -88,6 +88,13 @@ export default function AdminInventoryAuditsPage() {
     void loadAll();
   }, [loadAll]);
 
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('tab') === 'countHistory') {
+      setTab('countHistory');
+    }
+  }, []);
+
   const selectedAuditItem = React.useMemo(
     () => items.find((i) => i.id === auditItemId) ?? null,
     [items, auditItemId]
