@@ -438,15 +438,18 @@ export default function AdminRosterPage() {
             <ClipboardPenLine className="h-3.5 w-3.5" />
             Ghi Nhận Lỗi / Thưởng
           </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleOpenCreateOpenShiftModal}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-ops-bg text-ops-ink border border-ops-border rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Mở Ca Trống
-          </button>
+          {/* Tạm ẩn nút Mở Ca Trống khi khối Ca Trống đang ẩn */}
+          {false && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleOpenCreateOpenShiftModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-ops-bg text-ops-ink border border-ops-border rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Mở Ca Trống
+            </button>
+          )}
           <button
             type="button"
             disabled={busy}
@@ -622,6 +625,9 @@ export default function AdminRosterPage() {
         </div>
       </div>
 
+      {/* Tạm ẩn toàn bộ khối Ca Trống, Đăng Ký Ca Trống, Nghỉ Phép & Đổi Ca (không xóa code để dễ bật lại) */}
+      {false && (
+        <>
       {/* Open Shifts Currently Published For Registration */}
       <div className="bg-white border border-ops-border rounded-xl p-5 space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -871,6 +877,8 @@ export default function AdminRosterPage() {
           )}
         </div>
       </div>
+        </>
+      )}
 
       {/* Modal Preview Gợi Ý Lịch Tuần trước khi áp dụng */}
       {aiPreview && (
