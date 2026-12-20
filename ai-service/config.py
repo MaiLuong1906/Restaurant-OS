@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     # Production hardening settings (timeouts & per-session rate limit)
     llm_timeout_seconds: float = 30.0
     chat_endpoint_timeout_seconds: float = 90.0
-    rate_limit_max_messages: int = 10
+    rate_limit_max_messages: int = 30
     rate_limit_window_seconds: float = 60.0
 
     # Backend API integration

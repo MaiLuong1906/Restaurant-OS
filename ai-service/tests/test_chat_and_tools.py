@@ -258,7 +258,7 @@ def test_extract_voucher_code_avoids_common_words_and_handles_filler():
     assert engine._extract_voucher_code("Dùng code PHOCO10") == "PHOCO10"
 
 
-def test_chat_endpoint_rate_limit_blocks_11th_message(monkeypatch):
+def test_chat_endpoint_rate_limit_blocks_31st_message(monkeypatch):
     from fastapi.testclient import TestClient
     from sse_starlette.sse import AppStatus
     import main as app_main
@@ -274,13 +274,13 @@ def test_chat_endpoint_rate_limit_blocks_11th_message(monkeypatch):
 
     sid = str(uuid.uuid4())
     with TestClient(app_main.app) as client:
-        for i in range(10):
+        for i in range(30):
             resp = client.post("/api/v1/chat", json={"session_id": sid, "message": f"Tin nhắn {i + 1}"})
             assert resp.status_code == 200
             assert "event: error" not in resp.text
 
-        # 11th message within 1 minute must be blocked with friendly Vietnamese message
-        resp_11 = client.post("/api/v1/chat", json={"session_id": sid, "message": "Tin nhắn 11"})
+        # 31st message within 1 minute must be blocked with friendly Vietnamese message
+        resp_11 = client.post("/api/v1/chat", json={"session_id": sid, "message": "Tin nhắn 31"})
         assert resp_11.status_code == 200
         assert "event: error" in resp_11.text
         assert "Quý khách nhắn hơi nhanh" in resp_11.text
