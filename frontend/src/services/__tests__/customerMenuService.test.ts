@@ -91,6 +91,21 @@ describe('customerMenuService & Mapper Test Suite', () => {
       expect(result.imageUrl).toBe(FALLBACK_DISH_IMAGE);
     });
 
+    it('món tự động hết khẩu phần bị khóa trên thực đơn khách', () => {
+      const result = mapDtoToCustomerDish({
+        id: 'dish-auto-out',
+        name: 'Nhân Trần Đá',
+        description: '',
+        price: 25000,
+        category: 'DRINK',
+        imageUrl: '',
+        isAvailable: true,
+        availablePortions: 0,
+      });
+      expect(result.isAvailable).toBe(false);
+      expect(result.badge).toBe('Tạm hết món');
+    });
+
     it('maps combo dish with comboItems breakdown and special badge', () => {
       const dto: CustomerDishDto = {
         id: 'combo-1',

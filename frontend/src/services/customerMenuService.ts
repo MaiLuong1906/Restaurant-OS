@@ -368,12 +368,14 @@ export function mapDtoToCustomerDish(dto: CustomerDishDto): CustomerDish {
   let badge: string | undefined = undefined;
   let badgeVariant: CustomerDish['badgeVariant'] = undefined;
 
-  if (isCombo) {
-    badge = 'Combo';
-    badgeVariant = 'special';
-  } else if (!dto.isAvailable) {
+  const outOfPortions =
+    typeof dto.availablePortions === 'number' && dto.availablePortions <= 0;
+  if (!dto.isAvailable || outOfPortions) {
     badge = 'Tạm hết món';
     badgeVariant = 'neutral';
+  } else if (isCombo) {
+    badge = 'Combo';
+    badgeVariant = 'special';
   }
 
   return {
@@ -384,7 +386,7 @@ export function mapDtoToCustomerDish(dto: CustomerDishDto): CustomerDish {
     category: subCat === 'SOUP' ? 'MAIN' : subCat,
     subCategory: subCat,
     imageUrl: dto.imageUrl && dto.imageUrl.trim() ? dto.imageUrl : FALLBACK_DISH_IMAGE,
-    isAvailable: dto.isAvailable !== false,
+    isAvailable: dto.isAvailable !== false && !outOfPortions,
     soldOutReason: dto.soldOutReason ?? null,
     availablePortions: typeof dto.availablePortions === 'number' ? dto.availablePortions : null,
     badge,

@@ -261,4 +261,70 @@ describe('StockService live mode (Cases 6, 7, 8)', () => {
       ).rejects.toThrow('Dữ liệu kiểm kho không hợp lệ');
     });
   });
+
+  describe('Báo hết món / mở lại món ở chế độ live', () => {
+    it('markSoldOut gọi PATCH availability với mã món thật rồi tải lại tồn kho', async () => {
+      mockedFetchApi
+        .mockResolvedValueOnce({ id: 'dish-uuid-1', isAvailable: false })
+        .mockResolvedValueOnce({
+          id: 'dish-uuid-1',
+          name: 'Trà Mãng Cầu Đắk Lắk',
+          portions: 9,
+          manualOut: true,
+          autoOut: false,
+          bom: null,
+          status: 'hết',
+        });
+
+      const item = await service.markSoldOut('dish-uuid-1', 'idem-soldout-1');
+
+      const [patchUrl, patchOpts] = mockedFetchApi.mock.calls[0];
+      expect(patchUrl).toBe('/dishes/dish-uuid-1/availability');
+      expect(patchOpts?.method).toBe('PATCH');
+      expect(JSON.parse(patchOpts?.body as string)).toEqual({
+        isAvailable: false,
+        soldOutReason: 'Bếp báo hết món',
+      });
+      expect(mockedFetchApi.mock.calls[1][0]).toBe('/kds/stock/dish-uuid-1');
+      expect(item).toMatchObject({ portions: 9, manualOut: true, status: 'out' });
+    });
+
+    it('reopenDish gọi PATCH availability mở bán lại rồi tải lại tồn kho', async () => {
+      mockedFetchApi
+        .mockResolvedValueOnce({ id: 'dish-uuid-1', isAvailable: true })
+        .mockResolvedValueOnce({
+          id: 'dish-uuid-1',
+          name: 'Trà Mãng Cầu Đắk Lắk',
+          portions: 9,
+          manualOut: false,
+          autoOut: false,
+          bom: null,
+          status: 'sắp hết',
+        });
+
+      const item = await service.reopenDish('dish-uuid-1', 9, 'idem-reopen-1');
+
+      const [patchUrl, patchOpts] = mockedFetchApi.mock.calls[0];
+      expect(patchUrl).toBe('/dishes/dish-uuid-1/availability');
+      expect(JSON.parse(patchOpts?.body as string)).toEqual({
+        isAvailable: true,
+        soldOutReason: null,
+      });
+      expect(item).toMatchObject({ portions: 9, manualOut: false, status: 'low' });
+    });
+
+    it('lỗi báo hết món không lộ mã định danh kỹ thuật', async () => {
+      mockedFetchApi.mockRejectedValueOnce(
+        new ApiError(
+          'NOT_FOUND',
+          'Không tìm thấy StockItem với ID: d7d09eac-2a82-4d5d-b242-b39c309243fb',
+          404
+        )
+      );
+
+      await expect(service.markSoldOut('dish-uuid-1')).rejects.toThrow(
+        'Không báo hết món được. Vui lòng tải lại trang rồi thử lại.'
+      );
+    });
+  });
 });

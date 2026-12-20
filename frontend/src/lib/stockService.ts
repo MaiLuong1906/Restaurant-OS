@@ -114,6 +114,24 @@ export function deriveStockStatus(item: StockItem): StockItemStatus {
   return 'ok';
 }
 
+
+const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+/** Lỗi hiển thị cho bếp: giữ thông điệp nghiệp vụ, bỏ mã định danh kỹ thuật. */
+export function friendlyStockError(err: unknown, fallback: string): Error {
+  const raw = err instanceof Error ? err.message : '';
+  const cleaned = raw
+    .replace(UUID_PATTERN, '')
+    .replace(/StockItem/g, 'món')
+    .replace(/\s*:\s*$/, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (!cleaned || /không tìm thấy món/i.test(cleaned)) {
+    return new Error(fallback);
+  }
+  return new Error(cleaned);
+}
+
 export interface StockServiceOptions {
   live?: boolean;
 }
@@ -298,9 +316,31 @@ export class StockService {
    * Báo hết món thủ công (nối sang kdsService.markSoldOut)
    */
   async markSoldOut(dishId: string, idempotencyKey?: string): Promise<StockItemWithStatus> {
+    if (this.isLiveMode()) {
+      try {
+        await fetchApi(`/dishes/${encodeURIComponent(dishId)}/availability`, {
+          method: 'PATCH',
+          headers: {
+            'X-Idempotency-Key':
+              idempotencyKey || `soldout-from-stock-${dishId}-${Date.now()}`,
+          },
+          body: JSON.stringify({
+            isAvailable: false,
+            soldOutReason: 'Bếp báo hết món',
+          }),
+        });
+        return await this.getStockItemById(dishId);
+      } catch (err) {
+        throw friendlyStockError(
+          err,
+          'Không báo hết món được. Vui lòng tải lại trang rồi thử lại.'
+        );
+      }
+    }
+
     const item = this.items.find((i) => i.id === dishId);
     if (!item) {
-      throw createNotFoundError('StockItem', dishId);
+      throw new Error('Không tìm thấy món trong tồn kho. Vui lòng tải lại trang rồi thử lại.');
     }
 
     item.manualOut = true;
@@ -332,9 +372,31 @@ export class StockService {
       throw createValidationError('Số lượng mở bán lại phải là số nguyên dương lớn hơn 0');
     }
 
+    if (this.isLiveMode()) {
+      try {
+        await fetchApi(`/dishes/${encodeURIComponent(dishId)}/availability`, {
+          method: 'PATCH',
+          headers: {
+            'X-Idempotency-Key':
+              idempotencyKey || `reopen-from-stock-${dishId}-${Date.now()}`,
+          },
+          body: JSON.stringify({
+            isAvailable: true,
+            soldOutReason: null,
+          }),
+        });
+        return await this.getStockItemById(dishId);
+      } catch (err) {
+        throw friendlyStockError(
+          err,
+          'Không mở bán lại món được. Vui lòng tải lại trang rồi thử lại.'
+        );
+      }
+    }
+
     const item = this.items.find((i) => i.id === dishId);
     if (!item) {
-      throw createNotFoundError('StockItem', dishId);
+      throw new Error('Không tìm thấy món trong tồn kho. Vui lòng tải lại trang rồi thử lại.');
     }
 
     if (item.bom) {
