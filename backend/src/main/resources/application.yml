@@ -49,6 +49,9 @@ spring:
       write-dates-as-timestamps: false
 
 management:
+  health:
+    mail:
+      enabled: false
   endpoints:
     web:
       exposure:
