@@ -156,6 +156,7 @@ function mapSharedDtoItemToCartItem(
     addedByDeviceId: dto.addedByDeviceId ?? undefined,
     addedByName: dto.addedByName ?? undefined,
     addedAt: dto.addedAt ?? undefined,
+    addedByTableId: dto.addedByTableId ?? undefined,
   };
 }
 
@@ -713,6 +714,7 @@ export const useCartStore = create<CartState>()(
                 addedByDeviceId: state.deviceId,
                 addedByName: state.actorName,
                 addedAt: nowIso,
+                addedByTableId: state.tableId ?? undefined,
               },
             ],
           };
@@ -734,6 +736,7 @@ export const useCartStore = create<CartState>()(
               addedByDeviceId: prevState.deviceId,
               addedByName: prevState.actorName,
               addedAt: nowIso,
+              addedByTableId: prevState.tableId ?? null,
             },
             deviceId: prevState.deviceId,
             actorName: prevState.actorName,
@@ -1348,6 +1351,7 @@ export const useCartStore = create<CartState>()(
               notes: fullNotes || null,
               allergyNote: state.tableAllergyNote.trim() || null,
               ...(selectedOptionIds.length > 0 ? { selectedOptionIds } : {}),
+              sourceTableId: cartItem.addedByTableId ?? state.tableId ?? null,
             };
           }
         );

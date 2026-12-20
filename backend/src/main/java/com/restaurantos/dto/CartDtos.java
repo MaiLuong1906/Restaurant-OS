@@ -27,8 +27,27 @@ public class CartDtos {
             String modifiers,
             String addedByDeviceId,
             String addedByName,
-            Instant addedAt
-    ) {}
+            Instant addedAt,
+            UUID addedByTableId
+    ) {
+        public CartItemDto(
+                String itemKey,
+                UUID dishId,
+                String dishName,
+                UUID portionId,
+                String portionName,
+                Long unitPrice,
+                int quantity,
+                String notes,
+                String modifiers,
+                String addedByDeviceId,
+                String addedByName,
+                Instant addedAt
+        ) {
+            this(itemKey, dishId, dishName, portionId, portionName, unitPrice, quantity,
+                    notes, modifiers, addedByDeviceId, addedByName, addedAt, null);
+        }
+    }
 
     public record TableCartDto(
             UUID tableId,

@@ -1,16 +1,22 @@
 package com.restaurantos.security;
 
 import com.restaurantos.common.enums.Permission;
+import com.restaurantos.entity.OrderTableEntity;
 import com.restaurantos.entity.TableEntity;
 import com.restaurantos.enums.TableStatus;
+import com.restaurantos.repository.OrderTableRepository;
 import com.restaurantos.repository.TableRepository;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -20,7 +26,6 @@ import java.util.UUID;
  * 2. Khách hàng tại bàn (Customer) mang header X-Table-Token khớp với restaurant_tables.qr_code_token.
  */
 @Service
-@RequiredArgsConstructor
 public class CustomerTableAuthService {
 
     /**
@@ -37,6 +42,19 @@ public class CustomerTableAuthService {
             EnumSet.of(TableStatus.SERVING, TableStatus.BILLING);
 
     private final TableRepository tableRepository;
+    private final ObjectProvider<OrderTableRepository> orderTableRepositoryProvider;
+
+    public CustomerTableAuthService(TableRepository tableRepository) {
+        this(tableRepository, null);
+    }
+
+    @Autowired
+    public CustomerTableAuthService(
+            TableRepository tableRepository,
+            ObjectProvider<OrderTableRepository> orderTableRepositoryProvider) {
+        this.tableRepository = tableRepository;
+        this.orderTableRepositoryProvider = orderTableRepositoryProvider;
+    }
 
     public void verifyCanCreateOrder(String rawTableId, String tableToken, Authentication auth) {
         if (hasAuthority(auth, Permission.ORDER_CREATE_APPEND_EXECUTE.getAuthority())) {
@@ -92,7 +110,51 @@ public class CustomerTableAuthService {
         if (hasAuthority(auth, Permission.ORDER_ACTIVE_VIEW.getAuthority())) {
             return;
         }
-        verifyTableToken(orderTableId, tableToken);
+        if (tableToken == null || tableToken.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Yêu cầu đăng nhập nhân sự hoặc mã QR bàn hợp lệ (X-Table-Token)");
+        }
+        String trimmedToken = tableToken.trim();
+        TableEntity table = tableRepository.findById(orderTableId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Bàn không tồn tại"));
+
+        if (table.getQrCodeToken() != null && table.getQrCodeToken().equals(trimmedToken)) {
+            return;
+        }
+
+        // Nếu bàn nằm trong nhóm bàn gộp active (order_tables), cho phép token của bất kỳ bàn thành viên nào trong nhóm xem đơn chung
+        if (isTokenInSameMergedGroup(orderTableId, trimmedToken)) {
+            return;
+        }
+
+        throw new ResponseStatusException(
+                HttpStatus.FORBIDDEN,
+                "Mã QR bàn (X-Table-Token) không hợp lệ hoặc không khớp với bàn này");
+    }
+
+    private boolean isTokenInSameMergedGroup(UUID orderTableId, String trimmedToken) {
+        if (orderTableRepositoryProvider == null || orderTableId == null) {
+            return false;
+        }
+        OrderTableRepository orderTableRepo = orderTableRepositoryProvider.getIfAvailable();
+        if (orderTableRepo == null) {
+            return false;
+        }
+        Optional<OrderTableEntity> activeLink = orderTableRepo.findByTableIdAndIsActiveTrue(orderTableId);
+        if (activeLink.isEmpty() || activeLink.get().getOrderId() == null) {
+            return false;
+        }
+        List<UUID> groupTableIds = orderTableRepo.findByOrderIdAndIsActiveTrue(activeLink.get().getOrderId())
+                .stream()
+                .map(OrderTableEntity::getTableId)
+                .filter(Objects::nonNull)
+                .toList();
+        if (groupTableIds.size() <= 1) {
+            return false;
+        }
+        return tableRepository.findAllById(groupTableIds).stream()
+                .anyMatch(t -> t.getQrCodeToken() != null && t.getQrCodeToken().equals(trimmedToken));
     }
 
     public boolean isValidTableToken(UUID tableId, String tableToken) {

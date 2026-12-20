@@ -54,6 +54,7 @@ public class OrderService {
     private final ObjectProvider<TableCartService> tableCartServiceProvider;
     private final DishRecipeRepository dishRecipeRepository;
     private final InventoryItemRepository inventoryItemRepository;
+    private final ObjectProvider<OrderTableRepository> orderTableRepositoryProvider;
 
     public OrderService(
             OrderRepository orderRepository,
@@ -75,6 +76,34 @@ public class OrderService {
                 messagingTemplateProvider,
                 tableCartServiceProvider,
                 null,
+                null,
+                null
+        );
+    }
+
+    public OrderService(
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            TableRepository tableRepository,
+            DishRepository dishRepository,
+            DishPortionRepository dishPortionRepository,
+            CustomerTableAuthService customerTableAuthService,
+            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider,
+            ObjectProvider<TableCartService> tableCartServiceProvider,
+            DishRecipeRepository dishRecipeRepository,
+            InventoryItemRepository inventoryItemRepository
+    ) {
+        this(
+                orderRepository,
+                orderItemRepository,
+                tableRepository,
+                dishRepository,
+                dishPortionRepository,
+                customerTableAuthService,
+                messagingTemplateProvider,
+                tableCartServiceProvider,
+                dishRecipeRepository,
+                inventoryItemRepository,
                 null
         );
     }
@@ -90,7 +119,8 @@ public class OrderService {
             ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider,
             ObjectProvider<TableCartService> tableCartServiceProvider,
             DishRecipeRepository dishRecipeRepository,
-            InventoryItemRepository inventoryItemRepository
+            InventoryItemRepository inventoryItemRepository,
+            ObjectProvider<OrderTableRepository> orderTableRepositoryProvider
     ) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
@@ -102,6 +132,7 @@ public class OrderService {
         this.tableCartServiceProvider = tableCartServiceProvider;
         this.dishRecipeRepository = dishRecipeRepository;
         this.inventoryItemRepository = inventoryItemRepository;
+        this.orderTableRepositoryProvider = orderTableRepositoryProvider;
     }
 
     /**
@@ -115,12 +146,18 @@ public class OrderService {
                 ? req.idempotencyKey().trim()
                 : null;
 
-        // 1. Idempotency check sơ bộ (SF-2: đối chiếu tableId để chặn dùng lại key của bàn khác)
+        // 0. Nếu bàn gửi món đang là bàn phụ trong nhóm bàn đã gộp (order_tables), ánh xạ về đơn chính & bàn chính
+        OrderEntity mergedMasterOrder = resolveMergedGroupOrder(tableUuid);
+        UUID effectiveTableUuid = (mergedMasterOrder != null && mergedMasterOrder.getTableId() != null)
+                ? mergedMasterOrder.getTableId()
+                : tableUuid;
+
+        // 1. Idempotency check sơ bộ (SF-2: đối chiếu tableId hoặc effectiveTableUuid để chặn dùng lại key của bàn khác)
         if (normalizedIdempotencyKey != null) {
             var existingOpt = orderRepository.findByIdempotencyKey(normalizedIdempotencyKey);
             if (existingOpt.isPresent()) {
                 OrderEntity existing = existingOpt.get();
-                if (!tableUuid.equals(existing.getTableId())) {
+                if (!tableUuid.equals(existing.getTableId()) && !effectiveTableUuid.equals(existing.getTableId())) {
                     throw BusinessException.conflict(
                             "IDEMPOTENCY_KEY_REUSED",
                             "Idempotency key này đã được sử dụng cho một bàn khác.");
@@ -130,16 +167,50 @@ public class OrderService {
         }
 
         // 2. Validate & khóa dòng bàn để tuần tự hóa các lượt submit đồng thời trên cùng bàn (SF-3)
-        TableEntity table = tableRepository.findByIdForUpdate(tableUuid)
-                .or(() -> tableRepository.findById(tableUuid))
-                .orElseThrow(() -> new IllegalArgumentException("Bàn không tồn tại: " + req.tableId()));
+        // Nếu là bàn phụ trong nhóm gộp, khóa cả bàn phụ lẫn bàn chính theo thứ tự UUID tăng dần để tránh deadlock.
+        TableEntity table;
+        if (!effectiveTableUuid.equals(tableUuid)) {
+            List<UUID> lockOrder = tableUuid.compareTo(effectiveTableUuid) < 0
+                    ? List.of(tableUuid, effectiveTableUuid)
+                    : List.of(effectiveTableUuid, tableUuid);
+            for (UUID lockId : lockOrder) {
+                tableRepository.findByIdForUpdate(lockId);
+            }
+            TableEntity requestedTable = tableRepository.findById(tableUuid)
+                    .orElseThrow(() -> new IllegalArgumentException("Bàn không tồn tại: " + req.tableId()));
+            if ("CLEANING".equalsIgnoreCase(requestedTable.getStatus())) {
+                throw BusinessException.conflict(
+                        "TABLE_LOCKED", "Bàn '" + requestedTable.getTableNumber() + "' đang dọn dẹp, chưa thể tạo đơn mới.");
+            }
+            table = tableRepository.findById(effectiveTableUuid)
+                    .orElse(requestedTable);
+        } else {
+            table = tableRepository.findByIdForUpdate(tableUuid)
+                    .or(() -> tableRepository.findById(tableUuid))
+                    .orElseThrow(() -> new IllegalArgumentException("Bàn không tồn tại: " + req.tableId()));
+        }
+
+        // Re-resolve nhóm gộp sau khi giữ khóa để chống race condition nếu POS vừa gộp hoặc tách bàn ngay lúc khách bấm đặt
+        OrderEntity lockedMergedMasterOrder = resolveMergedGroupOrder(tableUuid);
+        mergedMasterOrder = lockedMergedMasterOrder;
+        if (lockedMergedMasterOrder != null && lockedMergedMasterOrder.getTableId() != null) {
+            effectiveTableUuid = lockedMergedMasterOrder.getTableId();
+            if (!effectiveTableUuid.equals(table.getId())) {
+                table = tableRepository.findById(effectiveTableUuid).orElse(table);
+            }
+        } else {
+            effectiveTableUuid = tableUuid;
+            if (!tableUuid.equals(table.getId())) {
+                table = tableRepository.findById(tableUuid).orElse(table);
+            }
+        }
 
         // Kiểm tra lại idempotency sau khi giữ khóa bàn (nếu máy bạn cùng bàn vừa commit xong trước đó)
         if (normalizedIdempotencyKey != null) {
             var existingAfterLock = orderRepository.findByIdempotencyKey(normalizedIdempotencyKey);
             if (existingAfterLock.isPresent()) {
                 OrderEntity existing = existingAfterLock.get();
-                if (!tableUuid.equals(existing.getTableId())) {
+                if (!tableUuid.equals(existing.getTableId()) && !effectiveTableUuid.equals(existing.getTableId())) {
                     throw BusinessException.conflict(
                             "IDEMPOTENCY_KEY_REUSED",
                             "Idempotency key này đã được sử dụng cho một bàn khác.");
@@ -185,6 +256,7 @@ public class OrderService {
         Map<UUID, DishPortionEntity> portionCache = new HashMap<>();
         Map<UUID, Integer> requestedQtyByPortion = new LinkedHashMap<>();
         Map<UUID, DishEntity> dishByPortionId = new HashMap<>();
+        Set<UUID> allowedSourceTableIds = resolveAllowedSourceTableIds(tableUuid, effectiveTableUuid, mergedMasterOrder);
         Instant now = Instant.now();
 
         for (OrderDtos.OrderItemRequest itemReq : req.items()) {
@@ -273,6 +345,27 @@ public class OrderService {
 
             totalAmount += unitPrice * itemReq.quantity();
 
+            // Xác định bàn gốc của từng món (ưu tiên itemReq.sourceTableId() nếu thuộc cùng nhóm bàn gộp;
+            // nếu không hợp lệ hoặc ngoài nhóm thì fallback về bàn phụ gửi đơn)
+            UUID resolvedItemSourceTableId = null;
+            boolean resolvedFromItem = false;
+            if (itemReq.sourceTableId() != null && !itemReq.sourceTableId().isBlank()) {
+                try {
+                    UUID candidateSourceId = UUID.fromString(itemReq.sourceTableId().trim());
+                    if (allowedSourceTableIds.contains(candidateSourceId)) {
+                        resolvedItemSourceTableId = candidateSourceId.equals(effectiveTableUuid)
+                                ? null
+                                : candidateSourceId;
+                        resolvedFromItem = true;
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    // Bỏ qua sourceTableId không hợp lệ, dùng fallback theo bàn gửi đơn bên dưới
+                }
+            }
+            if (!resolvedFromItem && !tableUuid.equals(effectiveTableUuid)) {
+                resolvedItemSourceTableId = tableUuid;
+            }
+
             itemEntities.add(OrderItemEntity.builder()
                     .id(UUID.randomUUID())
                     .orderId(null) // set sau khi lưu order
@@ -286,6 +379,7 @@ public class OrderService {
                     .portionId(portionId)
                     .dishNameSnapshot(dish.getName())
                     .portionNameSnapshot(portionName)
+                    .sourceTableId(resolvedItemSourceTableId)
                     .slaDeadline(now.plus(Duration.ofMinutes(resolvePrepMinutes(dish))))
                     .isExpedited(false)
                     .nudgeCount(0)
@@ -417,10 +511,12 @@ public class OrderService {
             );
         }
 
-        // 5. Kiểm tra bàn đã có Order đang phục vụ chưa
+        // 5. Kiểm tra bàn đã có Order đang phục vụ chưa (ưu tiên đơn chung của nhóm bàn gộp nếu có)
         // Nếu đã có Order -> Thêm món vào Order cũ (không tạo Order mới để tránh vi phạm uq_active_table_assignment)
-        var activeOrdersForTable = orderRepository.findByTableIdAndStatusIn(
-                tableUuid, List.of("PLACED", "CONFIRMED", "SERVED"));
+        var activeOrdersForTable = mergedMasterOrder != null
+                ? List.of(mergedMasterOrder)
+                : orderRepository.findByTableIdAndStatusIn(
+                        effectiveTableUuid, List.of("PLACED", "CONFIRMED", "SERVED"));
 
         OrderEntity order;
         try {
@@ -454,7 +550,7 @@ public class OrderService {
                 String orderCode = "ORD-" + System.currentTimeMillis();
                 order = OrderEntity.builder()
                         .id(UUID.randomUUID())
-                        .tableId(tableUuid)
+                        .tableId(effectiveTableUuid)
                         .status("PLACED")
                         .totalAmount(totalAmount)
                         .idempotencyKey(normalizedIdempotencyKey)
@@ -468,14 +564,14 @@ public class OrderService {
                 orderRepository.flush();
             }
         } catch (DataIntegrityViolationException ex) {
-            log.warn("Xung đột ràng buộc duy nhất khi lưu đơn cho bàn {} (idempotencyKey={}): {}",
-                    tableUuid, normalizedIdempotencyKey, ex.getMessage());
+            log.warn("Xung đột ràng buộc duy nhất khi lưu đơn cho bàn {} (effectiveTable={}, idempotencyKey={}): {}",
+                    tableUuid, effectiveTableUuid, normalizedIdempotencyKey, ex.getMessage());
             throw BusinessException.conflict(
                     "ORDER_IDEMPOTENCY_CONFLICT",
                     "Đơn hàng đang được xử lý hoặc idempotencyKey đã được sử dụng. Vui lòng tải lại đơn của bàn.");
         }
 
-        // 6. Lưu Order Items (gắn orderId)
+        // 6. Lưu Order Items (gắn orderId; sourceTableId từng món đã được xác định theo bàn thực tế thêm món ở bước 4)
         final UUID orderId = order.getId();
         for (OrderItemEntity item : itemEntities) {
             item.setOrderId(orderId);
@@ -517,14 +613,15 @@ public class OrderService {
 
         // 7. SF-5: Chỉ xóa giỏ hàng nhóm & broadcast ORDER_SUBMITTED khi đơn được gửi từ giỏ nhóm của khách (fromSharedCart = true),
         // tránh việc nhân viên/POS tạo đơn làm xóa mất giỏ hàng khách đang chọn trên điện thoại.
+        final UUID cartClearTableId = effectiveTableUuid;
         if (Boolean.TRUE.equals(req.fromSharedCart()) && tableCartServiceProvider != null) {
             TableCartService cartService = tableCartServiceProvider.getIfAvailable();
             if (cartService != null) {
                 Runnable clearAction = () -> {
                     try {
-                        cartService.clearCartOnOrderPlaced(tableUuid, orderId);
+                        cartService.clearCartOnOrderPlaced(cartClearTableId, orderId);
                     } catch (Exception ex) {
-                        log.warn("Không thể xóa giỏ hàng nhóm cho bàn {}: {}", tableUuid, ex.getMessage());
+                        log.warn("Không thể xóa giỏ hàng nhóm cho bàn {}: {}", cartClearTableId, ex.getMessage());
                     }
                 };
                 if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -541,6 +638,57 @@ public class OrderService {
         }
 
         return toOrderResponse(order, allItems);
+    }
+
+    private Set<UUID> resolveAllowedSourceTableIds(
+            UUID requestTableId,
+            UUID effectiveTableId,
+            OrderEntity mergedMasterOrder
+    ) {
+        Set<UUID> allowed = new java.util.HashSet<>();
+        if (requestTableId != null) {
+            allowed.add(requestTableId);
+        }
+        if (effectiveTableId != null) {
+            allowed.add(effectiveTableId);
+        }
+        if (mergedMasterOrder != null && mergedMasterOrder.getId() != null && orderTableRepositoryProvider != null) {
+            OrderTableRepository orderTableRepo = orderTableRepositoryProvider.getIfAvailable();
+            if (orderTableRepo != null) {
+                for (OrderTableEntity ot : orderTableRepo.findByOrderIdAndIsActiveTrue(mergedMasterOrder.getId())) {
+                    if (ot.getTableId() != null) {
+                        allowed.add(ot.getTableId());
+                    }
+                }
+            }
+        }
+        return allowed;
+    }
+
+    /**
+     * Nếu bàn đang nằm trong một nhóm bàn gộp active (order_tables), trả về đơn chung đang phục vụ của nhóm đó.
+     */
+    private OrderEntity resolveMergedGroupOrder(UUID tableUuid) {
+        if (orderTableRepositoryProvider == null || tableUuid == null) {
+            return null;
+        }
+        OrderTableRepository orderTableRepo = orderTableRepositoryProvider.getIfAvailable();
+        if (orderTableRepo == null) {
+            return null;
+        }
+        Optional<OrderTableEntity> activeLink = orderTableRepo.findByTableIdAndIsActiveTrue(tableUuid);
+        if (activeLink.isEmpty() || activeLink.get().getOrderId() == null) {
+            return null;
+        }
+        OrderEntity linkedOrder = orderRepository.findById(activeLink.get().getOrderId()).orElse(null);
+        if (linkedOrder == null || linkedOrder.getStatus() == null) {
+            return null;
+        }
+        String status = linkedOrder.getStatus().trim().toUpperCase(Locale.ROOT);
+        if ("PLACED".equals(status) || "CONFIRMED".equals(status) || "SERVED".equals(status)) {
+            return linkedOrder;
+        }
+        return null;
     }
 
     /**
