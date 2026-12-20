@@ -224,33 +224,59 @@ export default function CustomerCheckoutPage() {
     tableId,
   ]);
 
-  // Fallback kiểm tra định kỳ khi đang ở màn hình chờ thanh toán (tránh treo nếu STOMP mất frame)
+  // Giữ tham chiếu mới nhất để STOMP useEffect không bị ngắt/kết nối lại khi paymentInfo hoặc paymentMethod thay đổi
+  const latestCheckoutRef = useRef({
+    activeOrderId,
+    activeOrderCode,
+    finalPayable,
+    paymentMethod,
+    reconcileOrderStatus,
+    handleOrderSettledRedirect,
+  });
+  useEffect(() => {
+    latestCheckoutRef.current = {
+      activeOrderId,
+      activeOrderCode,
+      finalPayable,
+      paymentMethod,
+      reconcileOrderStatus,
+      handleOrderSettledRedirect,
+    };
+  }, [
+    activeOrderId,
+    activeOrderCode,
+    finalPayable,
+    paymentMethod,
+    reconcileOrderStatus,
+    handleOrderSettledRedirect,
+  ]);
+
+  // Fallback kiểm tra định kỳ 4s khi đang ở màn hình chờ thanh toán (tránh treo nếu STOMP mất frame)
   useEffect(() => {
     if (!isClientMounted || !tableId || (!paymentInfo && !activeOrderId)) return;
     const pollId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        reconcileOrderStatus();
+        latestCheckoutRef.current.reconcileOrderStatus();
       }
     }, 4000);
     return () => window.clearInterval(pollId);
-  }, [isClientMounted, tableId, paymentInfo, activeOrderId, reconcileOrderStatus]);
+  }, [isClientMounted, tableId, paymentInfo, activeOrderId]);
 
   // Lắng nghe STOMP /topic/table/{tableId}/orders để nhận ORDER_PAID (<50ms) + Reconnect REST Sync
   useEffect(() => {
-    if (!isClientMounted || !tableId || !tableToken || !activeOrderId) return;
+    if (!isClientMounted || !tableId || !tableToken) return;
 
     let isSubscribed = true;
     let orderSub: { unsubscribe: () => void } | null = null;
     const client = createTableStompClient(tableToken);
 
-    client.onConnect = async () => {
+    client.onConnect = () => {
       if (!isSubscribed) {
         client.deactivate();
         return;
       }
-      await reconcileOrderStatus();
-      if (!isSubscribed) return;
 
+      // Subscribe NGAY LẬP TỨC trước khi gọi REST sync để không tạo khoảng mù lỡ frame ORDER_PAID
       orderSub?.unsubscribe();
       orderSub = client.subscribe(
         `/topic/table/${tableId}/orders`,
@@ -258,20 +284,24 @@ export default function CustomerCheckoutPage() {
           if (!isSubscribed) return;
           try {
             const payload = JSON.parse(message.body) as TableOrderRealtimeEvent;
+            const latest = latestCheckoutRef.current;
             if (
               payload?.type === 'ORDER_PAID' &&
-              (!payload.orderId || payload.orderId === activeOrderId)
+              (!payload.orderId ||
+                !latest.activeOrderId ||
+                payload.orderId === latest.activeOrderId)
             ) {
-              handleOrderSettledRedirect({
-                orderId: payload.orderId || activeOrderId,
-                orderCode: payload.orderCode || activeOrderCode,
+              latest.handleOrderSettledRedirect({
+                orderId: payload.orderId || latest.activeOrderId || 'paid',
+                orderCode: payload.orderCode || latest.activeOrderCode,
                 billCode: payload.billCode ?? null,
                 finalAmount:
                   typeof payload.finalAmount === 'number'
                     ? payload.finalAmount
-                    : finalPayable,
+                    : latest.finalPayable,
                 paymentMethod:
-                  payload.paymentMethod || toBackendPaymentMethod(paymentMethod),
+                  payload.paymentMethod ||
+                  toBackendPaymentMethod(latest.paymentMethod),
                 paidAt: payload.timestamp ?? null,
               });
             }
@@ -280,13 +310,16 @@ export default function CustomerCheckoutPage() {
           }
         }
       );
+
+      // Luật thép Reconnect REST Sync (Rule 03): kéo trạng thái mới nhất sau khi đã gắn subscription
+      latestCheckoutRef.current.reconcileOrderStatus();
     };
 
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') {
         if (client.active) client.deactivate();
       } else if (document.visibilityState === 'visible') {
-        reconcileOrderStatus();
+        latestCheckoutRef.current.reconcileOrderStatus();
         if (!client.active) client.activate();
       }
     };
@@ -301,28 +334,7 @@ export default function CustomerCheckoutPage() {
       orderSub = null;
       if (client.active) client.deactivate();
     };
-  }, [
-    isClientMounted,
-    tableId,
-    tableToken,
-    activeOrderId,
-    activeOrderCode,
-    finalPayable,
-    paymentMethod,
-    reconcileOrderStatus,
-    handleOrderSettledRedirect,
-  ]);
-
-  // Fallback polling nhẹ 10s khi khách đang ở trạng thái chờ Thu ngân xác nhận
-  useEffect(() => {
-    if (!paymentInfo || !activeOrderId) return;
-    const interval = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        reconcileOrderStatus();
-      }
-    }, 10_000);
-    return () => clearInterval(interval);
-  }, [paymentInfo, activeOrderId, reconcileOrderStatus]);
+  }, [isClientMounted, tableId, tableToken]);
 
   const handleCopyText = async (text: string, label: string) => {
     try {
