@@ -213,16 +213,13 @@ export default function AdminInventoryPage() {
                 <span>Biên Bản Kiểm Kê (4 Mắt)</span>
               </button>
             )}
-            {/* Tạm ẩn nút + Nhập Kho theo yêu cầu ẩn UI nhập kho */}
-            {false && (
-              <button
-                onClick={() => openStockInModal()}
-                className="inline-flex items-center gap-2 px-4 py-2.5 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg shadow-xs text-xs font-mono uppercase tracking-wider font-bold cursor-pointer transition-colors"
-              >
-                <Truck className="h-4 w-4" />
-                <span>+ Nhập Kho</span>
-              </button>
-            )}
+            <button
+              onClick={() => openStockInModal()}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg shadow-xs text-xs font-mono uppercase tracking-wider font-bold cursor-pointer transition-colors"
+            >
+              <Truck className="h-4 w-4" />
+              <span>+ Nhập Kho</span>
+            </button>
           </div>
         </div>
 
@@ -297,13 +294,13 @@ export default function AdminInventoryPage() {
                     <th className="py-3.5 px-4 text-right font-bold border-r border-stone-200">Đơn Giá Nhập</th>
                     <th className="py-3.5 px-4 text-right font-bold border-r border-stone-200">Tổng Giá Trị</th>
                     <th className="py-3.5 px-4 text-center font-bold">Trạng Thái</th>
-                    {false && <th className="py-3.5 px-4 text-center font-bold">Thao Tác</th>}
+                    <th className="py-3.5 px-4 text-center font-bold">Thao Tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-200 font-mono text-sm">
                   {stockPagination.pageItems.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-10 text-center text-stone-500 font-sans text-sm">
+                      <td colSpan={8} className="py-10 text-center text-stone-500 font-sans text-sm">
                         Không tìm thấy nguyên vật liệu nào phù hợp.
                       </td>
                     </tr>
@@ -346,17 +343,15 @@ export default function AdminInventoryPage() {
                           {item.status === 'ok' ? 'AN TOÀN' : item.status === 'low' ? 'SẮP HẾT' : 'HẾT HÀNG'}
                         </span>
                       </td>
-                      {false && (
-                        <td className="py-4 px-4 text-center">
-                          <button
-                            onClick={() => openStockInModal(item)}
-                            title={`Nhập kho cho ${item.name}`}
-                            className="w-8 h-8 inline-flex items-center justify-center p-1.5 bg-stone-100 hover:bg-stone-900 hover:text-white border border-stone-200 text-stone-700 rounded-lg transition-colors cursor-pointer shadow-2xs"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
-                        </td>
-                      )}
+                      <td className="py-4 px-4 text-center">
+                        <button
+                          onClick={() => openStockInModal(item)}
+                          title={`Nhập kho cho ${item.name}`}
+                          className="w-8 h-8 inline-flex items-center justify-center p-1.5 bg-stone-100 hover:bg-stone-900 hover:text-white border border-stone-200 text-stone-700 rounded-lg transition-colors cursor-pointer shadow-2xs"
+                        >
+                          <Plus className="w-4 h-4" />
+                        </button>
+                      </td>
                     </tr>
                     ))
                   )}
