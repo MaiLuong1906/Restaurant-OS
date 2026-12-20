@@ -625,7 +625,7 @@ export interface IngredientCountResult {
     dishId: string;
     dishName: string;
     portions: number;
-    isAvailable: boolean;
+    available: boolean;
   }>;
 }
 

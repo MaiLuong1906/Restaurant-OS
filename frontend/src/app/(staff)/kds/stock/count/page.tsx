@@ -186,8 +186,8 @@ function StockCountContent() {
               {result.dishPortions.map((d) => (
                 <p key={d.dishId} className="text-sm flex justify-between gap-3">
                   <span>{d.dishName}</span>
-                  <span className={`font-bold tabular-nums ${d.isAvailable ? 'text-[#5F7F5E]' : 'text-[#D14B3A]'}`}>
-                    {d.portions} phần{d.isAvailable ? '' : ' · đã khóa'}
+                  <span className={`font-bold tabular-nums ${d.available ? 'text-[#5F7F5E]' : 'text-[#D14B3A]'}`}>
+                    {d.portions} phần{d.available ? '' : ' · đã khóa'}
                   </span>
                 </p>
               ))}
