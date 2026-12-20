@@ -61,6 +61,7 @@ export default function CustomerOrdersTrackingPage() {
     activeOrderCode,
     activeOrderTotal,
     placedBatches,
+    setActiveOrderId,
     connectSharedCart,
     syncOrder,
     applyRealtimeOrderItemStatus,
@@ -135,16 +136,29 @@ export default function CustomerOrdersTrackingPage() {
   };
 
   const fetchOrderDetails = useCallback(async () => {
-    if (!activeOrderId) return;
+    let resolvedOrderId = activeOrderId;
+    // Đồng bộ lại currentOrderId từ thông tin bàn để nhận diện tự động nếu bàn vừa được gộp sang đơn chung mới
+    if (tableId) {
+      try {
+        const tableInfo = await customerMenuService.getTableInfo(tableId);
+        if (tableInfo?.currentOrderId && tableInfo.currentOrderId !== activeOrderId) {
+          resolvedOrderId = tableInfo.currentOrderId;
+          setActiveOrderId(tableInfo.currentOrderId);
+        }
+      } catch {
+        // Giữ nguyên activeOrderId hiện tại nếu tạm mất kết nối
+      }
+    }
+    if (!resolvedOrderId) return;
     try {
-      const res = await customerMenuService.getOrderDetails(activeOrderId);
+      const res = await customerMenuService.getOrderDetails(resolvedOrderId);
       if (res) {
         syncOrder(res);
       }
     } catch {
       // Bỏ qua lỗi kết nối tạm thời khi đồng bộ ngầm
     }
-  }, [activeOrderId, syncOrder]);
+  }, [activeOrderId, tableId, setActiveOrderId, syncOrder]);
 
   // Initial fetch on mount & pre-load dish catalog images
   useEffect(() => {
@@ -159,10 +173,10 @@ export default function CustomerOrdersTrackingPage() {
         // Bỏ qua lỗi nền khi tải danh mục ảnh phụ
       });
 
-    if (activeOrderId) {
+    if (activeOrderId || tableId) {
       fetchOrderDetails();
     }
-  }, [activeOrderId, fetchOrderDetails, registerDishImages]);
+  }, [activeOrderId, tableId, fetchOrderDetails, registerDishImages]);
 
   // Đồng bộ ngay khi có thành viên khác trong bàn gửi thêm đợt món mới
   useEffect(() => {

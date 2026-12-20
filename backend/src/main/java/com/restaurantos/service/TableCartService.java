@@ -3,11 +3,13 @@ package com.restaurantos.service;
 import com.restaurantos.dto.CartDtos;
 import com.restaurantos.entity.DishEntity;
 import com.restaurantos.entity.DishPortionEntity;
+import com.restaurantos.entity.OrderTableEntity;
 import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRepository;
-import lombok.RequiredArgsConstructor;
+import com.restaurantos.repository.OrderTableRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
@@ -24,13 +26,32 @@ import java.util.concurrent.ConcurrentHashMap;
  * Khi tạo đơn chính thức (OrderService.createOrder), toàn bộ món và giá tiền được đối chiếu và lưu bền vững xuống PostgreSQL.
  */
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class TableCartService {
 
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
     private final DishRepository dishRepository;
     private final DishPortionRepository dishPortionRepository;
+    private final ObjectProvider<OrderTableRepository> orderTableRepositoryProvider;
+
+    public TableCartService(
+            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider,
+            DishRepository dishRepository,
+            DishPortionRepository dishPortionRepository) {
+        this(messagingTemplateProvider, dishRepository, dishPortionRepository, null);
+    }
+
+    @Autowired
+    public TableCartService(
+            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider,
+            DishRepository dishRepository,
+            DishPortionRepository dishPortionRepository,
+            ObjectProvider<OrderTableRepository> orderTableRepositoryProvider) {
+        this.messagingTemplateProvider = messagingTemplateProvider;
+        this.dishRepository = dishRepository;
+        this.dishPortionRepository = dishPortionRepository;
+        this.orderTableRepositoryProvider = orderTableRepositoryProvider;
+    }
 
     // Cache giỏ hàng nhóm trong bộ nhớ thread-safe: key = tableId
     private final Map<UUID, CartDtos.TableCartDto> cartCache = new ConcurrentHashMap<>();
@@ -47,8 +68,14 @@ public class TableCartService {
 
     /**
      * Lấy snapshot giỏ hàng nhóm hiện tại (hỗ trợ Reconnect REST Sync - AC-06).
+     * Nếu bàn đang là bàn phụ trong nhóm bàn đã gộp, tự động ánh xạ sang giỏ hàng chung của bàn chính.
      */
     public CartDtos.TableCartDto getCart(UUID tableId) {
+        UUID effectiveTableId = resolveEffectiveCartTableId(tableId);
+        return getCartDirect(effectiveTableId);
+    }
+
+    private CartDtos.TableCartDto getCartDirect(UUID tableId) {
         Object lock = tableLocks.computeIfAbsent(tableId, k -> new Object());
         synchronized (lock) {
             CartDtos.TableCartDto cart = cartCache.computeIfAbsent(tableId, id ->
@@ -80,18 +107,19 @@ public class TableCartService {
     /**
      * Thực hiện thao tác trên giỏ hàng nhóm (ADD_ITEM, UPDATE_QTY, UPDATE_NOTE, UPDATE_CUSTOMER_NOTES,
      * UPDATE_ALLERGY_NOTE, REMOVE_ITEM, LOCK_SUBMIT, UNLOCK_SUBMIT, CLEAR)
-     * và broadcast tới Topic STOMP: /topic/table/{tableId}/cart.
+     * và broadcast tới Topic STOMP: /topic/table/{tableId}/cart (bao gồm toàn bộ bàn trong nhóm gộp nếu có).
      */
     public CartDtos.TableCartDto applyAction(UUID tableId, CartDtos.CartActionRequest request) {
         if (request == null || request.action() == null || request.action().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thao tác giỏ hàng không hợp lệ");
         }
 
+        tableId = resolveEffectiveCartTableId(tableId);
         Object lock = tableLocks.computeIfAbsent(tableId, k -> new Object());
         CartDtos.TableCartDto updatedCart;
 
         synchronized (lock) {
-            CartDtos.TableCartDto current = getCart(tableId);
+            CartDtos.TableCartDto current = getCartDirect(tableId);
 
             // Kiểm tra Idempotency Key (tránh cộng dồn món hoặc kéo dài TTL khóa khi client retry mạng)
             String idempotencyKey = request.idempotencyKey();
@@ -473,14 +501,104 @@ public class TableCartService {
     }
 
     /**
-     * Xóa giỏ hàng khi đơn từ giỏ nhóm đã tạo thành công và broadcast tới bàn để chuyển hướng sang /orders (AC-05).
+     * Gộp giỏ hàng nháp của các bàn phụ vào giỏ hàng chung của bàn chính sau khi POS gộp bàn,
+     * đồng thời broadcast snapshot mới nhất tới toàn bộ các bàn trong nhóm để đồng bộ tức thì.
+     */
+    public void mergeCartsOnTableMerge(UUID masterTableId, Collection<UUID> memberTableIds, UUID masterOrderId) {
+        if (masterTableId == null) {
+            return;
+        }
+        List<CartDtos.CartItemDto> collectedMemberItems = new ArrayList<>();
+        Set<UUID> allGroupTables = new LinkedHashSet<>();
+        allGroupTables.add(masterTableId);
+
+        if (memberTableIds != null) {
+            for (UUID memberId : memberTableIds) {
+                if (memberId == null || memberId.equals(masterTableId)) {
+                    continue;
+                }
+                allGroupTables.add(memberId);
+                Object memberLock = tableLocks.computeIfAbsent(memberId, k -> new Object());
+                synchronized (memberLock) {
+                    CartDtos.TableCartDto memberCart = cartCache.remove(memberId);
+                    submitLockOwnerByTable.remove(memberId);
+                    if (memberCart != null && memberCart.items() != null && !memberCart.items().isEmpty()) {
+                        collectedMemberItems.addAll(memberCart.items());
+                    }
+                }
+            }
+        }
+
+        Object masterLock = tableLocks.computeIfAbsent(masterTableId, k -> new Object());
+        CartDtos.TableCartDto mergedCart;
+        synchronized (masterLock) {
+            CartDtos.TableCartDto current = getCartDirect(masterTableId);
+            List<CartDtos.CartItemDto> mergedItems = new ArrayList<>(current.items());
+
+            for (CartDtos.CartItemDto memberItem : collectedMemberItems) {
+                int existingIdx = -1;
+                for (int i = 0; i < mergedItems.size(); i++) {
+                    if (Objects.equals(mergedItems.get(i).itemKey(), memberItem.itemKey())) {
+                        existingIdx = i;
+                        break;
+                    }
+                }
+                if (existingIdx >= 0) {
+                    CartDtos.CartItemDto existing = mergedItems.get(existingIdx);
+                    int nextQty = Math.min(MAX_ITEM_QUANTITY, existing.quantity() + memberItem.quantity());
+                    mergedItems.set(existingIdx, new CartDtos.CartItemDto(
+                            existing.itemKey(),
+                            existing.dishId(),
+                            existing.dishName(),
+                            existing.portionId(),
+                            existing.portionName(),
+                            existing.unitPrice(),
+                            nextQty,
+                            existing.notes() != null ? existing.notes() : memberItem.notes(),
+                            existing.modifiers(),
+                            existing.addedByDeviceId(),
+                            existing.addedByName(),
+                            existing.addedAt()
+                    ));
+                } else {
+                    mergedItems.add(memberItem);
+                }
+            }
+
+            long total = 0L;
+            for (CartDtos.CartItemDto it : mergedItems) {
+                total += (it.unitPrice() != null ? it.unitPrice() : 0L) * it.quantity();
+            }
+
+            mergedCart = new CartDtos.TableCartDto(
+                    masterTableId,
+                    Collections.unmodifiableList(mergedItems),
+                    total,
+                    false,
+                    null,
+                    null,
+                    current.version() + 1,
+                    current.customerNotes(),
+                    current.tableAllergyNote(),
+                    masterOrderId != null ? masterOrderId : current.lastSubmittedOrderId()
+            );
+            cartCache.put(masterTableId, mergedCart);
+            submitLockOwnerByTable.remove(masterTableId);
+        }
+
+        broadcastCartToTargets(allGroupTables, mergedCart);
+    }
+
+    /**
+     * Xóa giỏ hàng khi đơn từ giỏ nhóm đã tạo thành công và broadcast tới toàn bộ các bàn trong nhóm để chuyển hướng sang /orders (AC-05).
      */
     public void clearCartOnOrderPlaced(UUID tableId, UUID orderId) {
-        Object lock = tableLocks.computeIfAbsent(tableId, k -> new Object());
+        UUID effectiveTableId = resolveEffectiveCartTableId(tableId);
+        Object lock = tableLocks.computeIfAbsent(effectiveTableId, k -> new Object());
         synchronized (lock) {
-            submitLockOwnerByTable.remove(tableId);
+            submitLockOwnerByTable.remove(effectiveTableId);
             CartDtos.TableCartDto clearedCart = new CartDtos.TableCartDto(
-                    tableId,
+                    effectiveTableId,
                     Collections.emptyList(),
                     0L,
                     false,
@@ -491,34 +609,98 @@ public class TableCartService {
                     "",
                     orderId
             );
-            cartCache.put(tableId, clearedCart);
+            cartCache.put(effectiveTableId, clearedCart);
 
-            // Broadcast thông báo đơn đã gửi bếp thành công
+            // Broadcast thông báo đơn đã gửi bếp thành công tới toàn bộ bàn trong nhóm (bàn chính + bàn phụ)
             SimpMessagingTemplate template = messagingTemplateProvider != null ? messagingTemplateProvider.getIfAvailable() : null;
             if (template != null) {
-                try {
-                    Map<String, Object> payload = Map.of(
-                            "action", "ORDER_SUBMITTED",
-                            "tableId", tableId.toString(),
-                            "orderId", orderId.toString(),
-                            "cart", clearedCart
-                    );
-                    template.convertAndSend("/topic/table/" + tableId + "/cart", payload);
-                } catch (Exception ex) {
-                    log.warn("Lỗi broadcast ORDER_SUBMITTED tới bàn {}: {}", tableId, ex.getMessage());
+                for (UUID targetId : resolveGroupTableIds(effectiveTableId)) {
+                    try {
+                        Map<String, Object> payload = Map.of(
+                                "action", "ORDER_SUBMITTED",
+                                "tableId", targetId.toString(),
+                                "orderId", orderId.toString(),
+                                "cart", clearedCart
+                        );
+                        template.convertAndSend("/topic/table/" + targetId + "/cart", payload);
+                    } catch (Exception ex) {
+                        log.warn("Lỗi broadcast ORDER_SUBMITTED tới bàn {}: {}", targetId, ex.getMessage());
+                    }
                 }
             }
         }
     }
 
     private void broadcastCart(UUID tableId, CartDtos.TableCartDto cart) {
+        broadcastCartToTargets(resolveGroupTableIds(tableId), cart);
+    }
+
+    private void broadcastCartToTargets(Collection<UUID> targetTableIds, CartDtos.TableCartDto cart) {
         SimpMessagingTemplate template = messagingTemplateProvider != null ? messagingTemplateProvider.getIfAvailable() : null;
-        if (template != null) {
+        if (template == null || targetTableIds == null) {
+            return;
+        }
+        for (UUID targetId : targetTableIds) {
             try {
-                template.convertAndSend("/topic/table/" + tableId + "/cart", cart);
+                template.convertAndSend("/topic/table/" + targetId + "/cart", cart);
             } catch (Exception ex) {
-                log.warn("Lỗi broadcast cart tới bàn {}: {}", tableId, ex.getMessage());
+                log.warn("Lỗi broadcast cart tới bàn {}: {}", targetId, ex.getMessage());
             }
         }
+    }
+
+    /**
+     * Ánh xạ tableId của bàn phụ đang gộp về masterTableId của nhóm bàn gộp để dùng chung 1 giỏ hàng nhóm.
+     */
+    private UUID resolveEffectiveCartTableId(UUID tableId) {
+        if (tableId == null || orderTableRepositoryProvider == null) {
+            return tableId;
+        }
+        OrderTableRepository orderTableRepo = orderTableRepositoryProvider.getIfAvailable();
+        if (orderTableRepo == null) {
+            return tableId;
+        }
+        Optional<OrderTableEntity> activeLinkOpt = orderTableRepo.findByTableIdAndIsActiveTrue(tableId);
+        if (activeLinkOpt.isEmpty()) {
+            return tableId;
+        }
+        OrderTableEntity activeLink = activeLinkOpt.get();
+        if (Boolean.TRUE.equals(activeLink.getIsPrimary()) || activeLink.getOrderId() == null) {
+            return tableId;
+        }
+        return orderTableRepo.findByOrderIdAndIsActiveTrue(activeLink.getOrderId())
+                .stream()
+                .filter(ot -> Boolean.TRUE.equals(ot.getIsPrimary()) && ot.getTableId() != null)
+                .map(OrderTableEntity::getTableId)
+                .findFirst()
+                .orElse(tableId);
+    }
+
+    /**
+     * Trả về tất cả tableId thuộc cùng nhóm bàn gộp active (luôn bao gồm chính tableId truyền vào).
+     */
+    private Set<UUID> resolveGroupTableIds(UUID tableId) {
+        Set<UUID> targets = new LinkedHashSet<>();
+        if (tableId == null) {
+            return targets;
+        }
+        targets.add(tableId);
+        if (orderTableRepositoryProvider == null) {
+            return targets;
+        }
+        OrderTableRepository orderTableRepo = orderTableRepositoryProvider.getIfAvailable();
+        if (orderTableRepo == null) {
+            return targets;
+        }
+        Optional<OrderTableEntity> activeLinkOpt = orderTableRepo.findByTableIdAndIsActiveTrue(tableId);
+        if (activeLinkOpt.isEmpty() || activeLinkOpt.get().getOrderId() == null) {
+            return targets;
+        }
+        for (OrderTableEntity link : orderTableRepo.findByOrderIdAndIsActiveTrue(activeLinkOpt.get().getOrderId())) {
+            if (link.getTableId() != null) {
+                targets.add(link.getTableId());
+            }
+        }
+        return targets;
     }
 }

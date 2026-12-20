@@ -1,0 +1,286 @@
+package com.restaurantos.service;
+
+import com.restaurantos.dto.CartDtos;
+import com.restaurantos.dto.OrderDtos;
+import com.restaurantos.entity.DishEntity;
+import com.restaurantos.entity.DishPortionEntity;
+import com.restaurantos.entity.OrderEntity;
+import com.restaurantos.entity.OrderItemEntity;
+import com.restaurantos.entity.OrderTableEntity;
+import com.restaurantos.entity.TableEntity;
+import com.restaurantos.repository.DishPortionRepository;
+import com.restaurantos.repository.DishRecipeRepository;
+import com.restaurantos.repository.DishRepository;
+import com.restaurantos.repository.InventoryItemRepository;
+import com.restaurantos.repository.OrderItemRepository;
+import com.restaurantos.repository.OrderRepository;
+import com.restaurantos.repository.OrderTableRepository;
+import com.restaurantos.repository.TableRepository;
+import com.restaurantos.security.CustomerTableAuthService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+@DisplayName("Đồng bộ đặt món, xem đơn & giỏ hàng nhóm cho bàn phụ sau khi gộp bàn")
+class MergedTableCustomerSyncTest {
+
+    @Mock private TableRepository tableRepository;
+    @Mock private OrderRepository orderRepository;
+    @Mock private OrderItemRepository orderItemRepository;
+    @Mock private OrderTableRepository orderTableRepository;
+    @Mock private DishRepository dishRepository;
+    @Mock private DishPortionRepository dishPortionRepository;
+    @Mock private DishRecipeRepository dishRecipeRepository;
+    @Mock private InventoryItemRepository inventoryItemRepository;
+    @Mock private SimpMessagingTemplate messagingTemplate;
+    @Mock private ObjectProvider<OrderTableRepository> orderTableRepoProvider;
+    @Mock private ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
+    @Mock private ObjectProvider<TableCartService> tableCartServiceProvider;
+
+    private UUID memberTableId;
+    private UUID masterTableId;
+    private UUID masterOrderId;
+    private TableEntity memberTable;
+    private TableEntity masterTable;
+    private OrderEntity masterOrder;
+    private OrderTableEntity primaryLink;
+    private OrderTableEntity memberLink;
+
+    @BeforeEach
+    void setUp() {
+        memberTableId = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        masterTableId = UUID.fromString("22222222-2222-2222-2222-222222222222");
+        masterOrderId = UUID.fromString("33333333-3333-3333-3333-333333333333");
+
+        memberTable = TableEntity.builder()
+                .id(memberTableId)
+                .tableNumber("B01")
+                .capacity(4)
+                .status("SERVING")
+                .qrCodeToken("token-b01")
+                .build();
+
+        masterTable = TableEntity.builder()
+                .id(masterTableId)
+                .tableNumber("B02")
+                .capacity(4)
+                .status("SERVING")
+                .qrCodeToken("token-b02")
+                .build();
+
+        masterOrder = OrderEntity.builder()
+                .id(masterOrderId)
+                .tableId(masterTableId)
+                .orderCode("ORD-MASTER-01")
+                .status("PLACED")
+                .totalAmount(50000L)
+                .openedAt(Instant.now())
+                .build();
+
+        primaryLink = OrderTableEntity.builder()
+                .id(UUID.randomUUID())
+                .orderId(masterOrderId)
+                .tableId(masterTableId)
+                .isPrimary(true)
+                .isActive(true)
+                .build();
+
+        memberLink = OrderTableEntity.builder()
+                .id(UUID.randomUUID())
+                .orderId(masterOrderId)
+                .tableId(memberTableId)
+                .isPrimary(false)
+                .isActive(true)
+                .build();
+
+        lenient().when(orderTableRepoProvider.getIfAvailable()).thenReturn(orderTableRepository);
+        lenient().when(messagingTemplateProvider.getIfAvailable()).thenReturn(messagingTemplate);
+        lenient().when(orderTableRepository.findByTableIdAndIsActiveTrue(memberTableId)).thenReturn(Optional.of(memberLink));
+        lenient().when(orderTableRepository.findByTableIdAndIsActiveTrue(masterTableId)).thenReturn(Optional.of(primaryLink));
+        lenient().when(orderTableRepository.findByOrderIdAndIsActiveTrue(masterOrderId)).thenReturn(List.of(primaryLink, memberLink));
+    }
+
+    @Test
+    @DisplayName("GET table by ID cho bàn phụ phải trả về currentOrderId của đơn chung & thông tin bàn chính")
+    void getTableById_memberTableReturnsMergedOrderAndMasterInfo() {
+        TableService tableService = new TableService(
+                tableRepository,
+                orderRepository,
+                orderItemRepository,
+                orderTableRepoProvider,
+                null,
+                null,
+                messagingTemplateProvider,
+                null,
+                null,
+                tableCartServiceProvider
+        );
+
+        when(tableRepository.findById(memberTableId)).thenReturn(Optional.of(memberTable));
+        when(tableRepository.findById(masterTableId)).thenReturn(Optional.of(masterTable));
+        when(orderRepository.findByTableIdAndStatusIn(eq(memberTableId), any())).thenReturn(List.of());
+        when(orderRepository.findById(masterOrderId)).thenReturn(Optional.of(masterOrder));
+
+        Optional<OrderDtos.TableResponse> result = tableService.getTableById(memberTableId);
+
+        assertTrue(result.isPresent());
+        assertEquals(masterOrderId, result.get().currentOrderId());
+        assertEquals(masterTableId, result.get().mergedIntoTableId());
+        assertEquals("B02", result.get().mergedIntoTableNumber());
+    }
+
+    @Test
+    @DisplayName("Token QR của bàn phụ được phép xem đơn chung của bàn chính")
+    void verifyCanViewOrder_allowsMemberTableTokenForMasterOrder() {
+        CustomerTableAuthService authService = new CustomerTableAuthService(tableRepository, orderTableRepoProvider);
+
+        when(tableRepository.findById(masterTableId)).thenReturn(Optional.of(masterTable));
+        when(tableRepository.findAllById(List.of(masterTableId, memberTableId)))
+                .thenReturn(List.of(masterTable, memberTable));
+
+        assertDoesNotThrow(() -> authService.verifyCanViewOrder(masterTableId, "token-b01", null));
+    }
+
+    @Test
+    @DisplayName("Đặt thêm món từ bàn phụ phải cộng vào masterOrder và gắn sourceTableId, không tạo đơn mới")
+    void createOrder_fromMergedMemberTableAppendsToMasterOrder() {
+        UUID dishId = UUID.randomUUID();
+        DishEntity dish = DishEntity.builder()
+                .id(dishId)
+                .name("Phở bò")
+                .price(65000L)
+                .isAvailable(true)
+                .build();
+
+        CustomerTableAuthService authService = new CustomerTableAuthService(tableRepository, orderTableRepoProvider);
+        OrderService orderService = new OrderService(
+                orderRepository,
+                orderItemRepository,
+                tableRepository,
+                dishRepository,
+                dishPortionRepository,
+                authService,
+                messagingTemplateProvider,
+                tableCartServiceProvider,
+                dishRecipeRepository,
+                inventoryItemRepository,
+                orderTableRepoProvider
+        );
+
+        when(orderRepository.findById(masterOrderId)).thenReturn(Optional.of(masterOrder));
+        when(orderRepository.findByIdempotencyKey("idem-member-01")).thenReturn(Optional.empty());
+        when(tableRepository.findByIdForUpdate(memberTableId)).thenReturn(Optional.of(memberTable));
+        when(tableRepository.findByIdForUpdate(masterTableId)).thenReturn(Optional.of(masterTable));
+        when(tableRepository.findById(memberTableId)).thenReturn(Optional.of(memberTable));
+        when(tableRepository.findById(masterTableId)).thenReturn(Optional.of(masterTable));
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        DishPortionEntity defaultPortion = DishPortionEntity.builder()
+                .id(UUID.randomUUID())
+                .dishId(dishId)
+                .portionName("Tô thường")
+                .price(65000L)
+                .isDefault(true)
+                .availablePortions(50)
+                .build();
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(defaultPortion));
+        when(dishRecipeRepository.findByDishIdIn(any())).thenReturn(List.of());
+        when(orderRepository.save(any(OrderEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderItemRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(orderItemRepository.findByOrderId(masterOrderId)).thenReturn(List.of());
+
+        OrderDtos.CreateOrderRequest req = new OrderDtos.CreateOrderRequest(
+                memberTableId.toString(),
+                List.of(new OrderDtos.OrderItemRequest(dishId.toString(), 2, null, null)),
+                null,
+                "idem-member-01",
+                true
+        );
+
+        OrderDtos.OrderResponse res = orderService.createOrder(req);
+
+        assertEquals(masterOrderId, res.id());
+        assertEquals(masterTableId, res.tableId());
+        assertEquals(50000L + 130000L, masterOrder.getTotalAmount());
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<OrderItemEntity>> itemsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(orderItemRepository).saveAll(itemsCaptor.capture());
+        List<OrderItemEntity> savedItems = itemsCaptor.getValue();
+        assertEquals(1, savedItems.size());
+        assertEquals(masterOrderId, savedItems.get(0).getOrderId());
+        assertEquals(memberTableId, savedItems.get(0).getSourceTableId());
+    }
+
+    @Test
+    @DisplayName("Giỏ hàng nhóm của bàn phụ và bàn chính phải dùng chung 1 giỏ và broadcast tới cả 2 bàn")
+    void sharedCart_syncsBetweenMergedMemberAndMasterTable() {
+        UUID dishId = UUID.randomUUID();
+        DishEntity dish = DishEntity.builder()
+                .id(dishId)
+                .name("Trà đào")
+                .price(35000L)
+                .isAvailable(true)
+                .build();
+        DishPortionEntity drinkPortion = DishPortionEntity.builder()
+                .id(UUID.randomUUID())
+                .dishId(dishId)
+                .portionName("Ly tiêu chuẩn")
+                .price(35000L)
+                .isDefault(true)
+                .availablePortions(50)
+                .build();
+        when(dishRepository.findById(dishId)).thenReturn(Optional.of(dish));
+        when(dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)).thenReturn(Optional.of(drinkPortion));
+
+        TableCartService cartService = new TableCartService(
+                messagingTemplateProvider,
+                dishRepository,
+                dishPortionRepository,
+                orderTableRepoProvider
+        );
+
+        CartDtos.CartActionRequest addReq = new CartDtos.CartActionRequest(
+                "ADD_ITEM",
+                null,
+                new CartDtos.CartItemDto(
+                        null, dishId, "Trà đào", null, null, 35000L, 1, null, null, "dev-a", "Khách A", null
+                ),
+                null,
+                "dev-a",
+                "Khách A",
+                "cart-idem-1"
+        );
+
+        // Khách ở Bàn phụ (B01) thêm món -> lưu vào giỏ chung của Bàn chính (B02)
+        CartDtos.TableCartDto updated = cartService.applyAction(memberTableId, addReq);
+        assertEquals(masterTableId, updated.tableId());
+        assertEquals(1, updated.items().size());
+        assertEquals(35000L, updated.totalAmount());
+
+        // Khách ở Bàn chính (B02) gọi getCart -> thấy đúng món Bàn phụ vừa thêm
+        CartDtos.TableCartDto masterSnapshot = cartService.getCart(masterTableId);
+        assertEquals(1, masterSnapshot.items().size());
+        assertEquals(35000L, masterSnapshot.totalAmount());
+
+        // Cả 2 kênh STOMP của B02 và B01 đều nhận được bản cập nhật
+        verify(messagingTemplate).convertAndSend(eq("/topic/table/" + masterTableId + "/cart"), any(CartDtos.TableCartDto.class));
+        verify(messagingTemplate).convertAndSend(eq("/topic/table/" + memberTableId + "/cart"), any(CartDtos.TableCartDto.class));
+    }
+}
