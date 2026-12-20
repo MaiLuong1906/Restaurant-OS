@@ -42,6 +42,12 @@ public class InventoryItemEntity {
     @Column(name = "preferred_supplier_id")
     private UUID preferredSupplierId;
 
+    @Column(name = "item_type", length = 20)
+    private String itemType;
+
+    @Column(name = "shelf_life_hours")
+    private Integer shelfLifeHours;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 

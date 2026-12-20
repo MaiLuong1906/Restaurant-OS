@@ -18,5 +18,6 @@ public class StockItemWithStatusDto {
     private Boolean manualOut;
     private Boolean autoOut;
     private Integer bom;
+    private Boolean batchCooked;
     private String status; // "đủ" | "sắp hết" | "hết"
 }

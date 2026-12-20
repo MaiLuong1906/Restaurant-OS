@@ -8,6 +8,9 @@ import {
   StockItemWithStatus,
   YieldAndMax,
   RecordStockCountResult,
+  IngredientCountItem,
+  IngredientCountInput,
+  IngredientCountResult,
 } from '../types';
 import {
   MOCK_STOCK_ITEMS,
@@ -27,6 +30,7 @@ interface ApiStockItemDto {
   autoOut?: boolean | null;
   bom?: DishBom | number | null;
   status?: string | null;
+  batchCooked?: boolean | null;
   meta?: StockItem['meta'];
 }
 
@@ -67,6 +71,7 @@ export function normalizeApiStockItem(raw: ApiStockItemDto): StockItemWithStatus
     portions: typeof raw.portions === 'number' ? raw.portions : 0,
     manualOut: Boolean(raw.manualOut),
     autoOut: Boolean(raw.autoOut),
+    batchCooked: Boolean(raw.batchCooked),
     bom: isDishBom(raw.bom) ? raw.bom : null,
     ...(raw.meta ? { meta: raw.meta } : {}),
   };
@@ -577,6 +582,40 @@ export class StockService {
   /**
    * Lịch sử phiên kiểm kho trong ca
    */
+
+  /** Kiểm đếm cuối ca bếp: nguyên liệu + bán thành phẩm kèm số hệ thống. */
+  async getIngredientCountItems(): Promise<IngredientCountItem[]> {
+    if (this.isLiveMode()) {
+      const data = await fetchApi<IngredientCountItem[]>('/kds/ingredient-counts/items');
+      return data || [];
+    }
+    return [];
+  }
+
+  async recordIngredientCount(
+    items: IngredientCountInput[],
+    countedBy?: string
+  ): Promise<IngredientCountResult> {
+    if (this.isLiveMode()) {
+      try {
+        return await fetchApi<IngredientCountResult>('/kds/ingredient-counts', {
+          method: 'POST',
+          body: JSON.stringify({ items, countedBy: countedBy?.trim() || 'Bếp chính' }),
+        });
+      } catch (err) {
+        throw friendlyStockError(err, 'Không ghi nhận kiểm đếm nguyên liệu được. Vui lòng thử lại.');
+      }
+    }
+    return {
+      countedAt: new Date().toISOString(),
+      countedBy: countedBy || 'Bếp chính',
+      totalItems: items.length,
+      discrepancies: 0,
+      items: [],
+      dishPortions: [],
+    };
+  }
+
   async getStockCounts(): Promise<StockCountSession[]> {
     if (this.isLiveMode()) {
       const data = await fetchApi<StockCountSession[]>('/kds/stock-counts');

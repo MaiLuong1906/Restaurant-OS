@@ -1,6 +1,7 @@
 package com.restaurantos.service;
 
 import com.restaurantos.dto.CreatePrepBatchRequest;
+import com.restaurantos.dto.IngredientCountDto;
 import com.restaurantos.dto.CreateStockCountRequest;
 import com.restaurantos.dto.CreateWastageRequest;
 import com.restaurantos.dto.PrepBatchDto;
@@ -131,6 +132,7 @@ public class KdsStockService {
                 .portions(portions)
                 .manualOut(manualOut)
                 .autoOut(autoOut)
+                .batchCooked(Boolean.TRUE.equals(dish.getIsBatchCooked()))
                 .bom(null)
                 .status(status)
                 .build();
@@ -566,5 +568,208 @@ public class KdsStockService {
                 .recordedBy("CHEF")
                 .recordedAt(e.getApprovedAt())
                 .build();
+    }
+
+    // ================= Kiểm đếm cuối ca phía bếp: nguyên liệu + bán thành phẩm =================
+
+    private static BigDecimal nz(BigDecimal v) {
+        return v != null ? v : BigDecimal.ZERO;
+    }
+
+    /** Ngưỡng lệch bắt buộc lý do: lớn hơn 10% số hệ thống hoặc 0,05 đơn vị. */
+    static boolean varianceNeedsReason(BigDecimal theoretical, BigDecimal variance) {
+        BigDecimal threshold = nz(theoretical).abs()
+                .multiply(new BigDecimal("0.10"))
+                .max(new BigDecimal("0.05"));
+        return variance.abs().compareTo(threshold) > 0;
+    }
+
+    public List<IngredientCountDto.Item> listIngredientCountItems() {
+        Instant startOfDay = LocalDate.now(VIETNAM_ZONE).atStartOfDay(VIETNAM_ZONE).toInstant();
+        Map<UUID, List<InventoryTransactionEntity>> txByItem = inventoryTransactionRepository.findAll().stream()
+                .filter(tx -> tx.getCreatedAt() != null && !tx.getCreatedAt().isBefore(startOfDay))
+                .collect(Collectors.groupingBy(InventoryTransactionEntity::getInventoryItemId));
+        return inventoryItemRepository.findAll().stream()
+                .sorted(java.util.Comparator
+                        .comparing((InventoryItemEntity i) -> i.getItemType() == null ? "RAW" : i.getItemType())
+                        .thenComparing(InventoryItemEntity::getName))
+                .map(item -> {
+                    List<InventoryTransactionEntity> txs = txByItem.getOrDefault(item.getId(), List.of());
+                    BigDecimal imported = BigDecimal.ZERO, consumed = BigDecimal.ZERO,
+                            wasted = BigDecimal.ZERO, adjustment = BigDecimal.ZERO, net = BigDecimal.ZERO;
+                    for (InventoryTransactionEntity tx : txs) {
+                        BigDecimal change = nz(tx.getQuantityChange());
+                        net = net.add(change);
+                        String type = tx.getTransactionType() != null ? tx.getTransactionType() : "";
+                        if (type.contains("IMPORT") || type.contains("STOCK_IN")) {
+                            imported = imported.add(change);
+                        } else if (type.contains("BOM_DEDUCTION") || type.contains("CONSUM")) {
+                            consumed = consumed.add(change.negate());
+                        } else if (type.contains("WASTE") || type.contains("DISCARD")) {
+                            wasted = wasted.add(change.negate());
+                        } else {
+                            adjustment = adjustment.add(change);
+                        }
+                    }
+                    BigDecimal current = nz(item.getCurrentStock());
+                    // Số hệ thống = đầu ca + nhập - tiêu hao theo công thức - hủy (+ điều chỉnh kiểm đếm)
+                    return IngredientCountDto.Item.builder()
+                            .id(item.getId())
+                            .name(item.getName())
+                            .unit(item.getUnit())
+                            .itemType(item.getItemType() != null ? item.getItemType() : "RAW")
+                            .currentStock(current)
+                            .minimumThreshold(nz(item.getMinimumThreshold()))
+                            .shelfLifeHours(item.getShelfLifeHours())
+                            .openingStock(current.subtract(net))
+                            .importedToday(imported)
+                            .consumedToday(consumed)
+                            .wastedToday(wasted)
+                            .adjustmentToday(adjustment)
+                            .theoreticalStock(current)
+                            .build();
+                })
+                .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public IngredientCountDto.Result createIngredientCount(IngredientCountDto.CreateRequest req) {
+        Instant now = Instant.now();
+        UUID performedBy = getCurrentUserId();
+        List<IngredientCountDto.ResultItem> resultItems = new ArrayList<>();
+        int discrepancies = 0;
+        for (IngredientCountDto.Input input : req.getItems()) {
+            InventoryItemEntity item = inventoryItemRepository.findByIdForUpdate(input.getInventoryItemId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "Không tìm thấy nguyên liệu kiểm đếm"));
+            BigDecimal theoretical = nz(item.getCurrentStock());
+            BigDecimal actual = nz(input.getActualStock()).setScale(3, RoundingMode.HALF_UP);
+            BigDecimal variance = actual.subtract(theoretical);
+            String reason = input.getReason() != null ? input.getReason().trim() : "";
+            if (varianceNeedsReason(theoretical, variance)
+                    && (reason.length() < 5 || reason.length() > 200)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Nguyên liệu '" + item.getName() + "' lệch quá ngưỡng, bắt buộc chọn/nhập lý do từ 5 đến 200 ký tự");
+            }
+            String action = "DISCARD".equalsIgnoreCase(input.getActionOnExcess())
+                    ? "DISCARD" : "CARRY_FORWARD";
+            // Hủy phần thừa: không giữ số thừa so với hệ thống; chuyển ca sau: giữ số thực tế.
+            BigDecimal finalStock = "DISCARD".equals(action) && variance.signum() > 0
+                    ? theoretical : actual;
+            if (variance.signum() != 0) {
+                discrepancies++;
+            }
+            BigDecimal change = finalStock.subtract(theoretical);
+            item.setCurrentStock(finalStock);
+            item.setUpdatedAt(now);
+            inventoryItemRepository.save(item);
+            if (change.signum() != 0 || "DISCARD".equals(action)) {
+                StringBuilder notes = new StringBuilder("Kiểm đếm cuối ca bếp");
+                notes.append(" | ").append("DISCARD".equals(action) ? "Hủy phần thừa" : "Chuyển ca sau");
+                if (!reason.isEmpty()) notes.append(" | Lý do: ").append(reason);
+                if (input.getExpiresAt() != null && !input.getExpiresAt().isBlank()) {
+                    notes.append(" | Hạn dùng: ").append(input.getExpiresAt().trim());
+                }
+                inventoryTransactionRepository.save(InventoryTransactionEntity.builder()
+                        .id(UUID.randomUUID())
+                        .inventoryItemId(item.getId())
+                        .transactionType("DISCARD".equals(action) && variance.signum() > 0
+                                ? "STOCK_COUNT_DISCARD" : "STOCK_COUNT_ADJUSTMENT")
+                        .quantityChange(change)
+                        .balanceAfter(finalStock)
+                        .costPrice(item.getCostPerUnit() != null ? item.getCostPerUnit() : 0L)
+                        .notes(notes.toString())
+                        .performedBy(performedBy)
+                        .createdAt(now)
+                        .build());
+            }
+            resultItems.add(IngredientCountDto.ResultItem.builder()
+                    .inventoryItemId(item.getId())
+                    .name(item.getName())
+                    .unit(item.getUnit())
+                    .theoreticalStock(theoretical)
+                    .actualStock(actual)
+                    .variance(variance)
+                    .actionOnExcess(action)
+                    .build());
+        }
+        List<IngredientCountDto.DishPortionResult> dishPortions = recomputeDishPortionsFromIngredients(now);
+        return IngredientCountDto.Result.builder()
+                .countedAt(now)
+                .countedBy(req.getCountedBy() != null && !req.getCountedBy().isBlank()
+                        ? req.getCountedBy() : "CHEF")
+                .totalItems(resultItems.size())
+                .discrepancies(discrepancies)
+                .items(resultItems)
+                .dishPortions(dishPortions)
+                .build();
+    }
+
+    /**
+     * Số phần còn làm được tính ngược từ nguyên liệu theo công thức định lượng.
+     * Nguyên liệu xuống ngưỡng tối thiểu hoặc hết phần -> khóa món tự động;
+     * nguyên liệu hồi lại -> mở khóa tự động (không đụng món bếp báo hết thủ công).
+     */
+    @Transactional
+    public List<IngredientCountDto.DishPortionResult> recomputeDishPortionsFromIngredients(Instant now) {
+        Map<UUID, InventoryItemEntity> invById = inventoryItemRepository.findAll().stream()
+                .collect(Collectors.toMap(InventoryItemEntity::getId, i -> i));
+        Map<UUID, List<DishRecipeEntity>> recipesByDish = dishRecipeRepository.findAll().stream()
+                .collect(Collectors.groupingBy(DishRecipeEntity::getDishId));
+        List<IngredientCountDto.DishPortionResult> results = new ArrayList<>();
+        for (Map.Entry<UUID, List<DishRecipeEntity>> entry : recipesByDish.entrySet()) {
+            Optional<DishEntity> dishOpt = dishRepository.findById(entry.getKey());
+            if (dishOpt.isEmpty()) continue;
+            DishEntity dish = dishOpt.get();
+            int portions = Integer.MAX_VALUE;
+            String lacking = null;
+            for (DishRecipeEntity recipe : entry.getValue()) {
+                InventoryItemEntity inv = invById.get(recipe.getInventoryItemId());
+                if (inv == null) continue;
+                BigDecimal need = DishBomService.calculateEffectiveQuantity(
+                        recipe.getQuantityRequired(), recipe.getWastageRate());
+                if (need.signum() <= 0) continue;
+                int canMake = nz(inv.getCurrentStock())
+                        .divide(need, 0, RoundingMode.FLOOR).intValue();
+                portions = Math.min(portions, canMake);
+                if (nz(inv.getCurrentStock()).compareTo(nz(inv.getMinimumThreshold())) <= 0) {
+                    lacking = inv.getName();
+                }
+            }
+            if (portions == Integer.MAX_VALUE) continue;
+            portions = Math.max(0, portions);
+            final int computedPortions = portions;
+            dishPortionRepository.findByDishIdAndIsDefaultTrue(dish.getId()).ifPresent(portion -> {
+                portion.setAvailablePortions(computedPortions);
+                dishPortionRepository.save(portion);
+            });
+            boolean autoLockEnabled = !Boolean.FALSE.equals(dish.getAutoStockoutLock());
+            boolean manualOut = dish.getSoldOutReason() != null
+                    && dish.getSoldOutReason().startsWith("Bếp báo hết");
+            if (autoLockEnabled && !manualOut) {
+                if (portions == 0 || lacking != null) {
+                    dish.setIsAvailable(false);
+                    dish.setSoldOutReason("Tự động khóa: nguyên liệu "
+                            + (lacking != null ? lacking : "đã hết") + " xuống ngưỡng tối thiểu");
+                    dish.setUpdatedAt(now);
+                    dishRepository.save(dish);
+                } else if (Boolean.FALSE.equals(dish.getIsAvailable())
+                        && dish.getSoldOutReason() != null
+                        && dish.getSoldOutReason().startsWith("Tự động khóa")) {
+                    dish.setIsAvailable(true);
+                    dish.setSoldOutReason(null);
+                    dish.setUpdatedAt(now);
+                    dishRepository.save(dish);
+                }
+            }
+            results.add(IngredientCountDto.DishPortionResult.builder()
+                    .dishId(dish.getId())
+                    .dishName(dish.getName())
+                    .portions(portions)
+                    .isAvailable(Boolean.TRUE.equals(dish.getIsAvailable()))
+                    .build());
+        }
+        results.sort(java.util.Comparator.comparing(IngredientCountDto.DishPortionResult::getDishName));
+        return results;
     }
 }

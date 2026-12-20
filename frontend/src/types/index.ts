@@ -522,6 +522,7 @@ export interface StockItem {
   portions: number;
   manualOut: boolean;
   autoOut: boolean;
+  batchCooked?: boolean;
   bom: DishBom | null;
   meta?: StockDishMeta;
 }
@@ -579,6 +580,53 @@ export interface StockCountSession {
   countedAt: string;
   countedBy: string;
   items: StockCountSessionItem[];
+}
+
+
+export interface IngredientCountItem {
+  id: string;
+  name: string;
+  unit: string;
+  itemType: 'RAW' | 'PREPPED' | string;
+  currentStock: number;
+  minimumThreshold: number;
+  shelfLifeHours?: number | null;
+  openingStock: number;
+  importedToday: number;
+  consumedToday: number;
+  wastedToday: number;
+  adjustmentToday: number;
+  theoreticalStock: number;
+}
+
+export interface IngredientCountInput {
+  inventoryItemId: string;
+  actualStock: number;
+  reason?: string;
+  actionOnExcess: 'CARRY_FORWARD' | 'DISCARD';
+  expiresAt?: string;
+}
+
+export interface IngredientCountResult {
+  countedAt: string;
+  countedBy: string;
+  totalItems: number;
+  discrepancies: number;
+  items: Array<{
+    inventoryItemId: string;
+    name: string;
+    unit: string;
+    theoreticalStock: number;
+    actualStock: number;
+    variance: number;
+    actionOnExcess: string;
+  }>;
+  dishPortions: Array<{
+    dishId: string;
+    dishName: string;
+    portions: number;
+    isAvailable: boolean;
+  }>;
 }
 
 export interface WasteLogEntry {

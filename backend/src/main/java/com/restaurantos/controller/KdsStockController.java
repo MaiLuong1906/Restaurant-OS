@@ -3,6 +3,7 @@ package com.restaurantos.controller;
 import com.restaurantos.common.dto.ApiResponse;
 import com.restaurantos.dto.CreatePrepBatchRequest;
 import com.restaurantos.dto.CreateStockCountRequest;
+import com.restaurantos.dto.IngredientCountDto;
 import com.restaurantos.dto.CreateWastageRequest;
 import com.restaurantos.dto.PrepBatchDto;
 import com.restaurantos.dto.StockCountSessionDto;
@@ -76,6 +77,23 @@ public class KdsStockController {
     @Operation(summary = "Case 8: Lấy danh sách phiên kiểm kho đã chốt trong ca")
     public ResponseEntity<ApiResponse<List<StockCountSessionDto>>> listStockCounts() {
         return ResponseEntity.ok(ApiResponse.success(kdsStockService.listStockCounts(), "Lấy danh sách phiên kiểm kho thành công"));
+    }
+
+
+    @GetMapping("/ingredient-counts/items")
+    @Operation(summary = "Kiểm đếm cuối ca bếp: nguyên liệu + bán thành phẩm kèm số hệ thống")
+    public ResponseEntity<ApiResponse<List<IngredientCountDto.Item>>> listIngredientCountItems() {
+        return ResponseEntity.ok(ApiResponse.success(
+                kdsStockService.listIngredientCountItems(), "Lấy danh sách kiểm đếm nguyên liệu thành công"));
+    }
+
+    @PostMapping("/ingredient-counts")
+    @Operation(summary = "Chốt kiểm đếm nguyên liệu cuối ca bếp, tính lại khẩu phần và khóa món tự động")
+    public ResponseEntity<ApiResponse<IngredientCountDto.Result>> createIngredientCount(
+            @Valid @RequestBody IngredientCountDto.CreateRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                kdsStockService.createIngredientCount(request), "Chốt kiểm đếm nguyên liệu cuối ca thành công"));
     }
 
     @PostMapping("/wastages")
