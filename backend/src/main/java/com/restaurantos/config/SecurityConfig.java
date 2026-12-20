@@ -119,7 +119,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/reservations", "/api/v1/reservations/cancel-by-code").permitAll()
                         // Manage-link token from the confirmation email (token itself is the credential,
                         // validated + expiry-checked in the service layer)
-                        .requestMatchers(HttpMethod.GET, "/api/v1/reservations/manage/*").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/reservations/manage/*", "/api/v1/reservations/manage/*/slots").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/reservations/manage/*/cancel", "/api/v1/reservations/manage/*/reschedule").permitAll()
                         .requestMatchers("/api/v1/reservations/**").authenticated()
 

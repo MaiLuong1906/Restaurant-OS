@@ -222,6 +222,10 @@ class ReservationEmailConfirmationTest {
                 reservationService.cancelReservationByManageToken("raw-token-abc", null);
         assertEquals(ReservationStatus.CANCELLED, cancelled.status());
         assertEquals(TableStatus.VACANT, table.getStatus());
+        // Token invalidated and cancellation confirmation email sent.
+        assertNull(reservation.getManageTokenHash());
+        assertNull(reservation.getManageTokenExpiresAt());
+        verify(confirmationEmailService).sendCancellation(reservation);
 
         BusinessException second = assertThrows(BusinessException.class,
                 () -> reservationService.cancelReservationByManageToken("raw-token-abc", null));
@@ -256,10 +260,12 @@ class ReservationEmailConfirmationTest {
     }
 
     @Test
-    void manageToken_rescheduleUpdatesTimeExpiryAndResendsEmail() throws Exception {
+    void manageToken_rescheduleRotatesTokenAndSendsNewTimeEmail() throws Exception {
         TableReservationEntity reservation =
                 reservationWithToken("raw-token-abc", futureSlot);
-        Instant newSlot = futureSlot.plus(2, ChronoUnit.DAYS);
+        Instant newSlot = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
+                .plusDays(2).atTime(18, 0)
+                .atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
         when(reservationRepository.findByManageTokenHash(sha256("raw-token-abc")))
                 .thenReturn(Optional.of(reservation));
         when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table));
@@ -273,7 +279,91 @@ class ReservationEmailConfirmationTest {
 
         assertEquals(newSlot, updated.reservationTime());
         assertEquals(newSlot, updated.manageTokenExpiresAt());
-        verify(confirmationEmailService).sendConfirmation(reservation, "raw-token-abc");
+        // Token rotated: old emailed links die, new email carries the new token.
+        assertNotEquals(sha256("raw-token-abc"), reservation.getManageTokenHash());
+        org.mockito.ArgumentCaptor<String> newToken =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(confirmationEmailService).sendRescheduledConfirmation(
+                org.mockito.ArgumentMatchers.eq(reservation), newToken.capture(),
+                org.mockito.ArgumentMatchers.eq(futureSlot));
+        assertNotEquals("raw-token-abc", newToken.getValue());
+        assertEquals(sha256(newToken.getValue()), reservation.getManageTokenHash());
+    }
+
+    @Test
+    void manageToken_slotsAreOpeningHoursAndMarkConflictsUnavailable() throws Exception {
+        TableReservationEntity reservation =
+                reservationWithToken("raw-token-abc", futureSlot);
+        when(reservationRepository.findByManageTokenHash(sha256("raw-token-abc")))
+                .thenReturn(Optional.of(reservation));
+        // Only the 18:00 slot conflicts with another booking on this table.
+        when(reservationRepository.existsConflictForTableExcluding(any(), any(), any(), any(), any()))
+                .thenAnswer(inv -> {
+                    Instant windowEnd = inv.getArgument(3);
+                    Instant slot1800 = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
+                            .plusDays(1).atTime(18, 0)
+                            .atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+                    return windowEnd.equals(slot1800.plus(2, ChronoUnit.HOURS));
+                });
+
+        var slots = reservationService.getManageTimeSlots("raw-token-abc",
+                java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(1));
+
+        assertEquals(25, slots.size());
+        assertEquals("10:00", slots.get(0).time());
+        assertEquals("22:00", slots.get(slots.size() - 1).time());
+        assertTrue(slots.stream().filter(slot -> slot.time().equals("17:30"))
+                .findFirst().orElseThrow().available());
+        assertFalse(slots.stream().filter(slot -> slot.time().equals("18:00"))
+                .findFirst().orElseThrow().available());
+    }
+
+    @Test
+    void manageToken_rescheduleRejectsClosedHour() throws Exception {
+        TableReservationEntity reservation =
+                reservationWithToken("raw-token-abc", futureSlot);
+        when(reservationRepository.findByManageTokenHash(sha256("raw-token-abc")))
+                .thenReturn(Optional.of(reservation));
+        Instant closedHour = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
+                .plusDays(1).atTime(23, 0)
+                .atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> reservationService.rescheduleReservationByManageToken(
+                        "raw-token-abc", new RescheduleReservationRequest(closedHour)));
+        assertEquals("INVALID_RESERVATION_TIME", ex.getErrorCode());
+    }
+
+    @Test
+    void emailService_rescheduleAndCancellationBodies() {
+        ReservationConfirmationEmailService service = new ReservationConfirmationEmailService(
+                false, "", "", "https://demo.example.com", null);
+        TableReservationEntity reservation = TableReservationEntity.builder()
+                .id(UUID.randomUUID()).table(table)
+                .customerName("Nguyễn Văn An").customerPhone("0901234567")
+                .customerEmail("an.nguyen@example.com").shortCode("K7QX2M")
+                .guestCount(4).reservationTime(futureSlot.plus(1, ChronoUnit.DAYS))
+                .status(ReservationStatus.CONFIRMED).build();
+
+        String rescheduled = service.buildRescheduledBody(
+                reservation, "new-raw-token", futureSlot);
+        assertTrue(rescheduled.contains("đổi giờ thành công"));
+        assertTrue(rescheduled.contains("Giờ cũ"));
+        assertTrue(rescheduled.contains("Giờ mới"));
+        assertTrue(rescheduled.contains(
+                "https://demo.example.com/reservations/manage/new-raw-token?action=cancel"));
+        assertTrue(service.buildRescheduledSubject(reservation).contains("Đã đổi giờ đặt bàn K7QX2M"));
+        assertTrue(service.buildRescheduledHtmlBody(reservation, "new-raw-token", futureSlot)
+                .contains("Đổi giờ đặt bàn"));
+
+        reservation.setStatus(ReservationStatus.CANCELLED);
+        reservation.setCancelReason("Gia đình có việc đột xuất");
+        String cancelled = service.buildCancellationBody(reservation);
+        assertTrue(cancelled.contains("hủy thành công"));
+        assertTrue(cancelled.contains("Gia đình có việc đột xuất"));
+        assertFalse(cancelled.contains("/reservations/manage/"));
+        assertTrue(service.buildCancellationSubject(reservation).contains("Đã hủy đặt bàn K7QX2M"));
+        assertTrue(service.buildCancellationHtmlBody(reservation).contains("Đặt bàn mới"));
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.restaurantos.service.impl;
 import com.restaurantos.dto.reservation.AvailableTableResponse;
 import com.restaurantos.dto.reservation.CancelReservationRequest;
 import com.restaurantos.dto.reservation.GuestCancelReservationRequest;
+import com.restaurantos.dto.reservation.ManageTimeSlotResponse;
 import com.restaurantos.dto.reservation.CreateReservationRequest;
 import com.restaurantos.dto.reservation.DiningZoneResponse;
 import com.restaurantos.dto.reservation.PosTableEvent;
@@ -46,6 +47,7 @@ import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -74,6 +76,13 @@ public class ReservationServiceImpl implements ReservationService {
     private static final String SHORT_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final int SHORT_CODE_LENGTH = 6;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    /** First bookable start time offered on the manage-link reschedule page. */
+    static final LocalTime FIRST_SLOT_TIME = LocalTime.of(10, 0);
+    /** Last bookable start time; the kitchen serves until 22:30. */
+    static final LocalTime LAST_SLOT_TIME = LocalTime.of(22, 0);
+    static final Duration SLOT_STEP = Duration.ofMinutes(30);
+    /** How far ahead a guest may move a booking through the manage link. */
+    static final int MAX_RESCHEDULE_DAYS_AHEAD = 30;
 
     private final TableReservationRepository reservationRepository;
     private final RestaurantTableRepository tableRepository;
@@ -467,15 +476,70 @@ public class ReservationServiceImpl implements ReservationService {
         reservation.setCancelledAt(Instant.now());
         String reason = request != null ? normalizeBlankToNull(request.reason()) : null;
         reservation.setCancelReason(reason != null ? reason : "Khách hủy qua link email");
+        // Invalidate the manage token: the emailed link must not work again.
+        reservation.setManageTokenHash(null);
+        reservation.setManageTokenExpiresAt(null);
 
         TableReservationEntity saved = reservationRepository.save(reservation);
         RestaurantTableEntity lockedTable = releaseAssociatedTable(reservation);
         if (lockedTable != null) {
             publishPosTableEventAfterCommit("RESERVATION_CANCELLED", lockedTable, saved);
         }
+        sendEmailAfterCommit(saved, () -> confirmationEmailService.sendCancellation(saved));
         log.info("Guest cancelled reservation id={} shortCode={} via manage link",
                 saved.getId(), saved.getShortCode());
         return toPublicResponse(saved);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ManageTimeSlotResponse> getManageTimeSlots(String token, LocalDate date) {
+        TableReservationEntity reservation = resolveManageToken(token);
+        if (reservation.getStatus() == ReservationStatus.CANCELLED) {
+            throw BusinessException.conflict(
+                    "RESERVATION_ALREADY_CANCELLED",
+                    "Đơn đặt bàn này đã được hủy trước đó, không thể đổi giờ");
+        }
+        ensureEditableStatus(reservation);
+        if (reservation.getTable() == null) {
+            throw BusinessException.unprocessable("TABLE_NOT_ASSIGNED", "Đơn đặt bàn chưa được gán bàn cụ thể");
+        }
+        LocalDate today = LocalDate.now(RESTAURANT_ZONE);
+        LocalDate slotDate = date != null ? date : today;
+        if (slotDate.isBefore(today) || slotDate.isAfter(today.plusDays(MAX_RESCHEDULE_DAYS_AHEAD))) {
+            throw BusinessException.badRequest(
+                    "INVALID_RESERVATION_DATE",
+                    "Chỉ đổi giờ được trong vòng " + MAX_RESCHEDULE_DAYS_AHEAD + " ngày tới");
+        }
+
+        RestaurantTableEntity table = reservation.getTable();
+        Instant now = Instant.now();
+        List<ManageTimeSlotResponse> slots = new ArrayList<>();
+        for (LocalTime time = FIRST_SLOT_TIME; !time.isAfter(LAST_SLOT_TIME);
+             time = time.plus(SLOT_STEP)) {
+            Instant slotStart = slotDate.atTime(time).atZone(RESTAURANT_ZONE).toInstant();
+            boolean available = slotStart.isAfter(now)
+                    && !slotStart.equals(reservation.getReservationTime())
+                    && isSlotAvailable(table, reservation, slotStart, now);
+            slots.add(new ManageTimeSlotResponse(
+                    time.toString(), slotStart, available));
+        }
+        return slots;
+    }
+
+    private boolean isSlotAvailable(
+            RestaurantTableEntity table, TableReservationEntity reservation, Instant slotStart, Instant now) {
+        if (table.getCapacity() < reservation.getGuestCount()) {
+            return false;
+        }
+        boolean isImmediateWindow = slotStart.isBefore(now.plus(IMMEDIATE_WINDOW));
+        if (isImmediateWindow && table.getStatus() != TableStatus.VACANT
+                && table.getStatus() != TableStatus.RESERVED) {
+            return false;
+        }
+        return !reservationRepository.existsConflictForTableExcluding(
+                table.getId(), reservation.getId(),
+                slotStart.minus(CONFLICT_WINDOW), slotStart.plus(CONFLICT_WINDOW), ACTIVE_STATUSES);
     }
 
     @Override
@@ -494,16 +558,29 @@ public class ReservationServiceImpl implements ReservationService {
             throw BusinessException.badRequest(
                     "INVALID_RESERVATION_TIME", "Thời gian đặt bàn mới phải ở tương lai");
         }
+        validateManageSlotTime(request.newReservationTime());
+        if (request.newReservationTime().equals(reservation.getReservationTime())) {
+            throw BusinessException.badRequest(
+                    "INVALID_RESERVATION_TIME", "Giờ mới đang trùng với giờ đặt hiện tại");
+        }
         if (reservation.getTable() == null) {
             throw BusinessException.unprocessable("TABLE_NOT_ASSIGNED", "Đơn đặt bàn chưa được gán bàn cụ thể");
         }
 
+        // Locking the table row serializes concurrent reschedules onto the
+        // same table; the conflict check below then sees the winner's new
+        // time, so two guests cannot take the same slot.
         RestaurantTableEntity table = tableRepository.findByIdForUpdate(reservation.getTable().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bàn gắn với đơn đặt bàn"));
         validateTableForReservation(
                 table, reservation.getGuestCount(), request.newReservationTime(), reservation.getId());
 
+        Instant previousTime = reservation.getReservationTime();
+        // Rotate the manage token: links in earlier emails stop working,
+        // the reschedule confirmation email carries the only live links.
+        String rawManageToken = generateManageToken();
         reservation.setReservationTime(request.newReservationTime());
+        reservation.setManageTokenHash(hashManageToken(rawManageToken));
         reservation.setManageTokenExpiresAt(request.newReservationTime());
         TableReservationEntity saved = reservationRepository.save(reservation);
 
@@ -512,10 +589,31 @@ public class ReservationServiceImpl implements ReservationService {
             tableRepository.save(table);
         }
         publishPosTableEventAfterCommit("RESERVATION_UPDATED", table, saved);
-        sendConfirmationEmailAfterCommit(saved, token.trim());
+        sendEmailAfterCommit(saved,
+                () -> confirmationEmailService.sendRescheduledConfirmation(saved, rawManageToken, previousTime));
         log.info("Guest rescheduled reservation id={} shortCode={} via manage link",
                 saved.getId(), saved.getShortCode());
         return toPublicResponse(saved);
+    }
+
+    /**
+     * Server-side guard mirroring the slot list: a reschedule target must be
+     * a 30-minute slot inside opening hours, never a closed or odd hour,
+     * even if the request bypasses the manage page.
+     */
+    private void validateManageSlotTime(Instant newReservationTime) {
+        var local = newReservationTime.atZone(RESTAURANT_ZONE);
+        LocalTime time = local.toLocalTime();
+        boolean aligned = time.getMinute() % SLOT_STEP.toMinutes() == 0
+                && time.getSecond() == 0 && time.getNano() == 0;
+        LocalDate today = LocalDate.now(RESTAURANT_ZONE);
+        if (!aligned || time.isBefore(FIRST_SLOT_TIME) || time.isAfter(LAST_SLOT_TIME)
+                || local.toLocalDate().isAfter(today.plusDays(MAX_RESCHEDULE_DAYS_AHEAD))) {
+            throw BusinessException.badRequest(
+                    "INVALID_RESERVATION_TIME",
+                    "Giờ đặt bàn mới phải nằm trong khung giờ nhà hàng nhận đặt ("
+                            + FIRST_SLOT_TIME + "–" + LAST_SLOT_TIME + ", cách nhau 30 phút)");
+        }
     }
 
     private TableReservationEntity resolveManageToken(String token) {
@@ -573,15 +671,20 @@ public class ReservationServiceImpl implements ReservationService {
     }
 
     private void sendConfirmationEmailAfterCommit(TableReservationEntity reservation, String rawManageToken) {
+        sendEmailAfterCommit(reservation,
+                () -> confirmationEmailService.sendConfirmation(reservation, rawManageToken));
+    }
+
+    private void sendEmailAfterCommit(TableReservationEntity reservation, Runnable emailAction) {
         if (confirmationEmailService == null || normalizeBlankToNull(reservation.getCustomerEmail()) == null) {
             return;
         }
         Runnable sendAction = () -> {
             try {
-                confirmationEmailService.sendConfirmation(reservation, rawManageToken);
+                emailAction.run();
             } catch (Exception ex) {
                 // A mail failure must never fail the reservation itself.
-                log.warn("Failed to send confirmation email for reservation id={} shortCode={}: {}",
+                log.warn("Failed to send reservation email for reservation id={} shortCode={}: {}",
                         reservation.getId(), reservation.getShortCode(), ex.getMessage());
             }
         };

@@ -7,6 +7,7 @@ import com.restaurantos.dto.reservation.CreateReservationRequest;
 import com.restaurantos.dto.reservation.PublicReservationResponse;
 import com.restaurantos.dto.reservation.RescheduleReservationRequest;
 import com.restaurantos.dto.reservation.DiningZoneResponse;
+import com.restaurantos.dto.reservation.ManageTimeSlotResponse;
 import com.restaurantos.dto.reservation.ReservationResponse;
 import com.restaurantos.dto.reservation.UpdateReservationRequest;
 import com.restaurantos.enums.ReservationStatus;
@@ -43,6 +44,9 @@ public interface ReservationService {
 
     /** Guest cancels their own reservation through the email manage-link token. */
     PublicReservationResponse cancelReservationByManageToken(String token, CancelReservationRequest request);
+
+    /** Bookable start-time slots for one date, for the email manage-link reschedule page. */
+    List<ManageTimeSlotResponse> getManageTimeSlots(String token, LocalDate date);
 
     /** Guest reschedules their own reservation through the email manage-link token. */
     PublicReservationResponse rescheduleReservationByManageToken(String token, RescheduleReservationRequest request);

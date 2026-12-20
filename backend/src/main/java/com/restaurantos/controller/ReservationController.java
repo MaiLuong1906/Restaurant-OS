@@ -3,6 +3,8 @@ package com.restaurantos.controller;
 import com.restaurantos.common.dto.ApiResponse;
 import com.restaurantos.dto.reservation.*;
 import com.restaurantos.enums.ReservationStatus;
+import com.restaurantos.security.ManageLinkRateLimiter;
+import jakarta.servlet.http.HttpServletRequest;
 import com.restaurantos.service.ReservationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -27,6 +29,7 @@ import java.util.UUID;
 public class ReservationController {
 
     private final ReservationService reservationService;
+    private final ManageLinkRateLimiter manageLinkRateLimiter;
 
     @GetMapping("/zones")
     @PreAuthorize("hasAuthority('TABLE:RESERVATION:VIEW')")
@@ -112,18 +115,38 @@ public class ReservationController {
     @GetMapping("/manage/{token}")
     @Operation(summary = "Khách xem đơn đặt bàn qua link email (thông tin đã che một phần)")
     public ResponseEntity<ApiResponse<PublicReservationResponse>> getReservationByManageToken(
-            @PathVariable String token
+            @PathVariable String token,
+            HttpServletRequest httpRequest
     ) {
+        manageLinkRateLimiter.check(clientKey(httpRequest), false);
         PublicReservationResponse detail = reservationService.getReservationByManageToken(token);
         return manageResponse(detail, "Lấy thông tin đặt bàn thành công");
+    }
+
+    @GetMapping("/manage/{token}/slots")
+    @Operation(summary = "Khung giờ còn trống để khách đổi giờ qua link email")
+    public ResponseEntity<ApiResponse<List<ManageTimeSlotResponse>>> getManageTimeSlots(
+            @PathVariable String token,
+            @RequestParam(value = "date", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            HttpServletRequest httpRequest
+    ) {
+        manageLinkRateLimiter.check(clientKey(httpRequest), false);
+        List<ManageTimeSlotResponse> slots = reservationService.getManageTimeSlots(token, date);
+        return ResponseEntity.ok()
+                .header("Referrer-Policy", "no-referrer")
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(slots, "Lấy khung giờ trống thành công"));
     }
 
     @PostMapping("/manage/{token}/cancel")
     @Operation(summary = "Khách hủy đơn đặt bàn qua link email")
     public ResponseEntity<ApiResponse<PublicReservationResponse>> cancelReservationByManageToken(
             @PathVariable String token,
-            @Valid @RequestBody(required = false) CancelReservationRequest request
+            @Valid @RequestBody(required = false) CancelReservationRequest request,
+            HttpServletRequest httpRequest
     ) {
+        manageLinkRateLimiter.check(clientKey(httpRequest), true);
         PublicReservationResponse cancelled = reservationService.cancelReservationByManageToken(token, request);
         return manageResponse(cancelled, "Hủy đặt bàn thành công");
     }
@@ -132,10 +155,21 @@ public class ReservationController {
     @Operation(summary = "Khách đổi giờ đặt bàn qua link email")
     public ResponseEntity<ApiResponse<PublicReservationResponse>> rescheduleReservationByManageToken(
             @PathVariable String token,
-            @Valid @RequestBody RescheduleReservationRequest request
+            @Valid @RequestBody RescheduleReservationRequest request,
+            HttpServletRequest httpRequest
     ) {
+        manageLinkRateLimiter.check(clientKey(httpRequest), true);
         PublicReservationResponse updated = reservationService.rescheduleReservationByManageToken(token, request);
         return manageResponse(updated, "Đổi giờ đặt bàn thành công");
+    }
+
+    /** Rate-limit key: first forwarded address behind the tunnel/proxy. */
+    private String clientKey(HttpServletRequest request) {
+        String forwarded = request.getHeader("X-Forwarded-For");
+        if (forwarded != null && !forwarded.isBlank()) {
+            return forwarded.split(",")[0].trim();
+        }
+        return request.getRemoteAddr();
     }
 
     @PostMapping("/{id}/cancel")

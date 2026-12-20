@@ -15,6 +15,7 @@ import com.restaurantos.exception.GlobalExceptionHandler;
 import com.restaurantos.repository.UserRepository;
 import com.restaurantos.security.JwtAuthenticationFilter;
 import com.restaurantos.security.JwtTokenProvider;
+import com.restaurantos.security.ManageLinkRateLimiter;
 import com.restaurantos.service.ReservationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +55,9 @@ class GuestReservationSecurityTest {
 
     @MockBean
     private JwtTokenProvider jwtTokenProvider;
+
+    @MockBean
+    private ManageLinkRateLimiter manageLinkRateLimiter;
 
     @MockBean
     private UserRepository userRepository;
