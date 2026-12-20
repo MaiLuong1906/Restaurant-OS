@@ -26,6 +26,8 @@ interface ReservationItem {
   source?: string | null;
   createdBy?: string | null;
   createdAt?: string | null;
+  customerEmail?: string | null;
+  shortCode?: string | null;
 }
 
 interface TableOption {
@@ -399,7 +401,7 @@ export default function AdminReservationsPage() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm tên khách hoặc SĐT..."
+              placeholder="Tìm mã ngắn, tên khách hoặc SĐT..."
               className="w-full rounded-xl border border-[#E9E4DC] bg-[#F6F4F0] py-2 pl-9 pr-3 text-sm text-[#141210] placeholder:text-[#7A6A58] focus:border-[#8C1D2C] focus:outline-none"
             />
           </div>
@@ -478,11 +480,11 @@ export default function AdminReservationsPage() {
                         <tr key={item.id} className="border-b border-[#E9E4DC]/70 hover:bg-[#F6F4F0]/50">
                           <td className="px-3 py-2 font-mono text-xs text-[#2B2118]">
                             <div className="flex items-center gap-1">
-                              <span>{item.id.slice(-8)}</span>
+                              <span className="font-bold tracking-wide">{item.shortCode ?? item.id.slice(-8)}</span>
                               <button
                                 type="button"
-                                onClick={() => void handleCopy(item.id)}
-                                title="Sao chép mã đầy đủ"
+                                onClick={() => void handleCopy(item.shortCode ?? item.id)}
+                                title="Sao chép mã đặt bàn"
                                 className="rounded p-1 text-[#7A6A58] hover:bg-[#E9E4DC]/60"
                               >
                                 {copiedId === item.id ? (
@@ -549,7 +551,8 @@ export default function AdminReservationsPage() {
                         </span>
                       </div>
                       <div className="text-xs text-[#6F6659]">
-                        {item.customerPhone} · {formatTableCompact(item)} · {item.guestCount} khách
+                        Mã <span className="font-mono font-bold text-[#141210]">{item.shortCode ?? item.id.slice(-8)}</span>
+                        {' · '}{item.customerPhone} · {formatTableCompact(item)} · {item.guestCount} khách
                       </div>
                       <div className="text-xs text-[#7A6A58]">
                         {formatDateTimeVn(item.reservationTime)} ({getRelativeLabel(item.reservationTime)}) ·{' '}

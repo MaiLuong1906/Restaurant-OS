@@ -64,6 +64,7 @@ def test_final_text_guard_strips_markdown_heading():
 
 
 from services.chat_engine import (
+    apply_booking_single_question_guard,
     allergy_safe_lead,
     apply_booking_single_question_guard,
     detect_declared_allergen,
@@ -418,3 +419,121 @@ def test_location_card_survives_nbsp_and_intent_keywords():
     assert should_emit_location_card("chỉ đường giúp tôi", "Dạ bạn xem bản đồ nhé.") is True
     assert should_emit_location_card("quán có món gì ngon", "Bạn thử phở bò nhé.") is False
     assert should_emit_location_card("quán ở đâu", "") is False
+
+
+def test_proxy_booking_name_keeps_full_name():
+    engine = _booking_engine()
+    assert engine._extract_slots_from_message("Bạn tôi tên Minh Anh")["name"] == "Minh Anh"
+    assert engine._extract_slots_from_message(
+        "Bạn tôi tên Minh Anh, số điện thoại 0901234567"
+    )["name"] == "Minh Anh"
+    assert engine._extract_slots_from_message("Tôi tên Minh Anh")["name"] == "Minh Anh"
+    assert engine._extract_slots_from_message("Tên tôi là Nguyễn Xuân Huy")["name"] == "Nguyễn Xuân Huy"
+
+
+def test_info_question_is_never_guest_name_and_name_step_asks_again():
+    engine = _booking_engine()
+    _preset_booking_session(engine)
+    # Câu hỏi thông tin trong lúc đang đặt bàn không thành họ tên
+    engine._simulate_tool_decision("quán ở vị trí nào", session_id="s1")
+    assert "name" not in engine._session_slots["s1"]
+    # Chọn bàn khi chưa có tên -> hỏi họ tên đúng bước, chờ trả lời tên
+    assert engine._simulate_tool_decision("chọn Bàn 02", session_id="s1") is None
+    assert engine._session_slots["s1"].get("missing_name_for_booking") is True
+    assert engine._session_slots["s1"].get("awaiting_name_for_booking") is True
+    # Hỏi thông tin chen giữa vẫn không thành tên
+    engine._simulate_tool_decision("quán ở vị trí nào", session_id="s1")
+    assert "name" not in engine._session_slots["s1"]
+    # Trả lời đúng bước hỏi tên -> nhận nguyên họ tên
+    assert engine._simulate_tool_decision("Minh Anh", session_id="s1") is None
+    assert engine._session_slots["s1"].get("name") == "Minh Anh"
+
+
+def test_bare_name_without_name_step_is_not_inferred():
+    engine = _booking_engine()
+    _preset_booking_session(engine)
+    engine._simulate_tool_decision("Minh Anh", session_id="s1")
+    assert "name" not in engine._session_slots["s1"]
+
+
+def test_short_code_lookup_keeps_short_code():
+    engine = _booking_engine()
+    msg = "Kiểm tra giúp tôi đặt bàn mã Q3ESD4 còn hiệu lực không?"
+    assert engine._extract_booking_code_from_message(msg) == "Q3ESD4"
+    assert engine._is_booking_lookup_intent(msg.lower())
+    reply = apply_final_text_guards(
+        msg,
+        f"Dạ đơn đặt bàn mã {FAKE_UUID} của bạn trạng thái CONFIRMED ạ.",
+    )
+    assert "Q3ESD4" in reply
+    assert FAKE_UUID not in reply
+
+
+def test_cancel_by_short_code_with_phone_decision():
+    engine = _booking_engine()
+    decision = engine._simulate_tool_decision(
+        "Tôi muốn hủy đặt bàn mã Q3ESD4, số điện thoại 0901234567",
+        session_id="s-cancel-short",
+    )
+    assert decision["name"] == "cancel_booking"
+    assert decision["arguments"]["booking_code"] == "Q3ESD4"
+    assert decision["arguments"]["phone"] == "0901234567"
+
+
+def test_saved_personal_info_needs_confirmation_before_new_booking():
+    engine = _booking_engine()
+    _preset_booking_session(
+        engine,
+        name="Minh Anh",
+        phone="0901234567",
+        email="old@example.com",
+        personal_info_needs_confirmation=True,
+        last_booking_code=FAKE_UUID,
+        last_booking_snapshot={"booking_code": FAKE_UUID, "short_code": "Q3ESD4"},
+    )
+    # Chọn bàn mới: chưa tạo đơn, phải xác nhận thông tin cũ trước
+    assert engine._simulate_tool_decision("chọn Bàn 02", session_id="s1") is None
+    assert engine._session_slots["s1"].get("confirm_saved_info_prompt") is True
+    assert engine._session_slots["s1"].get("awaiting_saved_info_confirmation") is True
+    # Khách xác nhận dùng lại -> mới tạo đơn với thông tin đã xác nhận
+    decision = engine._simulate_tool_decision("xác nhận dùng lại", session_id="s1")
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["name"] == "Minh Anh"
+    assert decision["arguments"]["phone"] == "0901234567"
+    assert decision["arguments"]["email"] == "old@example.com"
+    assert decision["arguments"]["table_id"] == "id-ban-02"
+
+
+def test_new_identity_replaces_saved_info_and_asks_email_again():
+    engine = _booking_engine()
+    _preset_booking_session(
+        engine,
+        name="Minh Anh",
+        phone="0901234567",
+        email="old@example.com",
+        personal_info_needs_confirmation=True,
+        awaiting_saved_info_confirmation=True,
+        last_booking_code=FAKE_UUID,
+    )
+    assert engine._simulate_tool_decision(
+        "Tên tôi là Nguyễn Xuân Huy, số điện thoại 0912345678", session_id="s1"
+    ) is None
+    assert engine._session_slots["s1"].get("ask_email_for_booking") is True
+    assert engine._session_slots["s1"].get("personal_info_needs_confirmation") is False
+    decision = engine._simulate_tool_decision("bỏ qua", session_id="s1")
+    assert decision["name"] == "create_booking"
+    assert decision["arguments"]["name"] == "Nguyễn Xuân Huy"
+    assert decision["arguments"]["phone"] == "0912345678"
+    assert decision["arguments"]["email"] is None
+
+
+def test_booking_reply_without_table_list_forces_table_choices():
+    tables = [
+        {"name": "Bàn 01 (Tầng 1 - Sảnh Chính)", "capacity": 4},
+        {"name": "Bàn 02 (Tầng 1 - Sảnh Chính)", "capacity": 4},
+    ]
+    out = apply_booking_single_question_guard(
+        "Dạ còn nhiều bàn trống, bạn cho mình biết họ tên nhé?", tables, "20:00", 2, False
+    )
+    assert "Bàn 01" in out and "chọn bàn nào" in out
+    assert "họ tên" not in out

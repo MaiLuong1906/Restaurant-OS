@@ -211,7 +211,14 @@ export function getOrCreateSessionId(): string {
   }
 
   try {
-    const existing = localStorage.getItem(SESSION_STORAGE_KEY);
+    // Phiên theo tab: đóng tab/mở trình duyệt mới là phiên mới, không tự
+    // nhớ họ tên/SĐT/email của lần đặt trước. Xóa khóa cũ ở localStorage.
+    try {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    } catch {
+      // bỏ qua nếu localStorage bị chặn
+    }
+    const existing = sessionStorage.getItem(SESSION_STORAGE_KEY);
     if (existing && existing.length >= 32) {
       return existing;
     }
@@ -228,7 +235,7 @@ export function getOrCreateSessionId(): string {
       });
     }
 
-    localStorage.setItem(SESSION_STORAGE_KEY, newId);
+    sessionStorage.setItem(SESSION_STORAGE_KEY, newId);
     return newId;
   } catch {
     return '00000000-0000-4000-8000-000000000000';

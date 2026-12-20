@@ -448,6 +448,37 @@ class ReservationServiceImplTest {
     }
 
     @Test
+    void cancelReservationByShortCode_withMatchingPhone_cancels() {
+        table03.setStatus(TableStatus.RESERVED);
+        UUID resId = UUID.randomUUID();
+        TableReservationEntity entity = TableReservationEntity.builder()
+                .id(resId)
+                .table(table03)
+                .customerName("Khách Hủy Mã Ngắn")
+                .customerPhone("0901234567")
+                .shortCode("Q3ESD4")
+                .guestCount(2)
+                .reservationTime(futureSlot)
+                .depositAmount(0L)
+                .status(ReservationStatus.CONFIRMED)
+                .build();
+
+        when(reservationRepository.findByShortCodeWithTableAndZone("Q3ESD4")).thenReturn(Optional.of(entity));
+        when(reservationRepository.save(any(TableReservationEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(tableRepository.findByIdForUpdate(tableId)).thenReturn(Optional.of(table03));
+        when(reservationRepository.existsUpcomingActiveReservationForTable(eq(tableId), eq(resId), anySet(), any()))
+                .thenReturn(false);
+
+        ReservationResponse res = reservationService.cancelReservationByCode(
+                new GuestCancelReservationRequest("q3esd4", "0901234567", null),
+                null
+        );
+
+        assertEquals(ReservationStatus.CANCELLED, res.status());
+        assertEquals("Q3ESD4", res.shortCode());
+    }
+
+    @Test
     void cancelReservationByCode_notFound_throwsResourceNotFound() {
         UUID resId = UUID.randomUUID();
         when(reservationRepository.findByIdWithTableAndZone(resId)).thenReturn(Optional.empty());

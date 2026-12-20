@@ -26,6 +26,14 @@ public interface TableReservationRepository
             SELECT r FROM TableReservationEntity r
             LEFT JOIN FETCH r.table t
             LEFT JOIN FETCH t.zone
+            WHERE r.shortCode = :shortCode
+            """)
+    Optional<TableReservationEntity> findByShortCodeWithTableAndZone(@Param("shortCode") String shortCode);
+
+    @Query("""
+            SELECT r FROM TableReservationEntity r
+            LEFT JOIN FETCH r.table t
+            LEFT JOIN FETCH t.zone
             WHERE r.manageTokenHash = :manageTokenHash
             """)
     Optional<TableReservationEntity> findByManageTokenHash(@Param("manageTokenHash") String manageTokenHash);

@@ -38,8 +38,22 @@ describe('AiChatWidget & AI Client Tests', () => {
       },
     };
 
+    const sessionStore: Record<string, string> = {};
+    const sessionStorageStub = {
+      getItem: (k: string) => sessionStore[k] || null,
+      setItem: (k: string, v: string) => {
+        sessionStore[k] = v;
+      },
+      removeItem: (k: string) => {
+        delete sessionStore[k];
+      },
+      clear: () => {
+        for (const k of Object.keys(sessionStore)) delete sessionStore[k];
+      },
+    };
     vi.stubGlobal('localStorage', storageStub);
-    vi.stubGlobal('window', { localStorage: storageStub });
+    vi.stubGlobal('sessionStorage', sessionStorageStub);
+    vi.stubGlobal('window', { localStorage: storageStub, sessionStorage: sessionStorageStub });
   });
 
   afterEach(() => {
@@ -48,20 +62,20 @@ describe('AiChatWidget & AI Client Tests', () => {
   });
 
   describe('Group A: Executable logic tests', () => {
-    it('creates a valid RFC4122 v4 UUID and persists in localStorage', () => {
-      localStorage.removeItem('phoco_ai_session_id');
+    it('creates a valid RFC4122 v4 UUID and persists per tab in sessionStorage', () => {
+      sessionStorage.removeItem('phoco_ai_session_id');
       const id1 = getOrCreateSessionId();
       const v4Regex =
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
       expect(id1).toMatch(v4Regex);
-      expect(localStorage.getItem('phoco_ai_session_id')).toBe(id1);
+      expect(sessionStorage.getItem('phoco_ai_session_id')).toBe(id1);
 
       // Persistence
       const id2 = getOrCreateSessionId();
       expect(id2).toBe(id1);
 
       // Fresh generation after removal
-      localStorage.removeItem('phoco_ai_session_id');
+      sessionStorage.removeItem('phoco_ai_session_id');
       const id3 = getOrCreateSessionId();
       expect(id3).toMatch(v4Regex);
       expect(id3).not.toBe(id1);

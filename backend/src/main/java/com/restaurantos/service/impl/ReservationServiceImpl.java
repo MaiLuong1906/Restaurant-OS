@@ -200,7 +200,9 @@ public class ReservationServiceImpl implements ReservationService {
                 String pattern = "%" + keyword.toLowerCase() + "%";
                 predicates.add(cb.or(
                         cb.like(cb.lower(root.get("customerName")), pattern),
-                        cb.like(cb.lower(root.get("customerPhone")), pattern)
+                        cb.like(cb.lower(root.get("customerPhone")), pattern),
+                        cb.like(cb.lower(root.get("shortCode")), pattern),
+                        cb.like(cb.lower(root.get("customerEmail")), pattern)
                 ));
             }
 
@@ -383,15 +385,21 @@ public class ReservationServiceImpl implements ReservationService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ReservationResponse cancelReservationByCode(GuestCancelReservationRequest request, String idempotencyKey) {
-        UUID reservationId;
+        String bookingCode = request.bookingCode().trim();
+        TableReservationEntity reservation;
         try {
-            reservationId = UUID.fromString(request.bookingCode().trim());
+            UUID reservationId = UUID.fromString(bookingCode);
+            reservation = reservationRepository.findByIdWithTableAndZone(reservationId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn đặt bàn với mã: " + request.bookingCode()));
         } catch (IllegalArgumentException ex) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "INVALID_BOOKING_CODE", "Mã đặt bàn không hợp lệ");
+            // Mã ngắn 6 ký tự trên thẻ đặt bàn (bảng chữ bỏ I/O/0/1 dễ nhầm)
+            String shortCode = bookingCode.toUpperCase(java.util.Locale.ROOT);
+            if (!shortCode.matches("[A-HJ-NP-Z2-9]{6}")) {
+                throw new BusinessException(HttpStatus.BAD_REQUEST, "INVALID_BOOKING_CODE", "Mã đặt bàn không hợp lệ");
+            }
+            reservation = reservationRepository.findByShortCodeWithTableAndZone(shortCode)
+                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn đặt bàn với mã: " + request.bookingCode()));
         }
-
-        TableReservationEntity reservation = reservationRepository.findByIdWithTableAndZone(reservationId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn đặt bàn với mã: " + request.bookingCode()));
 
         String storedPhone = reservation.getCustomerPhone() != null ? reservation.getCustomerPhone().replaceAll("\\s+", "") : "";
         String providedPhone = request.phone().replaceAll("\\s+", "");
