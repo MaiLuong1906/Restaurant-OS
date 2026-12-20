@@ -44,14 +44,26 @@ public final class OrderDtos {
             String notes,            // nullable – ghi chú riêng cho món
             String allergyNote,      // nullable
             String portionId,        // nullable – kích cỡ phần ăn (nếu có)
-            List<String> selectedOptionIds // nullable – danh sách ID option/topping đã chọn để BE tính phụ thu VND
+            List<String> selectedOptionIds, // nullable – danh sách ID option/topping đã chọn để BE tính phụ thu VND
+            String sourceTableId     // nullable – UUID bàn thực tế đã thêm món vào giỏ chung (dùng khi tách bàn)
     ) {
         public OrderItemRequest(String dishId, int quantity, String notes, String allergyNote) {
-            this(dishId, quantity, notes, allergyNote, null, null);
+            this(dishId, quantity, notes, allergyNote, null, null, null);
         }
 
         public OrderItemRequest(String dishId, int quantity, String notes, String allergyNote, String portionId) {
-            this(dishId, quantity, notes, allergyNote, portionId, null);
+            this(dishId, quantity, notes, allergyNote, portionId, null, null);
+        }
+
+        public OrderItemRequest(
+                String dishId,
+                int quantity,
+                String notes,
+                String allergyNote,
+                String portionId,
+                List<String> selectedOptionIds
+        ) {
+            this(dishId, quantity, notes, allergyNote, portionId, selectedOptionIds, null);
         }
     }
 

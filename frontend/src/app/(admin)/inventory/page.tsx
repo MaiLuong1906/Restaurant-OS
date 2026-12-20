@@ -203,25 +203,31 @@ export default function AdminInventoryPage() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0 flex-wrap">
-            <button
-              onClick={handleDeferredAction}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white text-stone-800 border border-stone-200 hover:bg-stone-50 rounded-lg shadow-2xs text-xs font-mono uppercase tracking-wider font-bold cursor-pointer transition-colors"
-            >
-              <CheckSquare className="h-4 w-4 text-stone-600" />
-              <span>Biên Bản Kiểm Kê (4 Mắt)</span>
-            </button>
-            <button
-              onClick={() => openStockInModal()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg shadow-xs text-xs font-mono uppercase tracking-wider font-bold cursor-pointer transition-colors"
-            >
-              <Truck className="h-4 w-4" />
-              <span>+ Nhập Kho</span>
-            </button>
+            {/* Tạm ẩn nút Biên Bản Kiểm Kê (4 Mắt) khi tính năng Kiểm kê đang ẩn */}
+            {false && (
+              <button
+                onClick={handleDeferredAction}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white text-stone-800 border border-stone-200 hover:bg-stone-50 rounded-lg shadow-2xs text-xs font-mono uppercase tracking-wider font-bold cursor-pointer transition-colors"
+              >
+                <CheckSquare className="h-4 w-4 text-stone-600" />
+                <span>Biên Bản Kiểm Kê (4 Mắt)</span>
+              </button>
+            )}
+            {/* Tạm ẩn nút + Nhập Kho theo yêu cầu ẩn UI nhập kho */}
+            {false && (
+              <button
+                onClick={() => openStockInModal()}
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-ops-brand hover:bg-ops-brand-dark text-white rounded-lg shadow-xs text-xs font-mono uppercase tracking-wider font-bold cursor-pointer transition-colors"
+              >
+                <Truck className="h-4 w-4" />
+                <span>+ Nhập Kho</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* 4 KPI Blocks */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* KPI Blocks */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           <KpiCard
             title="Tổng Giá Trị Kho Tồn"
             value={formatVND(totalInventoryValue)}
@@ -230,8 +236,8 @@ export default function AdminInventoryPage() {
           <KpiCard
             title="Cảnh Báo Chạm Ngưỡng An Toàn"
             value={<span className="text-rose-700">{lowStockCount} Mặt hàng</span>}
-            badge={{ text: 'PO khẩn', variant: 'danger' }}
-            subtext={<span className="text-rose-800 font-bold">Cần bổ sung đơn PO khẩn</span>}
+            badge={{ text: 'Sắp hết', variant: 'danger' }}
+            subtext={<span className="text-rose-800 font-bold">Cần nhập bổ sung nguyên liệu</span>}
           />
           <KpiCard
             title="Vòng Quay Tồn Kho (ITR)"
@@ -239,12 +245,15 @@ export default function AdminInventoryPage() {
             badge={{ text: 'Tốt', variant: 'success' }}
             subtext={<span className="text-emerald-700 font-bold">Tốc độ luân chuyển tốt</span>}
           />
-          <KpiCard
-            title="Sai Số Kiểm Kê Định Kỳ"
-            value={<span className="text-emerald-700">0.08%</span>}
-            badge={{ text: 'Chuẩn', variant: 'neutral' }}
-            subtext="Dưới ngưỡng trần cho phép (0.5%)"
-          />
+          {/* Tạm ẩn thẻ Sai Số Kiểm Kê Định Kỳ khi tính năng Kiểm kê đang ẩn */}
+          {false && (
+            <KpiCard
+              title="Sai Số Kiểm Kê Định Kỳ"
+              value={<span className="text-emerald-700">0.08%</span>}
+              badge={{ text: 'Chuẩn', variant: 'neutral' }}
+              subtext="Dưới ngưỡng trần cho phép (0.5%)"
+            />
+          )}
         </div>
 
         {/* Filters & Table Container */}
@@ -288,13 +297,13 @@ export default function AdminInventoryPage() {
                     <th className="py-3.5 px-4 text-right font-bold border-r border-stone-200">Đơn Giá Nhập</th>
                     <th className="py-3.5 px-4 text-right font-bold border-r border-stone-200">Tổng Giá Trị</th>
                     <th className="py-3.5 px-4 text-center font-bold">Trạng Thái</th>
-                    <th className="py-3.5 px-4 text-center font-bold">Thao Tác</th>
+                    {false && <th className="py-3.5 px-4 text-center font-bold">Thao Tác</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-200 font-mono text-sm">
                   {stockPagination.pageItems.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-10 text-center text-stone-500 font-sans text-sm">
+                      <td colSpan={7} className="py-10 text-center text-stone-500 font-sans text-sm">
                         Không tìm thấy nguyên vật liệu nào phù hợp.
                       </td>
                     </tr>
@@ -337,15 +346,17 @@ export default function AdminInventoryPage() {
                           {item.status === 'ok' ? 'AN TOÀN' : item.status === 'low' ? 'SẮP HẾT' : 'HẾT HÀNG'}
                         </span>
                       </td>
-                      <td className="py-4 px-4 text-center">
-                        <button
-                          onClick={() => openStockInModal(item)}
-                          title={`Nhập kho cho ${item.name}`}
-                          className="w-8 h-8 inline-flex items-center justify-center p-1.5 bg-stone-100 hover:bg-stone-900 hover:text-white border border-stone-200 text-stone-700 rounded-lg transition-colors cursor-pointer shadow-2xs"
-                        >
-                          <Plus className="w-4 h-4" />
-                        </button>
-                      </td>
+                      {false && (
+                        <td className="py-4 px-4 text-center">
+                          <button
+                            onClick={() => openStockInModal(item)}
+                            title={`Nhập kho cho ${item.name}`}
+                            className="w-8 h-8 inline-flex items-center justify-center p-1.5 bg-stone-100 hover:bg-stone-900 hover:text-white border border-stone-200 text-stone-700 rounded-lg transition-colors cursor-pointer shadow-2xs"
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                     ))
                   )}

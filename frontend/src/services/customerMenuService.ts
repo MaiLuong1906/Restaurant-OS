@@ -48,6 +48,7 @@ export interface CreateCustomerOrderItemRequest {
   notes?: string | null;
   allergyNote?: string | null;
   selectedOptionIds?: string[] | null;
+  sourceTableId?: string | null;
 }
 
 export interface CreateCustomerOrderRequest {
@@ -247,6 +248,7 @@ export interface SharedCartItemDto {
   addedByDeviceId?: string | null;
   addedByName?: string | null;
   addedAt?: string | null;
+  addedByTableId?: string | null;
 }
 
 export interface SharedTableCartDto {

@@ -339,15 +339,18 @@ export default function AdminAiHubPage() {
                   <option value="rain">Trời mưa (×0.85)</option>
                 </select>
               </div>
-              <button
-                type="button"
-                disabled={busy || (forecast?.itemsNeedingReorder ?? 0) === 0}
-                onClick={() => void handleGeneratePos()}
-                className="w-full py-2 bg-ops-brand hover:bg-ops-brand-dark disabled:opacity-50 text-white rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                {busy ? 'Đang sinh PO...' : 'Tự Động Tạo Đơn PO Theo NCC'}
-              </button>
+              {/* Tạm ẩn nút sinh đơn PO tự động khi mục Đơn mua hàng đang ẩn */}
+              {false && (
+                <button
+                  type="button"
+                  disabled={busy || (forecast?.itemsNeedingReorder ?? 0) === 0}
+                  onClick={() => void handleGeneratePos()}
+                  className="w-full py-2 bg-ops-brand hover:bg-ops-brand-dark disabled:opacity-50 text-white rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {busy ? 'Đang sinh PO...' : 'Tự Động Tạo Đơn PO Theo NCC'}
+                </button>
+              )}
             </div>
           </div>
 

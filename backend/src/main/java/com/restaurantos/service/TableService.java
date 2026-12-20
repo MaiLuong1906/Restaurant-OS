@@ -72,6 +72,7 @@ public class TableService {
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
     private final ObjectProvider<ObjectMapper> objectMapperProvider;
     private final ObjectProvider<TableSessionService> tableSessionServiceProvider;
+    private final ObjectProvider<TableCartService> tableCartServiceProvider;
 
     public TableService(
             TableRepository tableRepository,
@@ -106,7 +107,6 @@ public class TableService {
                 messagingTemplateProvider, objectMapperProvider, null);
     }
 
-    @Autowired
     public TableService(
             TableRepository tableRepository,
             OrderRepository orderRepository,
@@ -117,6 +117,23 @@ public class TableService {
             ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider,
             ObjectProvider<ObjectMapper> objectMapperProvider,
             ObjectProvider<TableSessionService> tableSessionServiceProvider) {
+        this(tableRepository, orderRepository, orderItemRepository, orderTableRepositoryProvider,
+                posTableOperationRepositoryProvider, diningZoneRepositoryProvider,
+                messagingTemplateProvider, objectMapperProvider, tableSessionServiceProvider, null);
+    }
+
+    @Autowired
+    public TableService(
+            TableRepository tableRepository,
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            ObjectProvider<OrderTableRepository> orderTableRepositoryProvider,
+            ObjectProvider<PosTableOperationRepository> posTableOperationRepositoryProvider,
+            ObjectProvider<DiningZoneRepository> diningZoneRepositoryProvider,
+            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider,
+            ObjectProvider<ObjectMapper> objectMapperProvider,
+            ObjectProvider<TableSessionService> tableSessionServiceProvider,
+            ObjectProvider<TableCartService> tableCartServiceProvider) {
         this.tableRepository = tableRepository;
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
@@ -126,6 +143,7 @@ public class TableService {
         this.messagingTemplateProvider = messagingTemplateProvider;
         this.objectMapperProvider = objectMapperProvider;
         this.tableSessionServiceProvider = tableSessionServiceProvider;
+        this.tableCartServiceProvider = tableCartServiceProvider;
     }
 
     /**
@@ -273,7 +291,8 @@ public class TableService {
     }
 
     /**
-     * Lấy thông tin chi tiết một bàn theo UUID.
+     * Lấy thông tin chi tiết một bàn theo UUID (có nhận diện trạng thái gộp bàn trong order_tables
+     * để bàn phụ vẫn thấy currentOrderId của đơn chung và thông tin bàn chính).
      */
     @Transactional(readOnly = true)
     public Optional<OrderDtos.TableResponse> getTableById(UUID id) {
@@ -283,12 +302,81 @@ public class TableService {
                     .stream()
                     .findFirst()
                     .orElse(null);
+
+            UUID mergedIntoTableId = null;
+            String mergedIntoTableNumber = null;
+            List<OrderDtos.MergedMemberTableInfo> mergedMemberTables = null;
+
+            OrderTableRepository orderTableRepo = orderTableRepositoryProvider != null
+                    ? orderTableRepositoryProvider.getIfAvailable()
+                    : null;
+            if (orderTableRepo != null) {
+                Optional<OrderTableEntity> activeLinkOpt = orderTableRepo.findByTableIdAndIsActiveTrue(t.getId());
+                if (activeLinkOpt.isPresent()) {
+                    OrderTableEntity activeLink = activeLinkOpt.get();
+                    UUID linkedOrderId = activeLink.getOrderId();
+                    List<OrderTableEntity> groupLinks = linkedOrderId != null
+                            ? orderTableRepo.findByOrderIdAndIsActiveTrue(linkedOrderId)
+                            : Collections.emptyList();
+
+                    if (activeOrder == null && linkedOrderId != null) {
+                        OrderEntity linkedOrder = orderRepository.findById(linkedOrderId).orElse(null);
+                        if (linkedOrder != null && ACTIVE_ORDER_STATUSES.contains(linkedOrder.getStatus())) {
+                            activeOrder = linkedOrder;
+                        }
+                    }
+
+                    if (groupLinks.size() > 1) {
+                        if (!Boolean.TRUE.equals(activeLink.getIsPrimary())) {
+                            OrderTableEntity primaryLink = groupLinks.stream()
+                                    .filter(ot -> Boolean.TRUE.equals(ot.getIsPrimary()))
+                                    .findFirst()
+                                    .orElse(null);
+                            if (primaryLink != null && primaryLink.getTableId() != null) {
+                                TableEntity masterTable = tableRepository.findById(primaryLink.getTableId()).orElse(null);
+                                if (masterTable != null) {
+                                    mergedIntoTableId = masterTable.getId();
+                                    mergedIntoTableNumber = masterTable.getTableNumber();
+                                }
+                            }
+                        } else {
+                            List<OrderDtos.MergedMemberTableInfo> members = new ArrayList<>();
+                            for (OrderTableEntity memberLink : groupLinks) {
+                                if (Boolean.TRUE.equals(memberLink.getIsPrimary()) || memberLink.getTableId() == null) {
+                                    continue;
+                                }
+                                TableEntity memberTable = tableRepository.findById(memberLink.getTableId()).orElse(null);
+                                if (memberTable != null) {
+                                    members.add(new OrderDtos.MergedMemberTableInfo(
+                                            memberTable.getId(),
+                                            memberTable.getTableNumber(),
+                                            memberTable.getCapacity(),
+                                            memberTable.getStatus()
+                                    ));
+                                }
+                            }
+                            if (!members.isEmpty()) {
+                                mergedMemberTables = members;
+                            }
+                        }
+                    }
+                }
+            }
+
             UUID currentOrderId = activeOrder != null ? activeOrder.getId() : null;
             Instant occupiedAt = activeOrder != null && activeOrder.getOpenedAt() != null
                     ? activeOrder.getOpenedAt()
                     : t.getOccupiedAt();
             String zoneName = resolveZoneName(t.getZoneId());
-            return toTableResponse(t, currentOrderId, zoneName, occupiedAt);
+            return toTableResponse(
+                    t,
+                    currentOrderId,
+                    zoneName,
+                    occupiedAt,
+                    mergedIntoTableId,
+                    mergedIntoTableNumber,
+                    mergedMemberTables
+            );
         });
     }
 
@@ -685,8 +773,37 @@ public class TableService {
 
         List<OrderDtos.TableResponse> response = getAllTables();
         recordIdempotentOperation(opRepo, normalizedIdemKey, "MERGE", fingerprint, targetTableId, masterOrder.getId(), response, now);
+        syncSharedCartsAfterMergeCommit(targetTableId, sourceIds, masterOrder.getId());
         publishMergeSplitEventAfterCommit("TABLES_MERGED", targetTable, sourceTables, now);
         return response;
+    }
+
+    private void syncSharedCartsAfterMergeCommit(UUID masterTableId, Collection<UUID> memberTableIds, UUID masterOrderId) {
+        if (tableCartServiceProvider == null) {
+            return;
+        }
+        TableCartService cartService = tableCartServiceProvider.getIfAvailable();
+        if (cartService == null) {
+            return;
+        }
+        Set<UUID> memberCopy = new LinkedHashSet<>(memberTableIds);
+        Runnable task = () -> {
+            try {
+                cartService.mergeCartsOnTableMerge(masterTableId, memberCopy, masterOrderId);
+            } catch (Exception ex) {
+                log.warn("Không thể đồng bộ giỏ hàng nhóm sau khi gộp bàn vào {}: {}", masterTableId, ex.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    task.run();
+                }
+            });
+        } else {
+            task.run();
+        }
     }
 
     /**
