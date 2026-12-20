@@ -45,6 +45,21 @@ public class TableReservationEntity {
     @Column(name = "customer_phone", nullable = false, length = 20)
     private String customerPhone;
 
+    /** Optional email for the confirmation message with manage links. */
+    @Column(name = "customer_email", length = 254)
+    private String customerEmail;
+
+    /** Short human-readable booking code (6 chars, no 0/O/1/I). */
+    @Column(name = "short_code", length = 6)
+    private String shortCode;
+
+    /** SHA-256 hex hash of the manage-link token; the raw token is never stored. */
+    @Column(name = "manage_token_hash", length = 64)
+    private String manageTokenHash;
+
+    @Column(name = "manage_token_expires_at")
+    private Instant manageTokenExpiresAt;
+
     @Column(name = "guest_count", nullable = false)
     @Builder.Default
     private Integer guestCount = 2;

@@ -1,6 +1,7 @@
 package com.restaurantos.dto.reservation;
 
 import com.restaurantos.enums.DepositMethod;
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Future;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -45,8 +46,21 @@ public record CreateReservationRequest(
         String notes,
         String source,
 
-        UUID createdBy
+        UUID createdBy,
+
+        @Email(message = "Email không đúng định dạng")
+        @Size(max = 254, message = "Email tối đa 254 ký tự")
+        String customerEmail
 ) {
+    /** Backward-compatible constructor for callers that do not collect an email. */
+    public CreateReservationRequest(
+            UUID tableId, String customerName, String customerPhone, Integer guestCount,
+            Instant reservationTime, Long depositAmount, DepositMethod depositMethod,
+            String notes, String source, UUID createdBy) {
+        this(tableId, customerName, customerPhone, guestCount, reservationTime,
+                depositAmount, depositMethod, notes, source, createdBy, null);
+    }
+
     public long resolvedDepositAmount() {
         return depositAmount == null ? 0L : depositAmount;
     }

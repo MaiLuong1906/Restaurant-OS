@@ -6,6 +6,8 @@ import com.restaurantos.dto.reservation.GuestCancelReservationRequest;
 import com.restaurantos.dto.reservation.CreateReservationRequest;
 import com.restaurantos.dto.reservation.DiningZoneResponse;
 import com.restaurantos.dto.reservation.PosTableEvent;
+import com.restaurantos.dto.reservation.PublicReservationResponse;
+import com.restaurantos.dto.reservation.RescheduleReservationRequest;
 import com.restaurantos.dto.reservation.ReservationResponse;
 import com.restaurantos.dto.reservation.UpdateReservationRequest;
 import com.restaurantos.entity.DiningZoneEntity;
@@ -19,6 +21,7 @@ import com.restaurantos.exception.ResourceNotFoundException;
 import com.restaurantos.repository.DiningZoneRepository;
 import com.restaurantos.repository.RestaurantTableRepository;
 import com.restaurantos.repository.TableReservationRepository;
+import com.restaurantos.service.ReservationConfirmationEmailService;
 import com.restaurantos.service.ReservationService;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
@@ -36,11 +39,17 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -56,11 +65,17 @@ public class ReservationServiceImpl implements ReservationService {
     private static final ZoneId RESTAURANT_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final Set<ReservationStatus> ACTIVE_STATUSES =
             Set.of(ReservationStatus.PENDING, ReservationStatus.CONFIRMED);
+    /** Short booking code alphabet: no 0/O/1/I to avoid misreading. */
+    private static final String SHORT_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final int SHORT_CODE_LENGTH = 6;
+    private static final Duration MANAGE_TOKEN_GRACE = Duration.ofHours(24);
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final TableReservationRepository reservationRepository;
     private final RestaurantTableRepository tableRepository;
     private final DiningZoneRepository diningZoneRepository;
     private final SimpMessagingTemplate messagingTemplate;
+    private final ReservationConfirmationEmailService confirmationEmailService;
 
     @Override
     @Transactional(readOnly = true)
@@ -116,10 +131,17 @@ public class ReservationServiceImpl implements ReservationService {
 
         validateTableForReservation(table, request.guestCount(), request.reservationTime(), null);
 
+        String shortCode = generateUniqueShortCode();
+        String rawManageToken = generateManageToken();
+
         TableReservationEntity entity = TableReservationEntity.builder()
                 .table(table)
                 .customerName(request.customerName().trim())
                 .customerPhone(request.customerPhone().trim())
+                .customerEmail(normalizeBlankToNull(request.customerEmail()))
+                .shortCode(shortCode)
+                .manageTokenHash(hashManageToken(rawManageToken))
+                .manageTokenExpiresAt(request.reservationTime().plus(MANAGE_TOKEN_GRACE))
                 .guestCount(request.guestCount())
                 .reservationTime(request.reservationTime())
                 .depositAmount(depositAmount)
@@ -140,6 +162,7 @@ public class ReservationServiceImpl implements ReservationService {
 
         ReservationResponse response = toResponse(saved);
         publishPosTableEventAfterCommit("RESERVATION_CREATED", table, saved);
+        sendConfirmationEmailAfterCommit(saved, rawManageToken);
         log.info("Created reservation id={} table={} guests={} deposit={}VND",
                 saved.getId(), table.getTableNumber(), saved.getGuestCount(), saved.getDepositAmount());
         return response;
@@ -262,6 +285,9 @@ public class ReservationServiceImpl implements ReservationService {
         reservation.setTable(targetTable);
         reservation.setGuestCount(newGuestCount);
         reservation.setReservationTime(newReservationTime);
+        if (reservation.getManageTokenHash() != null) {
+            reservation.setManageTokenExpiresAt(newReservationTime.plus(MANAGE_TOKEN_GRACE));
+        }
         reservation.setDepositAmount(newDepositAmount);
         reservation.setDepositMethod(resolvedDepositMethod);
 
@@ -406,6 +432,188 @@ public class ReservationServiceImpl implements ReservationService {
         }
         log.info("Marked reservation id={} as NO_SHOW", saved.getId());
         return toResponse(saved);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PublicReservationResponse getReservationByManageToken(String token) {
+        return toPublicResponse(resolveManageToken(token));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public PublicReservationResponse cancelReservationByManageToken(String token, CancelReservationRequest request) {
+        TableReservationEntity reservation = resolveManageToken(token);
+        if (reservation.getStatus() == ReservationStatus.CANCELLED) {
+            throw BusinessException.conflict(
+                    "RESERVATION_ALREADY_CANCELLED",
+                    "Đơn đặt bàn này đã được hủy trước đó");
+        }
+        ensureEditableStatus(reservation);
+
+        reservation.setStatus(ReservationStatus.CANCELLED);
+        reservation.setCancelledAt(Instant.now());
+        String reason = request != null ? normalizeBlankToNull(request.reason()) : null;
+        reservation.setCancelReason(reason != null ? reason : "Khách hủy qua link email");
+
+        TableReservationEntity saved = reservationRepository.save(reservation);
+        RestaurantTableEntity lockedTable = releaseAssociatedTable(reservation);
+        if (lockedTable != null) {
+            publishPosTableEventAfterCommit("RESERVATION_CANCELLED", lockedTable, saved);
+        }
+        log.info("Guest cancelled reservation id={} shortCode={} via manage link",
+                saved.getId(), saved.getShortCode());
+        return toPublicResponse(saved);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public PublicReservationResponse rescheduleReservationByManageToken(
+            String token, RescheduleReservationRequest request) {
+        TableReservationEntity reservation = resolveManageToken(token);
+        if (reservation.getStatus() == ReservationStatus.CANCELLED) {
+            throw BusinessException.conflict(
+                    "RESERVATION_ALREADY_CANCELLED",
+                    "Đơn đặt bàn này đã được hủy trước đó, không thể đổi giờ");
+        }
+        ensureEditableStatus(reservation);
+        if (request == null || request.newReservationTime() == null
+                || !request.newReservationTime().isAfter(Instant.now())) {
+            throw BusinessException.badRequest(
+                    "INVALID_RESERVATION_TIME", "Thời gian đặt bàn mới phải ở tương lai");
+        }
+        if (reservation.getTable() == null) {
+            throw BusinessException.unprocessable("TABLE_NOT_ASSIGNED", "Đơn đặt bàn chưa được gán bàn cụ thể");
+        }
+
+        RestaurantTableEntity table = tableRepository.findByIdForUpdate(reservation.getTable().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bàn gắn với đơn đặt bàn"));
+        validateTableForReservation(
+                table, reservation.getGuestCount(), request.newReservationTime(), reservation.getId());
+
+        reservation.setReservationTime(request.newReservationTime());
+        reservation.setManageTokenExpiresAt(request.newReservationTime().plus(MANAGE_TOKEN_GRACE));
+        TableReservationEntity saved = reservationRepository.save(reservation);
+
+        if (table.getStatus() == TableStatus.VACANT) {
+            table.setStatus(TableStatus.RESERVED);
+            tableRepository.save(table);
+        }
+        publishPosTableEventAfterCommit("RESERVATION_UPDATED", table, saved);
+        sendConfirmationEmailAfterCommit(saved, token.trim());
+        log.info("Guest rescheduled reservation id={} shortCode={} via manage link",
+                saved.getId(), saved.getShortCode());
+        return toPublicResponse(saved);
+    }
+
+    private TableReservationEntity resolveManageToken(String token) {
+        String normalized = normalizeBlankToNull(token);
+        if (normalized == null) {
+            throw BusinessException.badRequest("INVALID_MANAGE_TOKEN", "Link quản lý đặt bàn không hợp lệ");
+        }
+        TableReservationEntity reservation = reservationRepository
+                .findByManageTokenHash(hashManageToken(normalized))
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.FORBIDDEN, "INVALID_MANAGE_TOKEN", "Link quản lý đặt bàn không hợp lệ"));
+        if (reservation.getManageTokenExpiresAt() == null
+                || reservation.getManageTokenExpiresAt().isBefore(Instant.now())) {
+            throw new BusinessException(
+                    HttpStatus.GONE, "MANAGE_TOKEN_EXPIRED",
+                    "Link quản lý đặt bàn đã hết hạn, vui lòng liên hệ nhà hàng");
+        }
+        return reservation;
+    }
+
+    private String generateUniqueShortCode() {
+        for (int attempt = 0; attempt < 20; attempt++) {
+            StringBuilder code = new StringBuilder(SHORT_CODE_LENGTH);
+            for (int i = 0; i < SHORT_CODE_LENGTH; i++) {
+                code.append(SHORT_CODE_ALPHABET.charAt(SECURE_RANDOM.nextInt(SHORT_CODE_ALPHABET.length())));
+            }
+            if (!reservationRepository.existsByShortCode(code.toString())) {
+                return code.toString();
+            }
+        }
+        throw new IllegalStateException("Không thể sinh mã đặt bàn ngắn duy nhất");
+    }
+
+    private String generateManageToken() {
+        byte[] bytes = new byte[32];
+        SECURE_RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static String hashManageToken(String rawToken) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(rawToken.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 không khả dụng", ex);
+        }
+    }
+
+    private void sendConfirmationEmailAfterCommit(TableReservationEntity reservation, String rawManageToken) {
+        if (confirmationEmailService == null || normalizeBlankToNull(reservation.getCustomerEmail()) == null) {
+            return;
+        }
+        Runnable sendAction = () -> {
+            try {
+                confirmationEmailService.sendConfirmation(reservation, rawManageToken);
+            } catch (Exception ex) {
+                // A mail failure must never fail the reservation itself.
+                log.warn("Failed to send confirmation email for reservation id={} shortCode={}: {}",
+                        reservation.getId(), reservation.getShortCode(), ex.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    sendAction.run();
+                }
+            });
+        } else {
+            sendAction.run();
+        }
+    }
+
+    private PublicReservationResponse toPublicResponse(TableReservationEntity entity) {
+        RestaurantTableEntity table = entity.getTable();
+        DiningZoneEntity zone = table != null ? table.getZone() : null;
+        return new PublicReservationResponse(
+                entity.getShortCode(),
+                maskCustomerName(entity.getCustomerName()),
+                maskCustomerPhone(entity.getCustomerPhone()),
+                entity.getCustomerEmail() != null
+                        ? ReservationConfirmationEmailService.maskEmail(entity.getCustomerEmail()) : null,
+                table != null ? table.getTableNumber() : null,
+                zone != null ? zone.getName() : null,
+                entity.getGuestCount(),
+                entity.getReservationTime(),
+                entity.getStatus(),
+                entity.getManageTokenExpiresAt()
+        );
+    }
+
+    private String maskCustomerName(String name) {
+        String normalized = normalizeBlankToNull(name);
+        if (normalized == null) {
+            return null;
+        }
+        String[] parts = normalized.split("\\s+");
+        if (parts.length == 1) {
+            return parts[0].charAt(0) + "***";
+        }
+        return parts[0].charAt(0) + "*** " + parts[parts.length - 1].charAt(0) + ".";
+    }
+
+    private String maskCustomerPhone(String phone) {
+        String normalized = normalizeBlankToNull(phone);
+        if (normalized == null || normalized.length() <= 6) {
+            return "***";
+        }
+        return normalized.substring(0, 3) + "****" + normalized.substring(normalized.length() - 3);
     }
 
     private void ensureEditableStatus(TableReservationEntity reservation) {
@@ -587,7 +795,9 @@ public class ReservationServiceImpl implements ReservationService {
                 entity.getCancelledAt(),
                 entity.getCancelReason(),
                 entity.getCreatedAt(),
-                entity.getUpdatedAt()
+                entity.getUpdatedAt(),
+                entity.getCustomerEmail(),
+                entity.getShortCode()
         );
     }
 

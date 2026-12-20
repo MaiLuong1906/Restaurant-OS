@@ -4,6 +4,8 @@ import com.restaurantos.dto.reservation.AvailableTableResponse;
 import com.restaurantos.dto.reservation.CancelReservationRequest;
 import com.restaurantos.dto.reservation.GuestCancelReservationRequest;
 import com.restaurantos.dto.reservation.CreateReservationRequest;
+import com.restaurantos.dto.reservation.PublicReservationResponse;
+import com.restaurantos.dto.reservation.RescheduleReservationRequest;
 import com.restaurantos.dto.reservation.DiningZoneResponse;
 import com.restaurantos.dto.reservation.ReservationResponse;
 import com.restaurantos.dto.reservation.UpdateReservationRequest;
@@ -35,4 +37,13 @@ public interface ReservationService {
     ReservationResponse cancelReservationByCode(GuestCancelReservationRequest request, String idempotencyKey);
 
     ReservationResponse markNoShow(UUID id);
+
+    /** Masked reservation view for the holder of the email manage-link token. */
+    PublicReservationResponse getReservationByManageToken(String token);
+
+    /** Guest cancels their own reservation through the email manage-link token. */
+    PublicReservationResponse cancelReservationByManageToken(String token, CancelReservationRequest request);
+
+    /** Guest reschedules their own reservation through the email manage-link token. */
+    PublicReservationResponse rescheduleReservationByManageToken(String token, RescheduleReservationRequest request);
 }

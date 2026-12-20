@@ -20,6 +20,16 @@ public interface TableReservationRepository
 
     Optional<TableReservationEntity> findByIdempotencyKey(String idempotencyKey);
 
+    boolean existsByShortCode(String shortCode);
+
+    @Query("""
+            SELECT r FROM TableReservationEntity r
+            LEFT JOIN FETCH r.table t
+            LEFT JOIN FETCH t.zone
+            WHERE r.manageTokenHash = :manageTokenHash
+            """)
+    Optional<TableReservationEntity> findByManageTokenHash(@Param("manageTokenHash") String manageTokenHash);
+
     @Query("""
             SELECT r FROM TableReservationEntity r
             LEFT JOIN FETCH r.table t

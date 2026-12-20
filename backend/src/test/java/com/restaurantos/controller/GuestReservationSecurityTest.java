@@ -5,6 +5,7 @@ import com.restaurantos.config.SecurityConfig;
 import com.restaurantos.dto.reservation.AvailableTableResponse;
 import com.restaurantos.dto.reservation.CreateReservationRequest;
 import com.restaurantos.dto.reservation.GuestCancelReservationRequest;
+import com.restaurantos.dto.reservation.PublicReservationResponse;
 import com.restaurantos.dto.reservation.ReservationResponse;
 import com.restaurantos.enums.DepositMethod;
 import com.restaurantos.enums.ReservationStatus;
@@ -133,5 +134,31 @@ class GuestReservationSecurityTest {
         mockMvc.perform(get("/api/v1/reservations"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
+    }
+
+    @Test
+    void guest_canViewAndCancelReservation_viaManageToken_withoutLogin() throws Exception {
+        Instant time = Instant.now().plus(3, ChronoUnit.HOURS);
+        PublicReservationResponse view = new PublicReservationResponse(
+                "K7QX2M", "N*** A.", "090****567", "an***@example.com",
+                "Bàn 03", "Sảnh chính", 4, time, ReservationStatus.CONFIRMED,
+                time.plus(24, ChronoUnit.HOURS));
+        when(reservationService.getReservationByManageToken("raw-token-abc")).thenReturn(view);
+        when(reservationService.cancelReservationByManageToken(eq("raw-token-abc"), any()))
+                .thenReturn(new PublicReservationResponse(
+                        "K7QX2M", "N*** A.", "090****567", "an***@example.com",
+                        "Bàn 03", "Sảnh chính", 4, time, ReservationStatus.CANCELLED,
+                        time.plus(24, ChronoUnit.HOURS)));
+
+        mockMvc.perform(get("/api/v1/reservations/manage/raw-token-abc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.shortCode").value("K7QX2M"))
+                .andExpect(jsonPath("$.data.maskedCustomerPhone").value("090****567"));
+
+        mockMvc.perform(post("/api/v1/reservations/manage/raw-token-abc/cancel")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CANCELLED"));
     }
 }

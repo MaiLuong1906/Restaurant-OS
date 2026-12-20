@@ -5,6 +5,17 @@ server:
 spring:
   application:
     name: restaurant-os-backend
+  mail:
+    host: ${SMTP_HOST:}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${SMTP_AUTH:true}
+          starttls:
+            enable: ${SMTP_STARTTLS:true}
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:local}
   datasource:
@@ -62,6 +73,12 @@ logging:
     root: INFO
     com.restaurantos: DEBUG
     org.springframework.web.socket: INFO
+
+app:
+  public-url: ${APP_PUBLIC_URL:http://localhost:3000}
+  mail:
+    enabled: ${MAIL_ENABLED:false}
+    from: ${MAIL_FROM:}
 
 vietqr:
   bank-id: ${VIETQR_BANK_ID:MB}

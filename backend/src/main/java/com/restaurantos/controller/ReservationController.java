@@ -108,6 +108,35 @@ public class ReservationController {
         return ResponseEntity.ok(ApiResponse.success(cancelled, "Hủy đặt bàn thành công"));
     }
 
+    @GetMapping("/manage/{token}")
+    @Operation(summary = "Khách xem đơn đặt bàn qua link email (thông tin đã che một phần)")
+    public ResponseEntity<ApiResponse<PublicReservationResponse>> getReservationByManageToken(
+            @PathVariable String token
+    ) {
+        PublicReservationResponse detail = reservationService.getReservationByManageToken(token);
+        return ResponseEntity.ok(ApiResponse.success(detail, "Lấy thông tin đặt bàn thành công"));
+    }
+
+    @PostMapping("/manage/{token}/cancel")
+    @Operation(summary = "Khách hủy đơn đặt bàn qua link email")
+    public ResponseEntity<ApiResponse<PublicReservationResponse>> cancelReservationByManageToken(
+            @PathVariable String token,
+            @Valid @RequestBody(required = false) CancelReservationRequest request
+    ) {
+        PublicReservationResponse cancelled = reservationService.cancelReservationByManageToken(token, request);
+        return ResponseEntity.ok(ApiResponse.success(cancelled, "Hủy đặt bàn thành công"));
+    }
+
+    @PostMapping("/manage/{token}/reschedule")
+    @Operation(summary = "Khách đổi giờ đặt bàn qua link email")
+    public ResponseEntity<ApiResponse<PublicReservationResponse>> rescheduleReservationByManageToken(
+            @PathVariable String token,
+            @Valid @RequestBody RescheduleReservationRequest request
+    ) {
+        PublicReservationResponse updated = reservationService.rescheduleReservationByManageToken(token, request);
+        return ResponseEntity.ok(ApiResponse.success(updated, "Đổi giờ đặt bàn thành công"));
+    }
+
     @PostMapping("/{id}/cancel")
     @PreAuthorize("hasAuthority('TABLE:RESERVATION:UPDATE')")
     @Operation(summary = "Hủy đơn đặt bàn & giải phóng bàn")
