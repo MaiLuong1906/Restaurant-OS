@@ -73,7 +73,6 @@ public class ReservationServiceImpl implements ReservationService {
     /** Short booking code alphabet: no 0/O/1/I to avoid misreading. */
     private static final String SHORT_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final int SHORT_CODE_LENGTH = 6;
-    private static final Duration MANAGE_TOKEN_GRACE = Duration.ofHours(24);
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final TableReservationRepository reservationRepository;
@@ -146,7 +145,7 @@ public class ReservationServiceImpl implements ReservationService {
                 .customerEmail(normalizeBlankToNull(request.customerEmail()))
                 .shortCode(shortCode)
                 .manageTokenHash(hashManageToken(rawManageToken))
-                .manageTokenExpiresAt(request.reservationTime().plus(MANAGE_TOKEN_GRACE))
+                .manageTokenExpiresAt(request.reservationTime())
                 .guestCount(request.guestCount())
                 .reservationTime(request.reservationTime())
                 .depositAmount(depositAmount)
@@ -293,7 +292,7 @@ public class ReservationServiceImpl implements ReservationService {
         reservation.setGuestCount(newGuestCount);
         reservation.setReservationTime(newReservationTime);
         if (reservation.getManageTokenHash() != null) {
-            reservation.setManageTokenExpiresAt(newReservationTime.plus(MANAGE_TOKEN_GRACE));
+            reservation.setManageTokenExpiresAt(newReservationTime);
         }
         reservation.setDepositAmount(newDepositAmount);
         reservation.setDepositMethod(resolvedDepositMethod);
@@ -505,7 +504,7 @@ public class ReservationServiceImpl implements ReservationService {
                 table, reservation.getGuestCount(), request.newReservationTime(), reservation.getId());
 
         reservation.setReservationTime(request.newReservationTime());
-        reservation.setManageTokenExpiresAt(request.newReservationTime().plus(MANAGE_TOKEN_GRACE));
+        reservation.setManageTokenExpiresAt(request.newReservationTime());
         TableReservationEntity saved = reservationRepository.save(reservation);
 
         if (table.getStatus() == TableStatus.VACANT) {
@@ -528,8 +527,15 @@ public class ReservationServiceImpl implements ReservationService {
                 .findByManageTokenHash(hashManageToken(normalized))
                 .orElseThrow(() -> new BusinessException(
                         HttpStatus.FORBIDDEN, "INVALID_MANAGE_TOKEN", "Link quản lý đặt bàn không hợp lệ"));
-        if (reservation.getManageTokenExpiresAt() == null
-                || reservation.getManageTokenExpiresAt().isBefore(Instant.now())) {
+        Instant effectiveExpiry = reservation.getManageTokenExpiresAt();
+        if (effectiveExpiry == null
+                || (reservation.getReservationTime() != null
+                        && reservation.getReservationTime().isBefore(effectiveExpiry))) {
+            // Link quản lý hết hạn tại giờ đặt bàn, kể cả token cũ từng
+            // được cấp hạn dài hơn.
+            effectiveExpiry = reservation.getReservationTime();
+        }
+        if (effectiveExpiry == null || !effectiveExpiry.isAfter(Instant.now())) {
             throw new BusinessException(
                     HttpStatus.GONE, "MANAGE_TOKEN_EXPIRED",
                     "Link quản lý đặt bàn đã hết hạn, vui lòng liên hệ nhà hàng");

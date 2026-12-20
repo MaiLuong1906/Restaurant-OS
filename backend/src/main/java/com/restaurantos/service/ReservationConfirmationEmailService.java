@@ -1,15 +1,23 @@
 package com.restaurantos.service;
 
 import com.restaurantos.entity.TableReservationEntity;
+import jakarta.mail.MessagingException;
+import jakarta.mail.internet.InternetAddress;
+import jakarta.mail.internet.MimeMessage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
+import java.io.UnsupportedEncodingException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 
 /**
  * Sends the reservation confirmation email with cancel / reschedule links.
@@ -20,14 +28,33 @@ import java.time.format.DateTimeFormatter;
  * configured the service runs in simulated mode: it logs that a message
  * would have been sent (masked recipient + short code only, never the
  * manage token or the full message body) and sends nothing.
+ *
+ * The email is multipart/alternative: a plain-text part for clients that
+ * cannot render HTML, plus an HTML part with the same information and
+ * buttons. Manage links only open a confirmation page; cancelling or
+ * rescheduling always requires an explicit POST from that page, so mail
+ * scanners prefetching links can never cancel a booking.
  */
 @Slf4j
 @Service
 public class ReservationConfirmationEmailService {
 
+    static final String RESTAURANT_NAME = "Nhà hàng Phố Cổ";
+    static final String RESTAURANT_ADDRESS = "12 Hàng Bè, Hoàn Kiếm, Hà Nội";
+    static final String HOTLINE = "0979880454";
+    static final String MAPS_URL =
+            "https://www.google.com/maps/search/?api=1&query="
+                    + "12+H%C3%A0ng+B%C3%A8%2C+Ho%C3%A0n+Ki%E1%BA%BFm%2C+H%C3%A0+N%E1%BB%99i";
+
     private static final ZoneId RESTAURANT_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final Locale VIETNAMESE = Locale.forLanguageTag("vi-VN");
     private static final DateTimeFormatter DATE_TIME_FORMAT =
             DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy").withZone(RESTAURANT_ZONE);
+    private static final DateTimeFormatter WEEKDAY_DATE_TIME_FORMAT =
+            DateTimeFormatter.ofPattern("EEEE, dd/MM/yyyy 'lúc' HH:mm", VIETNAMESE)
+                    .withZone(RESTAURANT_ZONE);
+    private static final DateTimeFormatter CALENDAR_FORMAT =
+            DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneId.of("UTC"));
 
     private final boolean enabled;
     private final String from;
@@ -66,43 +93,171 @@ public class ReservationConfirmationEmailService {
                     maskEmail(email), reservation.getShortCode(), reservation.getId());
             return false;
         }
-        SimpleMailMessage message = new SimpleMailMessage();
-        message.setFrom(from);
-        message.setTo(email.trim());
-        message.setSubject(buildSubject(reservation));
-        message.setText(buildBody(reservation, rawManageToken));
-        sender.send(message);
+        try {
+            MimeMessage message = sender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+            helper.setFrom(senderAddress());
+            helper.setTo(email.trim());
+            helper.setSubject(buildSubject(reservation));
+            helper.setText(buildBody(reservation, rawManageToken),
+                    buildHtmlBody(reservation, rawManageToken));
+            sender.send(message);
+        } catch (MessagingException | UnsupportedEncodingException ex) {
+            throw new IllegalStateException("Không tạo được email xác nhận đặt bàn", ex);
+        }
         log.info("Sent reservation confirmation email: to={} shortCode={} reservationId={}",
                 maskEmail(email), reservation.getShortCode(), reservation.getId());
         return true;
     }
 
+    /** Sender shown in the inbox: "Nhà hàng Phố Cổ <address>". */
+    InternetAddress senderAddress() throws UnsupportedEncodingException, MessagingException {
+        InternetAddress[] parsed = InternetAddress.parse(from, false);
+        String address = parsed.length > 0 ? parsed[0].getAddress() : from;
+        return new InternetAddress(address, RESTAURANT_NAME, "UTF-8");
+    }
+
     String buildSubject(TableReservationEntity reservation) {
-        return "[Phố Cổ] Xác nhận đặt bàn " + reservation.getShortCode();
+        return "[Phố Cổ] Xác nhận đặt bàn " + reservation.getShortCode()
+                + " · " + DATE_TIME_FORMAT.format(reservation.getReservationTime());
     }
 
     String buildBody(TableReservationEntity reservation, String rawManageToken) {
-        String tableNumber = reservation.getTable() != null
-                ? reservation.getTable().getTableNumber() : "sẽ được nhà hàng sắp xếp";
-        String manageUrl = publicUrl + "/reservations/manage/" + rawManageToken;
+        String manageUrl = manageUrl(rawManageToken);
         StringBuilder body = new StringBuilder();
-        body.append("Kính chào ").append(reservation.getCustomerName()).append(",\n\n");
-        body.append("Nhà hàng Phố Cổ xác nhận đơn đặt bàn của quý khách:\n");
+        body.append("Chào ").append(reservation.getCustomerName()).append(",\n\n");
+        body.append("Cảm ơn bạn đã đặt bàn tại ").append(RESTAURANT_NAME)
+                .append(". Nhà hàng đã giữ bàn cho bạn với thông tin sau:\n");
         body.append("- Mã đặt bàn: ").append(reservation.getShortCode()).append("\n");
-        body.append("- Thời gian: ").append(DATE_TIME_FORMAT.format(reservation.getReservationTime()))
+        body.append("- Thời gian: ")
+                .append(capitalize(WEEKDAY_DATE_TIME_FORMAT.format(reservation.getReservationTime())))
                 .append(" (giờ Việt Nam)\n");
-        body.append("- Bàn: ").append(tableNumber).append("\n");
-        body.append("- Số khách: ").append(reservation.getGuestCount()).append("\n\n");
-        body.append("Nếu cần thay đổi, quý khách dùng các liên kết sau (không cần đăng nhập):\n");
+        body.append("- Bàn: ").append(tableLabel(reservation)).append("\n");
+        body.append("- Số khách: ").append(reservation.getGuestCount()).append("\n");
+        body.append("- Địa chỉ: ").append(RESTAURANT_ADDRESS).append("\n");
+        body.append("- Hotline: ").append(HOTLINE).append("\n");
+        body.append("- Chỉ đường: ").append(MAPS_URL).append("\n");
+        body.append("- Thêm vào lịch: ").append(calendarUrl(reservation)).append("\n\n");
+        body.append("Nhà hàng giữ bàn tối đa 15 phút kể từ giờ đặt. "
+                + "Nếu đến trễ hơn, bạn vui lòng gọi hotline ").append(HOTLINE)
+                .append(" để nhà hàng hỗ trợ.\n\n");
+        body.append("Cần thay đổi kế hoạch? Bạn đổi giờ hoặc hủy trước giờ đặt bàn tại đây "
+                + "(không cần đăng nhập, mở liên kết chưa hủy ngay):\n");
         body.append("- Đổi giờ đặt bàn: ").append(manageUrl).append("?action=reschedule\n");
         body.append("- Hủy đặt bàn: ").append(manageUrl).append("?action=cancel\n\n");
-        if (reservation.getManageTokenExpiresAt() != null) {
-            body.append("Các liên kết trên có hiệu lực đến ")
-                    .append(DATE_TIME_FORMAT.format(reservation.getManageTokenExpiresAt()))
-                    .append(". Vui lòng không chia sẻ liên kết cho người khác.\n\n");
-        }
-        body.append("Hẹn gặp quý khách tại Phố Cổ!");
+        body.append("Các liên kết trên hết hạn vào giờ đặt bàn (")
+                .append(DATE_TIME_FORMAT.format(reservation.getReservationTime()))
+                .append("). Vui lòng không chia sẻ liên kết cho người khác.\n\n");
+        body.append("Hẹn gặp bạn tại Phố Cổ!");
         return body.toString();
+    }
+
+    String buildHtmlBody(TableReservationEntity reservation, String rawManageToken) {
+        String manageUrl = manageUrl(rawManageToken);
+        String rescheduleUrl = manageUrl + "?action=reschedule";
+        String cancelUrl = manageUrl + "?action=cancel";
+        String when = capitalize(WEEKDAY_DATE_TIME_FORMAT.format(reservation.getReservationTime()));
+        return """
+                <!DOCTYPE html>
+                <html lang="vi">
+                <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+                <body style="margin:0;padding:24px 12px;background:#F5F2EA;font-family:Arial,Helvetica,sans-serif;color:#2B2118;">
+                  <div style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid #E9E4DC;border-radius:8px;overflow:hidden;">
+                    <div style="background:#8C1D2C;color:#FFFFFF;padding:22px 28px;">
+                      <div style="font-size:22px;font-weight:700;">Nhà hàng Phố Cổ</div>
+                      <div style="font-size:14px;opacity:.9;margin-top:4px;">Xác nhận đặt bàn %s</div>
+                    </div>
+                    <div style="padding:24px 28px;">
+                      <p style="margin:0 0 12px;font-size:15px;line-height:1.6;">Chào <strong>%s</strong>,</p>
+                      <p style="margin:0 0 18px;font-size:15px;line-height:1.6;">Cảm ơn bạn đã đặt bàn. Nhà hàng đã giữ bàn cho bạn với thông tin sau:</p>
+                      <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%%;border-collapse:collapse;font-size:14px;">
+                        <tr><td style="padding:9px 12px;background:#F5F2EA;border:1px solid #E9E4DC;font-weight:700;width:34%%;">Mã đặt bàn</td><td style="padding:9px 12px;border:1px solid #E9E4DC;font-weight:700;">%s</td></tr>
+                        <tr><td style="padding:9px 12px;background:#F5F2EA;border:1px solid #E9E4DC;font-weight:700;">Thời gian</td><td style="padding:9px 12px;border:1px solid #E9E4DC;">%s (giờ Việt Nam)</td></tr>
+                        <tr><td style="padding:9px 12px;background:#F5F2EA;border:1px solid #E9E4DC;font-weight:700;">Bàn</td><td style="padding:9px 12px;border:1px solid #E9E4DC;">%s</td></tr>
+                        <tr><td style="padding:9px 12px;background:#F5F2EA;border:1px solid #E9E4DC;font-weight:700;">Số khách</td><td style="padding:9px 12px;border:1px solid #E9E4DC;">%s</td></tr>
+                        <tr><td style="padding:9px 12px;background:#F5F2EA;border:1px solid #E9E4DC;font-weight:700;">Địa chỉ</td><td style="padding:9px 12px;border:1px solid #E9E4DC;">%s</td></tr>
+                        <tr><td style="padding:9px 12px;background:#F5F2EA;border:1px solid #E9E4DC;font-weight:700;">Hotline</td><td style="padding:9px 12px;border:1px solid #E9E4DC;"><a href="tel:%s" style="color:#8C1D2C;text-decoration:none;font-weight:700;">%s</a></td></tr>
+                      </table>
+                      <p style="margin:18px 0 0;font-size:14px;line-height:1.6;">Nhà hàng giữ bàn tối đa <strong>15 phút</strong> kể từ giờ đặt. Nếu đến trễ hơn, bạn vui lòng gọi hotline để nhà hàng hỗ trợ.</p>
+                      <p style="margin:12px 0 0;font-size:14px;line-height:1.6;">Cần thay đổi kế hoạch? Bạn đổi giờ hoặc hủy <strong>trước giờ đặt bàn</strong>. Mở liên kết chỉ hiện trang xác nhận, chưa hủy ngay.</p>
+                      <div style="margin:20px 0 6px;">
+                        <a href="%s" style="display:inline-block;background:#8C1D2C;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:12px 20px;border-radius:8px;margin:0 8px 10px 0;">Đổi giờ đặt bàn</a>
+                        <a href="%s" style="display:inline-block;background:#FFFFFF;color:#B3261E;text-decoration:none;font-weight:700;font-size:14px;padding:11px 20px;border:1px solid #B3261E;border-radius:8px;margin:0 0 10px 0;">Hủy đặt bàn</a>
+                      </div>
+                      <p style="margin:10px 0 0;font-size:14px;line-height:1.7;">
+                        <a href="%s" style="color:#8C1D2C;font-weight:700;">Chỉ đường trên Google Maps</a>
+                        &nbsp;·&nbsp;
+                        <a href="%s" style="color:#8C1D2C;font-weight:700;">Thêm vào lịch</a>
+                      </p>
+                      <p style="margin:18px 0 0;font-size:13px;line-height:1.6;color:#7A6A58;">Các liên kết quản lý hết hạn vào giờ đặt bàn (%s). Vui lòng không chia sẻ liên kết cho người khác.</p>
+                      <p style="margin:16px 0 0;font-size:15px;">Hẹn gặp bạn tại Phố Cổ!</p>
+                    </div>
+                  </div>
+                </body>
+                </html>
+                """.formatted(
+                escapeHtml(reservation.getShortCode()),
+                escapeHtml(reservation.getCustomerName()),
+                escapeHtml(reservation.getShortCode()),
+                escapeHtml(when),
+                escapeHtml(tableLabel(reservation)),
+                reservation.getGuestCount(),
+                escapeHtml(RESTAURANT_ADDRESS),
+                HOTLINE,
+                HOTLINE,
+                escapeHtml(rescheduleUrl),
+                escapeHtml(cancelUrl),
+                escapeHtml(MAPS_URL),
+                escapeHtml(calendarUrl(reservation)),
+                escapeHtml(DATE_TIME_FORMAT.format(reservation.getReservationTime())));
+    }
+
+    /** Google Calendar template link; carries no manage token. */
+    String calendarUrl(TableReservationEntity reservation) {
+        Instant start = reservation.getReservationTime();
+        Instant end = start.plusSeconds(2 * 60 * 60);
+        String title = "Đặt bàn tại Nhà hàng Phố Cổ (" + reservation.getShortCode() + ")";
+        String details = "Mã đặt bàn: " + reservation.getShortCode()
+                + "\nBàn: " + tableLabel(reservation)
+                + "\nSố khách: " + reservation.getGuestCount()
+                + "\nHotline: " + HOTLINE
+                + "\nNhà hàng giữ bàn tối đa 15 phút kể từ giờ đặt.";
+        return "https://calendar.google.com/calendar/render?action=TEMPLATE"
+                + "&text=" + urlEncode(title)
+                + "&dates=" + CALENDAR_FORMAT.format(start) + "/" + CALENDAR_FORMAT.format(end)
+                + "&details=" + urlEncode(details)
+                + "&location=" + urlEncode(RESTAURANT_NAME + ", " + RESTAURANT_ADDRESS);
+    }
+
+    private String manageUrl(String rawManageToken) {
+        return publicUrl + "/reservations/manage/" + rawManageToken;
+    }
+
+    private static String tableLabel(TableReservationEntity reservation) {
+        return reservation.getTable() != null
+                ? reservation.getTable().getTableNumber() : "sẽ được nhà hàng sắp xếp";
+    }
+
+    private static String capitalize(String value) {
+        if (value == null || value.isEmpty()) {
+            return value;
+        }
+        return Character.toUpperCase(value.charAt(0)) + value.substring(1);
+    }
+
+    private static String urlEncode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    private static String escapeHtml(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
     }
 
     public static String maskEmail(String email) {

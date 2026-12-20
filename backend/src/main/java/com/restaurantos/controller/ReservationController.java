@@ -9,6 +9,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -114,7 +115,7 @@ public class ReservationController {
             @PathVariable String token
     ) {
         PublicReservationResponse detail = reservationService.getReservationByManageToken(token);
-        return ResponseEntity.ok(ApiResponse.success(detail, "Lấy thông tin đặt bàn thành công"));
+        return manageResponse(detail, "Lấy thông tin đặt bàn thành công");
     }
 
     @PostMapping("/manage/{token}/cancel")
@@ -124,7 +125,7 @@ public class ReservationController {
             @Valid @RequestBody(required = false) CancelReservationRequest request
     ) {
         PublicReservationResponse cancelled = reservationService.cancelReservationByManageToken(token, request);
-        return ResponseEntity.ok(ApiResponse.success(cancelled, "Hủy đặt bàn thành công"));
+        return manageResponse(cancelled, "Hủy đặt bàn thành công");
     }
 
     @PostMapping("/manage/{token}/reschedule")
@@ -134,7 +135,7 @@ public class ReservationController {
             @Valid @RequestBody RescheduleReservationRequest request
     ) {
         PublicReservationResponse updated = reservationService.rescheduleReservationByManageToken(token, request);
-        return ResponseEntity.ok(ApiResponse.success(updated, "Đổi giờ đặt bàn thành công"));
+        return manageResponse(updated, "Đổi giờ đặt bàn thành công");
     }
 
     @PostMapping("/{id}/cancel")
@@ -154,5 +155,13 @@ public class ReservationController {
     public ResponseEntity<ApiResponse<ReservationResponse>> markNoShow(@PathVariable UUID id) {
         ReservationResponse result = reservationService.markNoShow(id);
         return ResponseEntity.ok(ApiResponse.success(result, "Đã đánh dấu khách không đến (No-Show)"));
+    }
+
+    private ResponseEntity<ApiResponse<PublicReservationResponse>> manageResponse(
+            PublicReservationResponse detail, String message) {
+        return ResponseEntity.ok()
+                .header("Referrer-Policy", "no-referrer")
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(detail, message));
     }
 }

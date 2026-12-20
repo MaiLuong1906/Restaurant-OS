@@ -195,6 +195,7 @@ export default function ManageReservationPage() {
                   ) : (
                     <div>
                       <p style={{ fontWeight: 600 }}>Quý khách chắc chắn muốn hủy đơn đặt bàn này?</p>
+                      <p>Mở liên kết trong email chưa hủy đặt bàn. Đơn chỉ bị hủy khi quý khách bấm nút Xác nhận hủy bên dưới.</p>
                       <div style={{ display: 'flex', gap: 10 }}>
                         <button
                           type="button"
@@ -206,7 +207,7 @@ export default function ManageReservationPage() {
                             cursor: busy ? 'wait' : 'pointer',
                           }}
                         >
-                          {busy ? 'Đang hủy…' : 'Đúng, hủy đặt bàn'}
+                          {busy ? 'Đang hủy…' : 'Xác nhận hủy'}
                         </button>
                         <button
                           type="button"

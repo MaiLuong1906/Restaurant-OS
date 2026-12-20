@@ -121,7 +121,7 @@ class ReservationEmailConfirmationTest {
         assertTrue(rawToken.length() >= 32);
         assertNotEquals(rawToken, saved.getManageTokenHash(), "raw token must never be stored");
         assertEquals(sha256(rawToken), saved.getManageTokenHash());
-        assertEquals(futureSlot.plus(24, ChronoUnit.HOURS), saved.getManageTokenExpiresAt());
+        assertEquals(futureSlot, saved.getManageTokenExpiresAt());
         assertEquals(res.shortCode(), saved.getShortCode());
     }
 
@@ -154,21 +154,37 @@ class ReservationEmailConfirmationTest {
                 .customerName("Nguyễn Văn An").customerPhone("0901234567")
                 .customerEmail("an.nguyen@example.com").shortCode("K7QX2M")
                 .guestCount(4).reservationTime(futureSlot)
-                .manageTokenExpiresAt(futureSlot.plus(24, ChronoUnit.HOURS))
+                .manageTokenExpiresAt(futureSlot)
                 .status(ReservationStatus.CONFIRMED).build();
 
         boolean sentReal = service.sendConfirmation(reservation, "raw-token-abc");
 
         assertFalse(sentReal, "disabled mail must stay in simulated mode");
-        verify(sender, never()).send(any(org.springframework.mail.SimpleMailMessage.class));
+        verify(sender, never()).send(any(jakarta.mail.internet.MimeMessage.class));
 
         String body = service.buildBody(reservation, "raw-token-abc");
-        assertTrue(body.contains("Phố Cổ"));
+        assertTrue(body.contains("Chào Nguyễn Văn An,"));
         assertTrue(body.contains("K7QX2M"));
         assertTrue(body.contains("Bàn 03"));
         assertTrue(body.contains("Số khách: 4"));
+        assertTrue(body.contains("12 Hàng Bè, Hoàn Kiếm, Hà Nội"));
+        assertTrue(body.contains("0979880454"));
+        assertTrue(body.contains("google.com/maps"));
+        assertTrue(body.contains("calendar.google.com/calendar/render"));
+        assertTrue(body.contains("giữ bàn tối đa 15 phút"));
+        assertTrue(body.contains("hết hạn vào giờ đặt bàn"));
         assertTrue(body.contains("https://demo.example.com/reservations/manage/raw-token-abc?action=cancel"));
         assertTrue(body.contains("https://demo.example.com/reservations/manage/raw-token-abc?action=reschedule"));
+        assertTrue(service.buildSubject(reservation).contains("K7QX2M"));
+        assertTrue(service.buildSubject(reservation).contains(
+                java.time.format.DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy")
+                        .withZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).format(futureSlot)));
+        String html = service.buildHtmlBody(reservation, "raw-token-abc");
+        assertTrue(html.contains("Đổi giờ đặt bàn"));
+        assertTrue(html.contains("Hủy đặt bàn"));
+        assertTrue(html.contains("#8C1D2C"));
+        assertTrue(html.contains("Thêm vào lịch"));
+        assertTrue(html.contains("Chỉ đường trên Google Maps"));
         assertEquals("an***@example.com",
                 ReservationConfirmationEmailService.maskEmail("an.nguyen@example.com"));
     }
@@ -187,7 +203,7 @@ class ReservationEmailConfirmationTest {
     @Test
     void manageToken_getReturnsMaskedInfo_cancelOnceThenSecondCancelConflicts() throws Exception {
         TableReservationEntity reservation =
-                reservationWithToken("raw-token-abc", futureSlot.plus(24, ChronoUnit.HOURS));
+                reservationWithToken("raw-token-abc", futureSlot);
         when(reservationRepository.findByManageTokenHash(sha256("raw-token-abc")))
                 .thenReturn(Optional.of(reservation));
         when(reservationRepository.save(any(TableReservationEntity.class)))
@@ -242,7 +258,7 @@ class ReservationEmailConfirmationTest {
     @Test
     void manageToken_rescheduleUpdatesTimeExpiryAndResendsEmail() throws Exception {
         TableReservationEntity reservation =
-                reservationWithToken("raw-token-abc", futureSlot.plus(24, ChronoUnit.HOURS));
+                reservationWithToken("raw-token-abc", futureSlot);
         Instant newSlot = futureSlot.plus(2, ChronoUnit.DAYS);
         when(reservationRepository.findByManageTokenHash(sha256("raw-token-abc")))
                 .thenReturn(Optional.of(reservation));
@@ -256,7 +272,15 @@ class ReservationEmailConfirmationTest {
                 "raw-token-abc", new RescheduleReservationRequest(newSlot));
 
         assertEquals(newSlot, updated.reservationTime());
-        assertEquals(newSlot.plus(24, ChronoUnit.HOURS), updated.manageTokenExpiresAt());
+        assertEquals(newSlot, updated.manageTokenExpiresAt());
         verify(confirmationEmailService).sendConfirmation(reservation, "raw-token-abc");
+    }
+
+    @Test
+    void emailService_senderShowsRestaurantName() throws Exception {
+        ReservationConfirmationEmailService service = new ReservationConfirmationEmailService(
+                true, "hxhbang@gmail.com", "smtp.gmail.com", "https://demo.example.com", null);
+        assertEquals("Nhà hàng Phố Cổ", service.senderAddress().getPersonal());
+        assertEquals("hxhbang@gmail.com", service.senderAddress().getAddress());
     }
 }
