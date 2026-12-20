@@ -42,8 +42,6 @@ function StockCountContent() {
   const [error, setError] = useState<string | null>(null);
   const [countedMap, setCountedMap] = useState<Record<string, string>>({});
   const [reasonsMap, setReasonsMap] = useState<Record<string, string>>({});
-  const [actionsMap, setActionsMap] = useState<Record<string, 'CARRY_FORWARD' | 'DISCARD'>>({});
-  const [expiryMap, setExpiryMap] = useState<Record<string, string>>({});
   const [batchCountedMap, setBatchCountedMap] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<IngredientCountResult | null>(null);
@@ -60,13 +58,10 @@ function StockCountContent() {
         const batch = stockItems.filter((i) => i.batchCooked);
         setBatchDishes(batch);
         const counted: Record<string, string> = {};
-        const actions: Record<string, 'CARRY_FORWARD' | 'DISCARD'> = {};
         for (const item of data) {
           counted[item.id] = String(item.theoreticalStock);
-          actions[item.id] = 'CARRY_FORWARD';
         }
         setCountedMap(counted);
-        setActionsMap(actions);
         const batchCounted: Record<string, string> = {};
         for (const dish of batch) batchCounted[dish.id] = String(dish.portions);
         setBatchCountedMap(batchCounted);
@@ -120,8 +115,6 @@ function StockCountContent() {
           inventoryItemId: r.item.id,
           actualStock: r.actual,
           reason: (reasonsMap[r.item.id] || '').trim() || undefined,
-          actionOnExcess: actionsMap[r.item.id] || 'CARRY_FORWARD',
-          expiresAt: expiryMap[r.item.id] || undefined,
         })),
         countedBy
       );
@@ -208,7 +201,7 @@ function StockCountContent() {
           <div className="p-4 rounded-[8px] bg-[#FFFFFF] border border-[#E9E4DC] text-xs md:text-sm text-[#7A6A58]">
             <span className="font-bold text-[#2B2118]">Số hệ thống</span> = tồn đầu ca + nhập − tiêu hao
             theo công thức món − hủy. Lệch quá ngưỡng (10% hoặc 0,05 đơn vị) bắt buộc chọn lý do.
-            Phần thừa chọn chuyển ca sau hoặc hủy.
+            Chốt xong hệ thống ghi lại lịch sử kiểm đếm.
           </div>
 
           {groups.map(
@@ -240,7 +233,6 @@ function StockCountContent() {
                             </p>
                             <p className="text-xs text-[#7A6A58]">
                               Ngưỡng tối thiểu {fmt(item.minimumThreshold)} {item.unit}
-                              {item.shelfLifeHours ? ` · hạn dùng tham khảo ${item.shelfLifeHours} giờ` : ''}
                             </p>
                           </div>
                           <div className="flex items-center gap-2">
@@ -272,32 +264,7 @@ function StockCountContent() {
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-3 mt-3 border-t border-[#E9E4DC]">
-                          <label className="text-xs font-semibold text-[#7A6A58]">
-                            Hạn dùng
-                            <input
-                              type="date"
-                              value={expiryMap[item.id] || ''}
-                              onChange={(e) => setExpiryMap((p) => ({ ...p, [item.id]: e.target.value }))}
-                              className="mt-1 w-full min-h-[48px] bg-[#F6F4F0] border border-[#E9E4DC] rounded-[8px] px-3 text-sm text-[#141210] focus:outline-none focus:border-[#8C1D2C]"
-                            />
-                          </label>
-                          <label className="text-xs font-semibold text-[#7A6A58]">
-                            Phần thừa
-                            <select
-                              value={actionsMap[item.id] || 'CARRY_FORWARD'}
-                              onChange={(e) =>
-                                setActionsMap((p) => ({
-                                  ...p,
-                                  [item.id]: e.target.value as 'CARRY_FORWARD' | 'DISCARD',
-                                }))
-                              }
-                              className="mt-1 w-full min-h-[48px] bg-[#F6F4F0] border border-[#E9E4DC] rounded-[8px] px-3 text-sm text-[#141210] focus:outline-none focus:border-[#8C1D2C]"
-                            >
-                              <option value="CARRY_FORWARD">Chuyển ca sau</option>
-                              <option value="DISCARD">Hủy phần thừa</option>
-                            </select>
-                          </label>
+                        <div className="grid grid-cols-1 md:grid-cols-1 gap-3 pt-3 mt-3 border-t border-[#E9E4DC]">
                           <label className={`text-xs font-semibold ${needsReason ? 'text-[#D14B3A]' : 'text-[#7A6A58]'}`}>
                             {needsReason ? '* Lý do lệch (bắt buộc)' : 'Lý do lệch (nếu có)'}
                             <select

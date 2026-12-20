@@ -57,8 +57,6 @@ public class IngredientCountDto {
         @DecimalMin(value = "0", message = "Số thực tế phải >= 0")
         private BigDecimal actualStock;
         private String reason;
-        private String actionOnExcess; // CARRY_FORWARD | DISCARD
-        private String expiresAt;
     }
 
     @Data
@@ -85,7 +83,31 @@ public class IngredientCountDto {
         private BigDecimal theoreticalStock;
         private BigDecimal actualStock;
         private BigDecimal variance;
-        private String actionOnExcess;
+    }
+
+    /** Lịch sử kiểm đếm cho quản lý xem: chỉ thời gian + số liệu, không người chốt/hạn dùng. */
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class HistorySession {
+        private Instant countedAt;
+        private int totalItems;
+        private int discrepancies;
+        private List<HistoryItem> items;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class HistoryItem {
+        private String name;
+        private String unit;
+        private BigDecimal theoreticalStock;
+        private BigDecimal actualStock;
+        private BigDecimal variance;
+        private String reason;
     }
 
     @Data

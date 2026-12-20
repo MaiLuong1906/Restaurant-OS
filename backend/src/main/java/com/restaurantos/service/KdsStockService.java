@@ -2,6 +2,7 @@ package com.restaurantos.service;
 
 import com.restaurantos.dto.CreatePrepBatchRequest;
 import com.restaurantos.dto.IngredientCountDto;
+import com.restaurantos.dto.PortionAdjustDto;
 import com.restaurantos.dto.CreateStockCountRequest;
 import com.restaurantos.dto.CreateWastageRequest;
 import com.restaurantos.dto.PrepBatchDto;
@@ -10,6 +11,7 @@ import com.restaurantos.dto.StockItemWithStatusDto;
 import com.restaurantos.dto.WasteLogDto;
 import com.restaurantos.entity.DishEntity;
 import com.restaurantos.entity.DishPortionEntity;
+import com.restaurantos.entity.DishPortionLedgerEntity;
 import com.restaurantos.entity.DishRecipeEntity;
 import com.restaurantos.entity.InventoryItemEntity;
 import com.restaurantos.entity.InventoryTransactionEntity;
@@ -18,6 +20,7 @@ import com.restaurantos.entity.PrepBatchEntity;
 import com.restaurantos.entity.StockAuditItemEntity;
 import com.restaurantos.entity.StockAuditSessionEntity;
 import com.restaurantos.entity.UserEntity;
+import com.restaurantos.repository.DishPortionLedgerRepository;
 import com.restaurantos.repository.DishPortionRepository;
 import com.restaurantos.repository.DishRecipeRepository;
 import com.restaurantos.repository.DishRepository;
@@ -60,6 +63,7 @@ public class KdsStockService {
 
     private final DishRepository dishRepository;
     private final DishPortionRepository dishPortionRepository;
+    private final DishPortionLedgerRepository dishPortionLedgerRepository;
     private final DishRecipeRepository dishRecipeRepository;
     private final InventoryItemRepository inventoryItemRepository;
     private final InventoryTransactionRepository inventoryTransactionRepository;
@@ -136,6 +140,76 @@ public class KdsStockService {
                 .bom(null)
                 .status(status)
                 .build();
+    }
+
+
+    /** Bếp chỉnh trực tiếp số phần còn lại (tăng/giảm), ghi lịch sử, khóa/mở món tương ứng. */
+    @Transactional
+    public PortionAdjustDto.Result adjustDishPortions(UUID dishId, PortionAdjustDto.Request req) {
+        DishEntity dish = dishRepository.findById(dishId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy món"));
+        DishPortionEntity portion = dishPortionRepository.findByDishIdAndIsDefaultTrue(dishId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Món chưa có khẩu phần để chỉnh"));
+        int oldPortions = portion.getAvailablePortions() != null ? portion.getAvailablePortions() : 0;
+        int newPortions = req.getPortions();
+        Instant now = Instant.now();
+        portion.setAvailablePortions(newPortions);
+        dishPortionRepository.save(portion);
+        if (newPortions == 0) {
+            dish.setIsAvailable(false);
+            dish.setSoldOutReason("Bếp báo hết: chỉnh số phần còn 0");
+        } else {
+            dish.setIsAvailable(true);
+            dish.setSoldOutReason(null);
+        }
+        dish.setUpdatedAt(now);
+        dishRepository.save(dish);
+        String reason = req.getReason() != null ? req.getReason().trim().replace("|", "/") : "";
+        String ledgerReason = "KDS_ADJUST|" + oldPortions + "->" + newPortions
+                + (reason.isEmpty() ? "" : "|" + reason);
+        if (ledgerReason.length() > 200) ledgerReason = ledgerReason.substring(0, 200);
+        dishPortionLedgerRepository.save(DishPortionLedgerEntity.builder()
+                .id(UUID.randomUUID())
+                .portionId(portion.getId())
+                .changeQty(newPortions - oldPortions)
+                .balanceAfter(newPortions)
+                .reason(ledgerReason)
+                .performedBy(getCurrentUserId())
+                .createdAt(now)
+                .build());
+        int threshold = portion.getLowStockThreshold() != null ? portion.getLowStockThreshold() : 3;
+        return PortionAdjustDto.Result.builder()
+                .dishId(dish.getId())
+                .dishName(dish.getName())
+                .oldPortions(oldPortions)
+                .newPortions(newPortions)
+                .status(newPortions == 0 ? "hết" : newPortions <= threshold ? "sắp hết" : "đủ")
+                .isAvailable(newPortions > 0)
+                .build();
+    }
+
+    /** Lịch sử chỉnh số phần cho quản lý xem; không người chốt. */
+    public List<PortionAdjustDto.HistoryItem> listPortionAdjustmentHistory() {
+        Map<UUID, DishPortionEntity> portionById = dishPortionRepository.findAll().stream()
+                .collect(Collectors.toMap(DishPortionEntity::getId, p -> p));
+        Map<UUID, String> dishNameById = dishRepository.findAll().stream()
+                .collect(Collectors.toMap(DishEntity::getId, DishEntity::getName));
+        return dishPortionLedgerRepository.findByReasonStartingWithOrderByCreatedAtDesc("KDS_ADJUST")
+                .stream().limit(50).map(entry -> {
+                    DishPortionEntity portion = portionById.get(entry.getPortionId());
+                    String[] parts = entry.getReason().split("\\|", 3);
+                    int newPortions = entry.getBalanceAfter() != null ? entry.getBalanceAfter() : 0;
+                    int oldPortions = newPortions - (entry.getChangeQty() != null ? entry.getChangeQty() : 0);
+                    return PortionAdjustDto.HistoryItem.builder()
+                            .adjustedAt(entry.getCreatedAt())
+                            .dishName(portion != null
+                                    ? dishNameById.getOrDefault(portion.getDishId(), "Món")
+                                    : "Món")
+                            .oldPortions(oldPortions)
+                            .newPortions(newPortions)
+                            .reason(parts.length > 2 && !parts[2].isBlank() ? parts[2] : null)
+                            .build();
+                }).collect(Collectors.toList());
     }
 
     private UUID getCurrentUserId() {
@@ -636,6 +710,7 @@ public class KdsStockService {
     public IngredientCountDto.Result createIngredientCount(IngredientCountDto.CreateRequest req) {
         Instant now = Instant.now();
         UUID performedBy = getCurrentUserId();
+        UUID countSessionId = UUID.randomUUID();
         List<IngredientCountDto.ResultItem> resultItems = new ArrayList<>();
         int discrepancies = 0;
         for (IngredientCountDto.Input input : req.getItems()) {
@@ -651,11 +726,8 @@ public class KdsStockService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Nguyên liệu '" + item.getName() + "' lệch quá ngưỡng, bắt buộc chọn/nhập lý do từ 5 đến 200 ký tự");
             }
-            String action = "DISCARD".equalsIgnoreCase(input.getActionOnExcess())
-                    ? "DISCARD" : "CARRY_FORWARD";
-            // Hủy phần thừa: không giữ số thừa so với hệ thống; chuyển ca sau: giữ số thực tế.
-            BigDecimal finalStock = "DISCARD".equals(action) && variance.signum() > 0
-                    ? theoretical : actual;
+            // Chỉ ghi lại số thực tế đã kiểm đếm.
+            BigDecimal finalStock = actual;
             if (variance.signum() != 0) {
                 discrepancies++;
             }
@@ -663,34 +735,32 @@ public class KdsStockService {
             item.setCurrentStock(finalStock);
             item.setUpdatedAt(now);
             inventoryItemRepository.save(item);
-            if (change.signum() != 0 || "DISCARD".equals(action)) {
-                StringBuilder notes = new StringBuilder("Kiểm đếm cuối ca bếp");
-                notes.append(" | ").append("DISCARD".equals(action) ? "Hủy phần thừa" : "Chuyển ca sau");
-                if (!reason.isEmpty()) notes.append(" | Lý do: ").append(reason);
-                if (input.getExpiresAt() != null && !input.getExpiresAt().isBlank()) {
-                    notes.append(" | Hạn dùng: ").append(input.getExpiresAt().trim());
-                }
-                inventoryTransactionRepository.save(InventoryTransactionEntity.builder()
-                        .id(UUID.randomUUID())
-                        .inventoryItemId(item.getId())
-                        .transactionType("DISCARD".equals(action) && variance.signum() > 0
-                                ? "STOCK_COUNT_DISCARD" : "STOCK_COUNT_ADJUSTMENT")
-                        .quantityChange(change)
-                        .balanceAfter(finalStock)
-                        .costPrice(item.getCostPerUnit() != null ? item.getCostPerUnit() : 0L)
-                        .notes(notes.toString())
-                        .performedBy(performedBy)
-                        .createdAt(now)
-                        .build());
-            }
+            // Luôn ghi 1 dòng lịch sử cho mỗi nguyên liệu (kể cả khớp) để quản lý truy vết.
+            StringBuilder notes = new StringBuilder("Kiểm đếm cuối ca bếp");
+            notes.append(" | Hệ thống: ").append(theoretical.toPlainString());
+            notes.append(" | Thực tế: ").append(actual.toPlainString());
+            notes.append(" | Lệch: ").append(variance.toPlainString());
+            if (!reason.isEmpty()) notes.append(" | Lý do: ").append(reason.replace("|", "/"));
+            inventoryTransactionRepository.save(InventoryTransactionEntity.builder()
+                    .id(UUID.randomUUID())
+                    .inventoryItemId(item.getId())
+                    .transactionType(change.signum() != 0
+                            ? "STOCK_COUNT_ADJUSTMENT" : "STOCK_COUNT_RECORDED")
+                    .quantityChange(change)
+                    .balanceAfter(finalStock)
+                    .costPrice(item.getCostPerUnit() != null ? item.getCostPerUnit() : 0L)
+                    .referenceId(countSessionId)
+                    .notes(notes.toString())
+                    .performedBy(performedBy)
+                    .createdAt(now)
+                    .build());
             resultItems.add(IngredientCountDto.ResultItem.builder()
                     .inventoryItemId(item.getId())
                     .name(item.getName())
                     .unit(item.getUnit())
                     .theoreticalStock(theoretical)
                     .actualStock(actual)
-                    .variance(variance)
-                    .actionOnExcess(action)
+                        .variance(variance)
                     .build());
         }
         List<IngredientCountDto.DishPortionResult> dishPortions = recomputeDishPortionsFromIngredients(now);
@@ -703,6 +773,75 @@ public class KdsStockService {
                 .items(resultItems)
                 .dishPortions(dishPortions)
                 .build();
+    }
+
+
+    /**
+     * Lịch sử kiểm đếm cuối ca cho quản lý xem, gom theo lần chốt.
+     * Chỉ trả thời gian + số liệu; không người chốt, không hạn dùng.
+     */
+    public List<IngredientCountDto.HistorySession> listIngredientCountHistory() {
+        Map<UUID, InventoryItemEntity> invById = inventoryItemRepository.findAll().stream()
+                .collect(Collectors.toMap(InventoryItemEntity::getId, i -> i));
+        List<InventoryTransactionEntity> txs = inventoryTransactionRepository
+                .findByTransactionTypeStartingWithOrderByCreatedAtDesc("STOCK_COUNT");
+        Map<String, List<InventoryTransactionEntity>> bySession = new java.util.LinkedHashMap<>();
+        for (InventoryTransactionEntity tx : txs) {
+            String key = tx.getReferenceId() != null
+                    ? tx.getReferenceId().toString()
+                    : tx.getCreatedAt() + "|" + tx.getPerformedBy();
+            bySession.computeIfAbsent(key, k -> new ArrayList<>()).add(tx);
+        }
+        List<IngredientCountDto.HistorySession> sessions = new ArrayList<>();
+        for (List<InventoryTransactionEntity> group : bySession.values()) {
+            if (sessions.size() >= 30) break;
+            List<IngredientCountDto.HistoryItem> items = new ArrayList<>();
+            int discrepancies = 0;
+            for (InventoryTransactionEntity tx : group) {
+                InventoryItemEntity inv = invById.get(tx.getInventoryItemId());
+                String notes = tx.getNotes() != null ? tx.getNotes() : "";
+                BigDecimal theoretical = parseNoteNumber(notes, "Hệ thống:");
+                BigDecimal actual = parseNoteNumber(notes, "Thực tế:");
+                BigDecimal variance = parseNoteNumber(notes, "Lệch:");
+                if (theoretical == null) theoretical = nz(tx.getBalanceAfter()).subtract(nz(tx.getQuantityChange()));
+                if (actual == null) actual = nz(tx.getBalanceAfter());
+                if (variance == null) variance = actual.subtract(theoretical);
+                if (variance.signum() != 0) discrepancies++;
+                String reason = null;
+                int rIdx = notes.indexOf("Lý do:");
+                if (rIdx >= 0) {
+                    reason = notes.substring(rIdx + "Lý do:".length()).split("\\|")[0].trim();
+                    if (reason.isEmpty()) reason = null;
+                }
+                items.add(IngredientCountDto.HistoryItem.builder()
+                        .name(inv != null ? inv.getName() : "Nguyên liệu")
+                        .unit(inv != null ? inv.getUnit() : "")
+                        .theoreticalStock(theoretical)
+                        .actualStock(actual)
+                        .variance(variance)
+                        .reason(reason)
+                        .build());
+            }
+            items.sort(java.util.Comparator.comparing(IngredientCountDto.HistoryItem::getName));
+            sessions.add(IngredientCountDto.HistorySession.builder()
+                    .countedAt(group.get(0).getCreatedAt())
+                    .totalItems(items.size())
+                    .discrepancies(discrepancies)
+                    .items(items)
+                    .build());
+        }
+        return sessions;
+    }
+
+    private static BigDecimal parseNoteNumber(String notes, String label) {
+        int idx = notes.indexOf(label);
+        if (idx < 0) return null;
+        String rest = notes.substring(idx + label.length()).trim().split("\\|")[0].trim();
+        try {
+            return new BigDecimal(rest);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /**

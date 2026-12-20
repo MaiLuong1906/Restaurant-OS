@@ -13,4 +13,6 @@ public interface InventoryTransactionRepository extends JpaRepository<InventoryT
     List<InventoryTransactionEntity> findTop10ByInventoryItemIdOrderByCreatedAtDesc(UUID inventoryItemId);
 
     Optional<InventoryTransactionEntity> findByIdempotencyKey(String idempotencyKey);
+
+    List<InventoryTransactionEntity> findByTransactionTypeStartingWithOrderByCreatedAtDesc(String prefix);
 }

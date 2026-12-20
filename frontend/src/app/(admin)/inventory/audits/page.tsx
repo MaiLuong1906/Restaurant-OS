@@ -14,6 +14,8 @@ import {
   adminHrInventoryService,
   PoReturnNoteDto,
   RawAuditDto,
+  IngredientCountHistorySession,
+  PortionAdjustmentHistoryItem,
 } from '@/services/adminHrInventoryService';
 import {
   apiInventoryService,
@@ -35,11 +37,13 @@ function formatTimeVn(iso?: string | null): string {
 }
 
 export default function AdminInventoryAuditsPage() {
-  const [tab, setTab] = React.useState<'audit' | 'returns'>('audit');
+  const [tab, setTab] = React.useState<'audit' | 'returns' | 'countHistory'>('audit');
   const [items, setItems] = React.useState<InventoryItemStock[]>([]);
   const [pos, setPos] = React.useState<PurchaseOrder[]>([]);
   const [audits, setAudits] = React.useState<RawAuditDto[]>([]);
   const [returns, setReturns] = React.useState<PoReturnNoteDto[]>([]);
+  const [countHistory, setCountHistory] = React.useState<IngredientCountHistorySession[]>([]);
+  const [portionHistory, setPortionHistory] = React.useState<PortionAdjustmentHistoryItem[]>([]);
   const [submitting, setSubmitting] = React.useState(false);
   const { toastMsg, showToast } = useAdminToast(3500);
 
@@ -62,16 +66,20 @@ export default function AdminInventoryAuditsPage() {
 
   const loadAll = React.useCallback(async () => {
     try {
-      const [invRes, poRes, auditRes, rtnRes] = await Promise.all([
+      const [invRes, poRes, auditRes, rtnRes, historyRes, portionRes] = await Promise.all([
         apiInventoryService.getItems(),
         apiInventoryService.listPurchaseOrders(),
         adminHrInventoryService.getRawAudits(),
         adminHrInventoryService.getPoReturnNotes(),
+        adminHrInventoryService.getIngredientCountHistory().catch(() => []),
+        adminHrInventoryService.getPortionAdjustmentHistory().catch(() => []),
       ]);
       setItems(invRes);
       setPos(poRes);
       setAudits(auditRes);
       setReturns(rtnRes);
+      setCountHistory(historyRes);
+      setPortionHistory(portionRes);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể tải dữ liệu kiểm kê kho.');
     }  }, [showToast]);
@@ -257,9 +265,79 @@ export default function AdminInventoryAuditsPage() {
           <Undo2 className="h-3.5 w-3.5 inline mr-1.5" />
           Biên Bản Trả Hàng & Công Nợ NCC ({returns.length})
         </button>
+        <button
+          type="button"
+          onClick={() => setTab('countHistory')}
+          className={`px-4 py-2.5 text-xs font-bold border-b-2 cursor-pointer ${
+            tab === 'countHistory' ? 'border-ops-brand text-ops-brand' : 'border-transparent text-ops-muted'
+          }`}
+        >
+          <ClipboardCheck className="h-3.5 w-3.5 inline mr-1.5" />
+          Lịch Sử Kiểm Đếm Bếp ({countHistory.length})
+        </button>
       </div>
 
-      {tab === 'audit' ? (
+      {tab === 'countHistory' ? (
+        <div className="space-y-4">
+          <div className="bg-white border border-ops-border rounded-xl p-5 overflow-x-auto">
+            <div className="font-bold text-sm text-ops-ink mb-3">Lịch sử bếp chỉnh số phần món ({portionHistory.length})</div>
+            {portionHistory.length === 0 ? (
+              <div className="py-6 text-center text-xs text-ops-muted">Chưa có lần chỉnh số phần món nào.</div>
+            ) : (
+              <table className="w-full text-left border-collapse text-xs min-w-[640px]">
+                <thead><tr className="border-b border-ops-border text-ops-muted uppercase font-mono text-[11px]">
+                  <th className="py-2.5 px-3">Thời gian</th>
+                  <th className="py-2.5 px-3">Món</th>
+                  <th className="py-2.5 px-3 text-right">Số phần cũ</th>
+                  <th className="py-2.5 px-3 text-right">Số phần mới</th>
+                  <th className="py-2.5 px-3">Lý do</th>
+                </tr></thead>
+                <tbody className="divide-y divide-ops-border">
+                  {portionHistory.map((h, i) => (
+                    <tr key={`${h.adjustedAt}-${i}`} className="hover:bg-ops-bg/50">
+                      <td className="py-2.5 px-3">{formatTimeVn(h.adjustedAt)}</td>
+                      <td className="py-2.5 px-3 font-semibold text-ops-ink">{h.dishName}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">{h.oldPortions} phần</td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold">{h.newPortions} phần</td>
+                      <td className="py-2.5 px-3 text-ops-muted">{h.reason || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+          {countHistory.length === 0 ? (
+            <div className="bg-white border border-ops-border rounded-xl p-10 text-center text-xs text-ops-muted">Chưa có lần kiểm đếm cuối ca nào được ghi lại.</div>
+          ) : countHistory.map((session, idx) => (
+            <div key={`${session.countedAt}-${idx}`} className="bg-white border border-ops-border rounded-xl p-5 overflow-x-auto">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div className="font-bold text-sm text-ops-ink">Chốt lúc {formatTimeVn(session.countedAt)}</div>
+                <div className="text-[11px] text-ops-muted">{session.totalItems} nguyên liệu · {session.discrepancies} dòng lệch</div>
+              </div>
+              <table className="w-full text-left border-collapse text-xs min-w-[720px]">
+                <thead><tr className="border-b border-ops-border text-ops-muted uppercase font-mono text-[11px]">
+                  <th className="py-2.5 px-3">Nguyên liệu</th>
+                  <th className="py-2.5 px-3 text-right">Số hệ thống</th>
+                  <th className="py-2.5 px-3 text-right">Số thực tế</th>
+                  <th className="py-2.5 px-3 text-right">Lệch</th>
+                  <th className="py-2.5 px-3">Lý do</th>
+                </tr></thead>
+                <tbody className="divide-y divide-ops-border">
+                  {session.items.map((it) => (
+                    <tr key={it.name} className="hover:bg-ops-bg/50">
+                      <td className="py-2.5 px-3 font-semibold text-ops-ink">{it.name}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">{it.theoreticalStock} {it.unit}</td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold">{it.actualStock} {it.unit}</td>
+                      <td className={`py-2.5 px-3 text-right font-mono font-bold ${it.variance !== 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{it.variance > 0 ? '+' : ''}{it.variance} {it.unit}</td>
+                      <td className="py-2.5 px-3 text-ops-muted">{it.reason || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ))}
+        </div>
+      ) : tab === 'audit' ? (
         <div className="bg-white border border-ops-border rounded-xl p-5 overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs min-w-[820px]">
             <thead>

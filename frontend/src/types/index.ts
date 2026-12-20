@@ -603,8 +603,6 @@ export interface IngredientCountInput {
   inventoryItemId: string;
   actualStock: number;
   reason?: string;
-  actionOnExcess: 'CARRY_FORWARD' | 'DISCARD';
-  expiresAt?: string;
 }
 
 export interface IngredientCountResult {
@@ -619,7 +617,6 @@ export interface IngredientCountResult {
     theoreticalStock: number;
     actualStock: number;
     variance: number;
-    actionOnExcess: string;
   }>;
   dishPortions: Array<{
     dishId: string;

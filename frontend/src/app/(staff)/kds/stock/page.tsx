@@ -37,6 +37,37 @@ function StockOverviewContent() {
   const [soldOutTarget, setSoldOutTarget] = useState<StockItemWithStatus | null>(null);
   const [submittingSoldOut, setSubmittingSoldOut] = useState(false);
 
+  // Modal chỉnh số phần còn lại (tăng/giảm trực tiếp)
+  const [adjustTarget, setAdjustTarget] = useState<StockItemWithStatus | null>(null);
+  const [adjustValue, setAdjustValue] = useState('');
+  const [adjustReason, setAdjustReason] = useState('');
+  const [submittingAdjust, setSubmittingAdjust] = useState(false);
+
+  const openAdjust = (item: StockItemWithStatus) => {
+    setAdjustTarget(item);
+    setAdjustValue(String(item.portions));
+    setAdjustReason('');
+  };
+
+  const handleAdjustPortions = async () => {
+    if (!adjustTarget) return;
+    const next = parseInt(adjustValue, 10);
+    if (!Number.isFinite(next) || next < 0) {
+      alert('Nhập số phần còn lại hợp lệ (từ 0 trở lên).');
+      return;
+    }
+    setSubmittingAdjust(true);
+    try {
+      await stockService.adjustDishPortions(adjustTarget.id, next, adjustReason);
+      setAdjustTarget(null);
+      await loadStock();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Lỗi khi chỉnh số phần');
+    } finally {
+      setSubmittingAdjust(false);
+    }
+  };
+
   const loadStock = async () => {
     try {
       setError(null);
@@ -204,6 +235,14 @@ function StockOverviewContent() {
             </>
           )}
 
+          <button
+            type="button"
+            onClick={() => openAdjust(item)}
+            className="min-h-[48px] px-3.5 py-2.5 rounded-[8px] bg-[#FFFFFF] hover:bg-[#F6F4F0] active:scale-95 text-[#8C1D2C] border border-[#8C1D2C]/40 font-bold text-sm transition-all"
+          >
+            Chỉnh số phần
+          </button>
+
           <Link
             href={`/kds/waste?dishId=${item.id}`}
             className="min-h-[48px] px-3 py-2 rounded-[8px] bg-transparent hover:bg-[#F6F4F0] text-[#7A6A58] hover:text-[#141210] font-medium text-xs transition-colors flex items-center ml-auto"
@@ -333,6 +372,77 @@ function StockOverviewContent() {
               </div>
             </section>
           )}
+        </div>
+      )}
+
+      {/* Modal chỉnh số phần còn lại */}
+      {adjustTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-fade-in">
+          <div className="bg-[#FFFFFF] border border-[#E9E4DC] rounded-[8px] p-5 max-w-sm w-full shadow-2xl">
+            <h3 className="text-lg font-bold text-[#141210] mb-2">Chỉnh số phần còn lại</h3>
+            <p className="text-sm text-[#7A6A58] mb-4">
+              Món <span className="font-bold text-[#141210]">{adjustTarget.name}</span> đang ghi{' '}
+              <span className="font-bold text-[#141210]">{adjustTarget.portions} phần</span>. Nhập số
+              phần thực tế còn lại, hệ thống cập nhật trạng thái và khóa/mở món phía khách tương ứng.
+            </p>
+            <div className="flex items-center gap-2 mb-3">
+              <button
+                type="button"
+                aria-label="Giảm 1 phần"
+                onClick={() => setAdjustValue(String(Math.max(0, (parseInt(adjustValue, 10) || 0) - 1)))}
+                className="min-h-[48px] min-w-[48px] rounded-[8px] bg-[#FFFFFF] border border-[#E9E4DC] text-xl font-extrabold text-[#2B2118]"
+              >
+                −
+              </button>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={1}
+                value={adjustValue}
+                onChange={(e) => setAdjustValue(e.target.value)}
+                aria-label="Số phần còn lại"
+                className="flex-1 min-h-[48px] border border-[#E9E4DC] focus:border-[#8C1D2C] rounded-[8px] px-2 text-center text-xl font-extrabold tabular-nums focus:outline-none"
+              />
+              <button
+                type="button"
+                aria-label="Tăng 1 phần"
+                onClick={() => setAdjustValue(String((parseInt(adjustValue, 10) || 0) + 1))}
+                className="min-h-[48px] min-w-[48px] rounded-[8px] bg-[#FFFFFF] border border-[#E9E4DC] text-xl font-extrabold text-[#2B2118]"
+              >
+                +
+              </button>
+              <span className="text-sm font-bold text-[#7A6A58]">phần</span>
+            </div>
+            <label className="block text-xs font-semibold text-[#7A6A58] mb-4">
+              Lý do (nếu có)
+              <input
+                type="text"
+                value={adjustReason}
+                onChange={(e) => setAdjustReason(e.target.value)}
+                placeholder="Ví dụ: bếp đếm lại còn ít hơn"
+                className="mt-1 w-full min-h-[48px] bg-[#F6F4F0] border border-[#E9E4DC] rounded-[8px] px-3 text-sm text-[#141210] focus:outline-none focus:border-[#8C1D2C]"
+              />
+            </label>
+            <div className="flex gap-2 justify-end">
+              <button
+                type="button"
+                disabled={submittingAdjust}
+                onClick={() => setAdjustTarget(null)}
+                className="min-h-[48px] px-4 py-2 rounded-[8px] bg-[#FFFFFF] border border-[#E9E4DC] text-[#2B2118] hover:bg-[#F6F4F0] text-sm font-semibold disabled:opacity-50"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                disabled={submittingAdjust}
+                onClick={handleAdjustPortions}
+                className="min-h-[48px] px-4 py-2 rounded-[8px] bg-[#8C1D2C] text-white text-sm font-bold active:scale-95 hover:bg-[#6F1623] disabled:opacity-50"
+              >
+                {submittingAdjust ? 'Đang lưu...' : 'Lưu số phần'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

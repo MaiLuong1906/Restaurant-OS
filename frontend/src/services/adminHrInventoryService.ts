@@ -184,6 +184,28 @@ export interface RawAuditDto {
   createdAt: string;
 }
 
+export interface IngredientCountHistorySession {
+  countedAt: string;
+  totalItems: number;
+  discrepancies: number;
+  items: Array<{
+    name: string;
+    unit: string;
+    theoreticalStock: number;
+    actualStock: number;
+    variance: number;
+    reason?: string | null;
+  }>;
+}
+
+export interface PortionAdjustmentHistoryItem {
+  adjustedAt: string;
+  dishName: string;
+  oldPortions: number;
+  newPortions: number;
+  reason?: string | null;
+}
+
 export interface PoReturnNoteDto {
   id: string;
   returnCode: string;
@@ -394,6 +416,14 @@ export const adminHrInventoryService = {
   // Periodic Inventory Audits & PO Return Notes
   getRawAudits(): Promise<RawAuditDto[]> {
     return fetchApi<RawAuditDto[]>('/admin/inventory/audits');
+  },
+
+  getIngredientCountHistory(): Promise<IngredientCountHistorySession[]> {
+    return fetchApi<IngredientCountHistorySession[]>('/admin/inventory/ingredient-count-history');
+  },
+
+  getPortionAdjustmentHistory(): Promise<PortionAdjustmentHistoryItem[]> {
+    return fetchApi<PortionAdjustmentHistoryItem[]>('/admin/inventory/portion-adjustment-history');
   },
 
   createRawAudit(

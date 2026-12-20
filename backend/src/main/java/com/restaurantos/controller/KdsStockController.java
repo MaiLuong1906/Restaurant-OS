@@ -4,6 +4,7 @@ import com.restaurantos.common.dto.ApiResponse;
 import com.restaurantos.dto.CreatePrepBatchRequest;
 import com.restaurantos.dto.CreateStockCountRequest;
 import com.restaurantos.dto.IngredientCountDto;
+import com.restaurantos.dto.PortionAdjustDto;
 import com.restaurantos.dto.CreateWastageRequest;
 import com.restaurantos.dto.PrepBatchDto;
 import com.restaurantos.dto.StockCountSessionDto;
@@ -16,6 +17,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -47,6 +49,16 @@ public class KdsStockController {
                 .map(item -> ResponseEntity.ok(ApiResponse.success(item, "Lấy chi tiết tồn kho món thành công")))
                 .orElseGet(() -> ResponseEntity.status(404)
                         .body(ApiResponse.error("NOT_FOUND", "Không tìm thấy món với ID: " + id, null)));
+    }
+
+    @PatchMapping("/stock/{id}/portions")
+    @Operation(summary = "Bếp chỉnh trực tiếp số phần còn lại của món (tăng/giảm), ghi lịch sử")
+    public ResponseEntity<ApiResponse<PortionAdjustDto.Result>> adjustDishPortions(
+            @PathVariable UUID id,
+            @Valid @RequestBody PortionAdjustDto.Request request
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                kdsStockService.adjustDishPortions(id, request), "Chỉnh số phần món thành công"));
     }
 
     @PostMapping("/prep-batches")

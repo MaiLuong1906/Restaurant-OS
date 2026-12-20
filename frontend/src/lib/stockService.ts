@@ -616,6 +616,33 @@ export class StockService {
     };
   }
 
+  /** Bếp chỉnh trực tiếp số phần còn lại của món (tăng/giảm). */
+  async adjustDishPortions(
+    dishId: string,
+    portions: number,
+    reason?: string
+  ): Promise<{ dishName: string; oldPortions: number; newPortions: number; status: string }> {
+    if (this.isLiveMode()) {
+      try {
+        return await fetchApi(`/kds/stock/${encodeURIComponent(dishId)}/portions`, {
+          method: 'PATCH',
+          body: JSON.stringify({ portions, reason: reason?.trim() || undefined }),
+        });
+      } catch (err) {
+        throw friendlyStockError(err, 'Không chỉnh số phần được. Vui lòng thử lại.');
+      }
+    }
+    const item = this.items.find((i) => i.id === dishId);
+    const oldPortions = item?.portions ?? 0;
+    if (item) item.portions = portions;
+    return {
+      dishName: item?.name ?? '',
+      oldPortions,
+      newPortions: portions,
+      status: portions === 0 ? 'hết' : 'đủ',
+    };
+  }
+
   async getStockCounts(): Promise<StockCountSession[]> {
     if (this.isLiveMode()) {
       const data = await fetchApi<StockCountSession[]>('/kds/stock-counts');

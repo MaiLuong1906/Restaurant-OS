@@ -1,9 +1,12 @@
 package com.restaurantos.controller;
 
 import com.restaurantos.common.dto.ApiResponse;
+import com.restaurantos.dto.IngredientCountDto;
+import com.restaurantos.dto.PortionAdjustDto;
 import com.restaurantos.dto.admin.AdminInventoryControlDtos;
 import com.restaurantos.entity.UserEntity;
 import com.restaurantos.service.AdminInventoryControlService;
+import com.restaurantos.service.KdsStockService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -32,6 +35,7 @@ import java.util.UUID;
 public class AdminInventoryControlController {
 
     private final AdminInventoryControlService inventoryControlService;
+    private final KdsStockService kdsStockService;
 
     @GetMapping("/audits")
     @PreAuthorize("hasAnyAuthority('INVENTORY:STOCK:VIEW', 'INVENTORY:STOCK_AUDIT:APPROVE')")
@@ -40,6 +44,24 @@ public class AdminInventoryControlController {
         return ResponseEntity.ok(ApiResponse.success(
                 inventoryControlService.listRawAudits(),
                 "Lấy lịch sử kiểm kê kho thành công"));
+    }
+
+    @GetMapping("/ingredient-count-history")
+    @PreAuthorize("hasAnyAuthority('INVENTORY:STOCK:VIEW', 'INVENTORY:STOCK_AUDIT:APPROVE')")
+    @Operation(summary = "Lịch sử kiểm đếm cuối ca phía bếp: thời gian, nguyên liệu, hệ thống, thực tế, lệch, lý do")
+    public ResponseEntity<ApiResponse<List<IngredientCountDto.HistorySession>>> listIngredientCountHistory() {
+        return ResponseEntity.ok(ApiResponse.success(
+                kdsStockService.listIngredientCountHistory(),
+                "Lấy lịch sử kiểm đếm cuối ca thành công"));
+    }
+
+    @GetMapping("/portion-adjustment-history")
+    @PreAuthorize("hasAnyAuthority('INVENTORY:STOCK:VIEW', 'INVENTORY:STOCK_AUDIT:APPROVE')")
+    @Operation(summary = "Lịch sử bếp chỉnh số phần món: thời gian, món, số cũ, số mới, lý do")
+    public ResponseEntity<ApiResponse<List<PortionAdjustDto.HistoryItem>>> listPortionAdjustmentHistory() {
+        return ResponseEntity.ok(ApiResponse.success(
+                kdsStockService.listPortionAdjustmentHistory(),
+                "Lấy lịch sử chỉnh số phần món thành công"));
     }
 
     @PostMapping("/audits")
