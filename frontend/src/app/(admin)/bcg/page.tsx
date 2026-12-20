@@ -7,6 +7,9 @@ import {
   HelpCircle,
   AlertOctagon,
   Check,
+  ArrowRight,
+  X,
+  TrendingUp,
 } from 'lucide-react';
 import { formatVND } from '@/lib/utils';
 import { AdminToast, useAdminToast, KpiCard, AdminPagination, useClientPagination } from '@/components/admin';
@@ -40,7 +43,19 @@ export default function AdminBcgPage() {
   const [quadrantFilter, setQuadrantFilter] = React.useState<string>('ALL');
   const [matrix, setMatrix] = React.useState<BcgMatrixDto | null>(null);
   const [applyingId, setApplyingId] = React.useState<string | null>(null);
+  const [confirmDish, setConfirmDish] = React.useState<BcgDishAnalyticsDto | null>(null);
   const { toastMsg, showToast } = useAdminToast(3500);
+
+  React.useEffect(() => {
+    if (!confirmDish) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !applyingId) {
+        setConfirmDish(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmDish, applyingId]);
 
   const loadMatrix = React.useCallback(async () => {
     try {
@@ -54,14 +69,17 @@ export default function AdminBcgPage() {
     void loadMatrix();
   }, [loadMatrix]);
 
-  const handleApplyPrice = async (dish: BcgDishAnalyticsDto) => {
-    const confirmed = window.confirm(
-      `Xác nhận cập nhật giá bán món "${dish.dishName}" từ ${formatVND(dish.sellingPriceVnd)} sang ${formatVND(dish.suggestedPriceVnd)}?`
-    );
-    if (!confirmed) return;
+  const handleApplyPrice = (dish: BcgDishAnalyticsDto) => {
+    setConfirmDish(dish);
+  };
+
+  const handleConfirmApplyPrice = async () => {
+    if (!confirmDish) return;
+    const dish = confirmDish;
     setApplyingId(dish.dishId);
     try {
       await adminFinancePromoService.applySuggestedPrice(dish.dishId, dish.suggestedPriceVnd);
+      setConfirmDish(null);
       showToast(`Đã áp dụng giá mới ${formatVND(dish.suggestedPriceVnd)} cho món "${dish.dishName}"!`);
       void loadMatrix();
     } catch (err) {
@@ -221,6 +239,132 @@ export default function AdminBcgPage() {
           itemLabel="món ăn"
         />
       </div>
+
+      {/* Modal xác nhận cập nhật giá bán đề xuất */}
+      {confirmDish && (() => {
+        const deltaVnd = confirmDish.suggestedPriceVnd - confirmDish.sellingPriceVnd;
+        const deltaPct =
+          confirmDish.sellingPriceVnd > 0
+            ? ((deltaVnd / confirmDish.sellingPriceVnd) * 100).toFixed(1)
+            : '0.0';
+        const isIncrease = deltaVnd >= 0;
+        const isSaving = applyingId === confirmDish.dishId;
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bcg-confirm-price-title"
+            className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+            onClick={() => {
+              if (!isSaving) setConfirmDish(null);
+            }}
+          >
+            <div
+              className="bg-white border border-ops-border rounded-2xl shadow-2xl w-full max-w-md overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="flex items-start justify-between gap-3 px-6 pt-5 pb-4 border-b border-ops-border bg-[#FFF8F6]">
+                <div className="flex items-center gap-3">
+                  <div className="h-10 w-10 rounded-xl bg-ops-brand/10 text-ops-brand flex items-center justify-center shrink-0">
+                    <TrendingUp className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3
+                      id="bcg-confirm-price-title"
+                      className="text-base font-bold text-ops-ink leading-tight"
+                    >
+                      Xác nhận cập nhật giá bán
+                    </h3>
+                    <p className="text-xs text-ops-muted mt-0.5">
+                      Áp dụng ngay lên thực đơn khách hàng &amp; POS
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => setConfirmDish(null)}
+                  aria-label="Đóng"
+                  className="p-1.5 rounded-lg text-ops-muted hover:bg-stone-200/70 hover:text-ops-ink transition-colors cursor-pointer disabled:opacity-40"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Body */}
+              <div className="px-6 py-5 space-y-4">
+                <div className="text-sm text-ops-ink">
+                  Bạn có chắc muốn điều chỉnh giá bán của món{' '}
+                  <strong className="font-bold text-ops-brand">&ldquo;{confirmDish.dishName}&rdquo;</strong>?
+                </div>
+
+                {/* Price comparison card */}
+                <div className="rounded-xl border border-ops-border bg-stone-50/80 p-4 flex items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-ops-muted">
+                      Giá hiện tại
+                    </div>
+                    <div className="font-mono text-base font-bold text-stone-600 line-through decoration-stone-400">
+                      {formatVND(confirmDish.sellingPriceVnd)}
+                    </div>
+                  </div>
+
+                  <div className="h-8 w-8 rounded-full bg-white border border-ops-border flex items-center justify-center text-ops-muted shrink-0">
+                    <ArrowRight className="h-4 w-4" />
+                  </div>
+
+                  <div className="space-y-0.5 text-right">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-ops-muted">
+                      Giá mới đề xuất
+                    </div>
+                    <div className="font-mono text-base font-extrabold text-ops-brand">
+                      {formatVND(confirmDish.suggestedPriceVnd)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-xs px-1">
+                  <span className="text-ops-muted">Mức chênh lệch:</span>
+                  <span
+                    className={`font-mono font-bold px-2 py-0.5 rounded-full border ${
+                      isIncrease
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                    }`}
+                  >
+                    {isIncrease ? '+' : ''}
+                    {formatVND(deltaVnd)} ({isIncrease ? '+' : ''}
+                    {deltaPct}%)
+                  </span>
+                </div>
+              </div>
+
+              {/* Footer */}
+              <div className="px-6 py-4 bg-stone-50/70 border-t border-ops-border flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => setConfirmDish(null)}
+                  className="px-4 py-2 rounded-lg border border-ops-border bg-white hover:bg-stone-100 text-xs font-bold text-ops-ink transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => void handleConfirmApplyPrice()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-ops-brand hover:bg-ops-brand-dark text-white text-xs font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  {isSaving ? 'Đang cập nhật...' : 'Xác nhận áp dụng'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <AdminToast message={toastMsg} />
     </div>
